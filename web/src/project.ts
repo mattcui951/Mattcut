@@ -168,7 +168,22 @@ export async function demo() {
       const wait = ready(video, 'loadedmetadata')
       video.preload = 'metadata'
       video.src = base + '.mp4'
-      await wait
+      try {
+        await wait
+      } catch {
+        // Some media backends omit the session cookie on video byte requests.
+        // Keep the private site locked and open the corresponding sample still.
+        if (!document.querySelector('meta[name="mattcut-access"][content="private"]'))
+          throw Error('The sample video could not be loaded.')
+        const image = new Image()
+        image.src = base + '.jpg'
+        await image.decode()
+        return {
+          id: uid(), kind: 'image' as const, name: name + '.jpg', duration: 5,
+          url: base + '.jpg', thumb: base + '.jpg',
+          width: image.naturalWidth, height: image.naturalHeight,
+        }
+      }
       return {
         id: uid(),
         kind: 'video' as const,
