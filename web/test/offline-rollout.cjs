@@ -16,6 +16,7 @@ const types = {
 }
 async function test() {
   let servedOld = false
+  let next = false
   const workers = ['speech/recognize.js', 'speakers/identify.js', 'translation/translate.js']
   let oldPolicy = true
   const server = createServer((req, res) => {
@@ -29,6 +30,13 @@ async function test() {
         return res.end('<title>Previous release</title>')
       }
       let bytes = readFileSync(resolve(dist, path))
+      if (next && path === 'offline.js') {
+        const [first, ...code] = bytes.toString().split('\n')
+        const manifest = JSON.parse(first.slice('const manifest='.length))
+        manifest.entry = '/mattcut/assets/index-next.js'
+        manifest.build += 'next'
+        bytes = Buffer.from(['const manifest=' + JSON.stringify(manifest), ...code].join('\n'))
+      }
       if (workers.includes(path)) {
         // Same worker bytes, new hosting policy. A 304 can preserve the old header.
         if (req.headers['if-none-match'] === '"unchanged"') {
@@ -62,6 +70,13 @@ async function test() {
   const browser = await chromium.launch({ channel: 'chrome' })
   try {
     const page = await browser.newPage()
+    await page.addInitScript(() => {
+      const original = window.setInterval
+      window.setInterval = (fn, delay, ...args) => {
+        if (delay === 30 * 60 * 1000) window.pollEditor = fn
+        return original(fn, delay, ...args)
+      }
+    })
     const base = 'http://127.0.0.1:' + server.address().port + '/mattcut/'
     const policies = () =>
       page.evaluate(
@@ -88,6 +103,21 @@ async function test() {
       await policies(),
       workers.map(() => "worker-src 'self'"),
     )
+    await page.context().setOffline(false)
+    await page.waitForFunction(() => navigator.onLine && !!window.pollEditor)
+    await page.evaluate(() => navigator.serviceWorker.ready.then((worker) => worker.update()).then(() => true))
+    const button = page.getByRole('button', { name: 'Update ready' })
+    assert.equal(await button.count(), 0)
+    next = true
+    await page.evaluate(() => {
+      window.openEdit = document.querySelector('.filmstrip')
+      window.pollEditor()
+    })
+    await button.waitFor()
+    assert.ok(await page.evaluate(() => window.openEdit?.isConnected))
+    await button.click()
+    await page.getByRole('button', { name: 'Reload editor' }).waitFor()
+    console.log('30-minute callback detected a staged update without restarting the open edit.')
     console.log(
       'Offline reload kept the installed build and refreshed worker policies during a mixed release',
     )

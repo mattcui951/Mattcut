@@ -23,11 +23,13 @@ win:
   icon: out/icon.png
 nsis:
   createDesktopShortcut: true
+  preCompressedFileExtensions: []
 mac:
   artifactName: "${productName}-${version}-Mac-${arch}.${ext}"
   category: public.app-category.video
   icon: out/icon.png
   forceCodeSigning: true
+  sign: ./scripts/sign-mac.cjs
   entitlements: entitlements.mac.plist
   entitlementsInherit: entitlements.mac.plist
   notarize: false

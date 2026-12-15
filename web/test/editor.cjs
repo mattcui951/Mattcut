@@ -118,7 +118,7 @@ async function test() {
     await p.getByLabel('Frame rate').selectOption('24')
     await save(p, p.getByRole('button', { name: 'Save audio as WAV' }), 'mix.wav')
     await press(p, 'Export video')
-    const link = p.getByRole('link', { name: /Download/ })
+    const link = p.getByRole('link', { name: /^Download (MP4|MOV|WebM)$/i })
     await link.waitFor({ timeout: 45000 })
     await save(p, link, 'editor-output.mp4')
     console.log('Chrome transfer, reload, playback, export passed')

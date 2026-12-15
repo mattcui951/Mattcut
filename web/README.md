@@ -115,9 +115,12 @@ powershell -NoProfile -File web/test/speech-fixtures.ps1
 node web/test/speech.cjs http://127.0.0.1:5173/mattcut/
 node web/test/dialogue.cjs http://127.0.0.1:5173/mattcut/
 node web/test/webkit-workers.cjs https://tonalette.com/mattcut/
+node web/test/overlap.cjs https://tonalette.com/mattcut/
 ```
 
 The capture suite simulates devices and permissions. The canvas suite requires the Vite development server and FFmpeg to inspect exported pixels. The speech fixtures use the local Windows Zira and David voices and FFmpeg. Set ASR_OFFLINE=1 for a production build served over HTTPS or localhost to test offline reload, recognition and export. The development server does not install an offline worker.
+
+The overlap test loads two simultaneous microphone tracks, exports timed SRT and checks the overlap review filter. It then disconnects the browser and repeats with a split-stereo WAV. Run this test against a production build with an active service worker.
 
 The WebKit worker test uses the same four-line fixture and checks recognition, alternating speaker labels and both bundled translation directions. It feeds decoded samples straight to the workers so the test also runs on WebKit builds without Web Audio. Run it against the intended host to test that host's HTTP headers. To check native Safari, also use a fresh Safari automation window to import a local clip with speech, generate bilingual captions with speaker detection, save, reopen and export.
 

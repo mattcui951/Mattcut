@@ -64,7 +64,7 @@ async function check() {
       from: Math.round(start * 16000),
       to: Math.round(end * 16000),
     }))
-    const transcript = await run('speech/recognize.js', { samples, windows, language: 'en' })
+    const transcript = await run('speech/recognize.js', { samples, windows, language: 'en', model: 'base' })
     const texts = transcript.results.map((r) =>
       r.chunks
         .map((c) => c.text)

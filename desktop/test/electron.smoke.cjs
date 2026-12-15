@@ -31,7 +31,8 @@ async function open(profile) {
 }
 
 test('bundled editor transcribes offline, exports and restores drafts', { timeout: 240000 }, async (t) => {
-  const profile = await fs.mkdtemp(path.join(os.tmpdir(), 'mattcut-electron-'))
+  // On macOS Electron resolves /var to /private/var before reporting userData.
+  const profile = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'mattcut-electron-')))
   let editor
   t.after(async () => {
     await editor?.electron.close()

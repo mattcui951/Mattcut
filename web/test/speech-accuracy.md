@@ -19,3 +19,9 @@ In a second terminal, run `node test/speech-accuracy.cjs http://127.0.0.1:5191/m
 At 2× speed Tiny produced “Thanks for watching.” Base recovered the garden and flowers lines and made errors in the train and ticket lines. The times include fetching local model files and recognition. The reference set contains two short English synthetic-voice recordings. Chinese audio, natural speech and broader accuracy are outside this sample.
 
 The microphone ticket cue originally ended at 4.84 s with Base, and the same line from the dialogue at 6.94 s. The cues now end at 5.20 s and 7.30 s. `ffmpeg -i <fixture.wav> -af silencedetect=noise=-45dB:d=0.15 -f null -` measured audible activity through 5.209 s and 7.309 s, respectively.
+
+## Overlapping voices
+
+The Windows Chrome editor test recognized the four expected lines from two separate tracks, then from a left/right microphone recording offline. Both exported SRT files preserved the two speaker labels and simultaneous timestamps. Run `node web/test/overlap.cjs https://tonalette.com/mattcut/` after preparing the [speech fixtures](speech-fixtures.ps1).
+
+A separate Mac Mini test used two synthetic voices with 1.00 second of simultaneous speech. On the split-stereo recording, Base preserved four lines and measured 1.04 seconds of overlap. On the mixed MP4, the earlier Tiny pipeline missed the last line. Base recovered all four lines but changed “the station” to “this place” and started the last line 0.68 seconds late. For interviews, recording one microphone per channel or track is the more reliable option.

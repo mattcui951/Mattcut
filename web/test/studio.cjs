@@ -101,7 +101,7 @@ async function test() {
     console.log('Lock, recuts, split, beat removal, undo passed')
     await click('Export')
     await click('Export video')
-    const download = p.getByRole('link', { name: /Download/ })
+    const download = p.getByRole('link', { name: /^Download (MP4|MOV|WebM)$/i })
     await download.waitFor({ timeout: 90000 })
     const event = p.waitForEvent('download')
     await download.click()
