@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { drawTitles, formatSrt, parseSrt, readSrt, type TextCue } from '../src/titles'
+import { drawTitles, formatSrt, parseSrt, readSrt, titleStyle, type TextCue } from '../src/titles'
+import { captionTemplates } from '../src/caption-templates'
 
 function canvas(width: number, height: number) {
   const text: { string: string; x: number; y: number; direction: CanvasDirection }[] = []
@@ -79,4 +80,30 @@ test('canvas wraps graphemes on portrait footage and scales with output resoluti
   assert.ok(large.text.slice(1).every((line) => line.string.endsWith('\u0301')))
   assert.deepEqual(large.text.map(({ x, y }) => [x, y]), small.text.map(({ x, y }) => [x * 2, y * 2]))
   assert.ok(large.plates.every(([left, , width]) => left >= 0 && left + width <= 1080))
+})
+
+test('legacy effects resolve to independent controls and explicit overrides win', () => {
+  const cue: TextCue = { id: 'a', start: 0, end: 2, text: 'Legacy', kind: 'title', effect: 'outline' }
+  assert.equal(titleStyle(cue).outlineEnabled, true)
+  assert.equal(titleStyle({ ...cue, effect: 'shadow' }).shadowEnabled, true)
+  const mixed = titleStyle({ ...cue, outlineEnabled: false, shadowEnabled: true })
+  assert.equal(mixed.outlineEnabled, false)
+  assert.equal(mixed.shadowEnabled, true)
+})
+
+test('caption templates replace appearance fields without moving or rewriting cues', () => {
+  const cue: TextCue = {
+    id: 'a', start: 0.5, end: 2, text: 'First line', kind: 'caption', position: 'top',
+    effect: 'glow', shadowEnabled: true,
+  }
+  const updated = { ...cue, ...captionTemplates.mint.style }
+  assert.equal(updated.id, cue.id)
+  assert.equal(updated.start, cue.start)
+  assert.equal(updated.end, cue.end)
+  assert.equal(updated.text, cue.text)
+  assert.equal(updated.position, cue.position)
+  assert.equal(updated.effect, 'plain')
+  assert.equal(updated.shadowEnabled, false)
+  assert.equal(updated.outlineEnabled, true)
+  assert.equal(updated.letterSpacing, 5)
 })

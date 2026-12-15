@@ -4,9 +4,12 @@
 
 MattCut is a local-first video editor built with React, TypeScript, Web Audio, Canvas and WebCodecs. Press Space to play the sample or open **Projects** to start an edit.
 
+The hosted editor and browser check require the site password. Local development builds and the downloadable Windows and Mac apps work without a password. Video processing, caption generation and rendering run on the device.
+
 - Import folders or record your screen, camera or both. Review takes before adding them to the timeline.
 - Cut, trim, arrange and retime shots across timelines with named markers, layered visuals, blend modes, custom backgrounds, keyframes and transitions.
 - Mix original sound, local music and microphone recordings. Snap cuts to beats.
+- Search color filters with clip previews, blend them with manual adjustments, and customize caption templates, outlines, shadows and spacing.
 - Transcribe speech, group voices and translate timed captions on the device. Edit speaker names, original text, translations and timings. Burn captions into a movie or export SRT, WebVTT and timed text.
 - Save portable projects, export MP4, MOV or WebM, and render WAV audio. Encoder support varies by browser.
 

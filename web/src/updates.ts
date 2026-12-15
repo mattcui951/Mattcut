@@ -2,7 +2,21 @@
 // the next session in the background without interrupting playback or export.
 export const updateInterval = 30 * 60 * 1000
 export const isDesktop = location.protocol === 'mattcut:'
+export const privateSite = !!document.querySelector('meta[name="mattcut-access"][content="private"]')
 export const releasePage = 'https://github.com/mattcui951/Mattcut/releases/latest'
+
+export async function signOut() {
+  const result = await fetch('/mattcut/api/logout', {
+    method: 'POST', credentials: 'same-origin', cache: 'no-store', redirect: 'error',
+  })
+  if (!result.ok) throw Error('Could not sign out. Check your connection and try again.')
+  try {
+    localStorage.setItem('mattcut-logout', String(Date.now()))
+  } catch {
+    // A browser can deny local storage even when session cookies are enabled.
+  }
+  location.replace(location.href)
+}
 
 let registration: ServiceWorkerRegistration | undefined
 let pending: Promise<void> | undefined
@@ -50,6 +64,14 @@ export function checkForUpdates() {
   return pending
 }
 export function monitorUpdates() {
+  if (privateSite) {
+    window.addEventListener('storage', (event) => {
+      if (event.key === 'mattcut-logout') location.reload()
+    })
+    window.addEventListener('pageshow', (event) => {
+      if (event.persisted) location.reload()
+    })
+  }
   if (!import.meta.env.PROD || isDesktop || !('serviceWorker' in navigator)) return
   const check = () => void checkForUpdates().catch(() => {})
   const resume = () => {

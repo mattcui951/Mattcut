@@ -20,7 +20,7 @@ const pathOf = (path) => new URL(path, root).href
 const requestAsset = async (path) => {
   const res = await fetch(pathOf(path), {
     cache: workerScripts.has(path) ? 'reload' : 'no-cache',
-    credentials: 'omit',
+    credentials: 'same-origin',
     referrerPolicy: 'no-referrer',
   })
   if (res.status !== 200) throw Error('Static asset unavailable: ' + path)
@@ -38,6 +38,8 @@ self.addEventListener('install', (event) =>
             const url = path === 'index.html' ? root : pathOf(path)
             const res = await requestAsset(path === 'index.html' ? '' : path)
             if (path === 'index.html') {
+              if (manifest.privateSite && !validSession(res))
+                throw Error('Sign in to cache the private editor.')
               // Preserve the host's security policy but always reference this release's bundles.
               const headers = new Headers(res.headers)
               for (const name of ['content-encoding', 'content-length', 'etag', 'last-modified', 'vary'])
@@ -98,22 +100,34 @@ async function cachedAsset(request, path) {
     },
   })
 }
+// The private site authenticates every online navigation. Only an authenticated
+// install may reopen offline, and only until its server-issued expiry time.
+const validSession = (response) =>
+  Number(response?.headers.get('X-MattCut-Session-Until')) > Date.now()
+async function openEditor(req) {
+  try {
+    const live = await fetch(req)
+    if (manifest.privateSite || live.ok) return live
+  } catch {
+    // No network. A denial from the site must never fall back to cache.
+  }
+  const cached = await (await caches.open(version)).match(root)
+  if (cached && (!manifest.privateSite || validSession(cached))) return cached
+  return new Response('Connect to the internet and reopen MattCut to sign in.', {
+    status: 503, headers: { 'Content-Type': 'text/plain', 'Cache-Control': 'no-store' },
+  })
+}
+
 self.addEventListener('fetch', (event) => {
   const req = event.request
   if (req.method !== 'GET' || !req.url.startsWith(root)) return
   const path = req.url.slice(root.length).split('?')[0]
   if (!path && req.mode === 'navigate') {
-    event.respondWith(
-      (async () => {
-        try {
-          const live = await fetch(req)
-          if (live.ok) return live
-        } catch {}
-        return (await caches.open(version)).match(root)
-      })(),
-    )
+    event.respondWith(openEditor(req))
     return
   }
+  // Opening a file URL directly must go through the site's session check.
+  if (manifest.privateSite && req.mode === 'navigate') return
   if (
     !files.has(path) &&
     !isModel(path) &&

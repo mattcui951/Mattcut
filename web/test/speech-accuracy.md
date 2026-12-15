@@ -22,6 +22,6 @@ The microphone ticket cue originally ended at 4.84 s with Base, and the same lin
 
 ## Overlapping voices
 
-The Windows Chrome editor test recognized the four expected lines from two separate tracks, then from a left/right microphone recording offline. Both exported SRT files preserved the two speaker labels and simultaneous timestamps. Run `node web/test/overlap.cjs https://tonalette.com/mattcut/` after preparing the [speech fixtures](speech-fixtures.ps1).
+The Windows Chrome editor test recognized the four expected lines from two separate tracks, then from a left/right microphone recording offline. Both exported SRT files preserved the two speaker labels and simultaneous timestamps. Run `node web/test/overlap.cjs http://127.0.0.1:4173/mattcut/` after preparing the [speech fixtures](speech-fixtures.ps1).
 
 A separate Mac Mini test used two synthetic voices with 1.00 second of simultaneous speech. On the split-stereo recording, Base preserved four lines and measured 1.04 seconds of overlap. On the mixed MP4, the earlier Tiny pipeline missed the last line. Base recovered all four lines but changed “the station” to “this place” and started the last line 0.68 seconds late. For interviews, recording one microphone per channel or track is the more reliable option.

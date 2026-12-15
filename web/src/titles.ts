@@ -18,6 +18,17 @@ export type TextCue = {
   color?: string
   backplate?: boolean
   effect?: 'plain' | 'outline' | 'shadow' | 'glow'
+  outlineEnabled?: boolean
+  outlineColor?: string
+  outlineWidth?: number
+  shadowEnabled?: boolean
+  shadowColor?: string
+  shadowOpacity?: number
+  shadowBlur?: number
+  shadowDistance?: number
+  shadowAngle?: number
+  letterSpacing?: number
+  lineSpacing?: number
   opacity?: number
   rotation?: number
   shiftX?: number
@@ -51,6 +62,17 @@ export function titleStyle(cue: TextCue) {
     color: cue.color ?? '#ffffff',
     backplate: cue.backplate ?? caption,
     effect: cue.effect ?? 'plain',
+    outlineEnabled: cue.outlineEnabled ?? (cue.effect === 'outline'),
+    outlineColor: cue.outlineColor ?? '#09090c',
+    outlineWidth: cue.outlineWidth ?? 12.5,
+    shadowEnabled: cue.shadowEnabled ?? (cue.effect === 'shadow'),
+    shadowColor: cue.shadowColor ?? '#000000',
+    shadowOpacity: cue.shadowOpacity ?? 100,
+    shadowBlur: cue.shadowBlur ?? 13,
+    shadowDistance: cue.shadowDistance ?? 9,
+    shadowAngle: cue.shadowAngle ?? 90,
+    letterSpacing: cue.letterSpacing ?? 0,
+    lineSpacing: cue.lineSpacing ?? 0,
     opacity: cue.opacity ?? 100,
     rotation: cue.rotation ?? 0,
     shiftX: cue.shiftX ?? 0,
@@ -189,12 +211,14 @@ export function drawTitles(ctx: CanvasRenderingContext2D, texts: TextCue[], time
       const pad = size * 0.26
       const maxWidth = width - inset * 2 - pad * 2
       ctx.font = `${cue.kind === 'caption' ? 600 : 700} ${size}px ${fontStacks[style.font]}`
+      if ('letterSpacing' in ctx) ctx.letterSpacing = `${size * style.letterSpacing / 100}px`
       ctx.textAlign = style.align
       const x =
         style.align === 'left' ? inset + pad : style.align === 'right' ? width - inset - pad : width / 2
       const lines = wrapText(ctx, captionText(cue), maxWidth)
       const lineHeight = size * 1.32
-      const blockHeight = lines.length * lineHeight
+      const baselineStep = lineHeight + size * style.lineSpacing / 100
+      const blockHeight = (lines.length - 1) * baselineStep + lineHeight
       const slot = `${style.position}/${style.align}`
       const offset = offsets.get(slot) ?? 0
       const y =
@@ -215,7 +239,8 @@ export function drawTitles(ctx: CanvasRenderingContext2D, texts: TextCue[], time
         if (!line) continue
         ctx.direction = textDirection(line)
         const lineWidth = Math.min(maxWidth, ctx.measureText(line).width)
-        const rowTop = y + row * lineHeight
+        const rowTop = y + row * baselineStep
+        const baseline = rowTop + lineHeight / 2
         if (style.backplate) {
           const left =
             style.align === 'left' ? x : style.align === 'right' ? x - lineWidth : x - lineWidth / 2
@@ -223,19 +248,31 @@ export function drawTitles(ctx: CanvasRenderingContext2D, texts: TextCue[], time
           ctx.fillRect(left - pad, rowTop, lineWidth + pad * 2, lineHeight)
         }
         ctx.save()
-        if (style.effect === 'outline') {
-          ctx.strokeStyle = '#09090c'
-          ctx.lineJoin = 'round'
-          ctx.lineWidth = size * 0.125
-          ctx.strokeText(line, x, rowTop + lineHeight / 2, maxWidth)
+        const outline = style.outlineEnabled && style.outlineWidth > 0
+        if (style.shadowEnabled) {
+          const alpha = Math.round(style.shadowOpacity * 255 / 100).toString(16).padStart(2, '0')
+          const angle = style.shadowAngle * Math.PI / 180
+          const distance = size * style.shadowDistance / 100
+          ctx.shadowColor = style.shadowColor + alpha
+          ctx.shadowBlur = size * style.shadowBlur / 100
+          ctx.shadowOffsetX = Math.cos(angle) * distance
+          ctx.shadowOffsetY = Math.sin(angle) * distance
         }
-        if (style.effect === 'glow' || style.effect === 'shadow') {
-          ctx.shadowColor = style.effect === 'glow' ? style.color : '#000'
-          ctx.shadowBlur = size * (style.effect === 'glow' ? 0.32 : 0.13)
-          ctx.shadowOffsetY = style.effect === 'glow' ? 0 : size * 0.09
+        if (outline) {
+          ctx.strokeStyle = style.outlineColor
+          ctx.lineJoin = 'round'
+          ctx.lineWidth = size * style.outlineWidth / 100
+          ctx.strokeText(line, x, baseline, maxWidth)
+          ctx.shadowColor = 'transparent'
+        }
+        if (style.effect === 'glow' && (!style.shadowEnabled || outline)) {
+          ctx.shadowColor = style.color
+          ctx.shadowBlur = size * 0.32
+          ctx.shadowOffsetX = 0
+          ctx.shadowOffsetY = 0
         }
         ctx.fillStyle = style.color
-        ctx.fillText(line, x, rowTop + lineHeight / 2, maxWidth)
+        ctx.fillText(line, x, baseline, maxWidth)
         ctx.restore()
       }
       ctx.restore()

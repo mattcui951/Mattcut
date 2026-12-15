@@ -25,7 +25,7 @@ function fetchAssets(model, files) {
   const downloaded = new Set()
   let loaded = 0
   const fetchFile = (url) =>
-    request(url, { credentials: 'omit', referrerPolicy: 'no-referrer', redirect: 'error' })
+    request(url, { credentials: 'same-origin', referrerPolicy: 'no-referrer', redirect: 'error' })
   self.fetch = async (input, init) => {
     const url = new URL(input instanceof Request ? input.url : input, base)
     if ((init?.method ?? input?.method ?? 'GET') !== 'GET')

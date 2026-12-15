@@ -12,6 +12,7 @@ import {
   type VisualKeyframe,
 } from './model'
 import { drawTitles } from './titles'
+import { colorGrade, cssGrade, gradePixels } from './color'
 
 export type Layer = { clip: Clip; segment: Segment; time: number; visual: Required<Visual> }
 type Shot = Pick<Layer, 'clip' | 'segment'>
@@ -53,9 +54,12 @@ export const visualDefaults: VisualSettings = {
   cropRight: 0,
   cropBottom: 0,
   exposure: 0,
+  brightness: 1,
   contrast: 1,
   saturation: 1,
+  hue: 0,
   filter: 'none',
+  filterStrength: 1,
 }
 
 export function sampleVisualChannel(
@@ -260,16 +264,9 @@ export function visualGeometry(
   }
 }
 
-const presets = {
-  none: { brightness: 1, contrast: 1, saturation: 1, sepia: 0 },
-  vivid: { brightness: 1.04, contrast: 1.16, saturation: 1.4, sepia: 0 },
-  warm: { brightness: 1.04, contrast: 1, saturation: 1, sepia: 0.35 },
-  mono: { brightness: 1, contrast: 1.15, saturation: 0, sepia: 0 },
-}
-
-type Filter = typeof presets.none
 const dissolveCanvases = new WeakMap<CanvasRenderingContext2D, CanvasRenderingContext2D>()
 const filterCanvases = new WeakMap<CanvasRenderingContext2D, CanvasRenderingContext2D>()
+const filterBlendCanvases = new WeakMap<CanvasRenderingContext2D, CanvasRenderingContext2D>()
 const blurCanvases = new WeakMap<CanvasRenderingContext2D, CanvasRenderingContext2D>()
 const blurSamples = new WeakMap<CanvasRenderingContext2D, CanvasRenderingContext2D>()
 const patternTiles = new WeakMap<CanvasRenderingContext2D, { key: string; pattern: CanvasPattern }>()
@@ -296,45 +293,31 @@ function colorize(
   context: CanvasRenderingContext2D,
   picture: Picture,
   geometry: ReturnType<typeof visualGeometry>,
-  filter: Filter,
+  grade: ReturnType<typeof colorGrade>,
+  native: boolean,
 ) {
   const { sourceX, sourceY, cropWidth, cropHeight } = geometry
   const scale = Math.min(1, context.canvas.width / geometry.width, context.canvas.height / geometry.height)
   const width = Math.max(1, Math.ceil(geometry.width * scale))
   const height = Math.max(1, Math.ceil(geometry.height * scale))
-  const buffer = scratch(context, filterCanvases, width, height)
+  const buffer = scratch(context, native ? filterBlendCanvases : filterCanvases, width, height)
   buffer.clearRect(0, 0, width, height)
+  if (native) {
+    // Mix the isolated layer in premultiplied color, keeping source transparency intact.
+    buffer.save()
+    buffer.filter = cssGrade(grade.baseline)
+    buffer.globalAlpha = 1 - grade.amount
+    buffer.drawImage(picture, sourceX, sourceY, cropWidth, cropHeight, 0, 0, width, height)
+    buffer.globalCompositeOperation = 'lighter'
+    buffer.filter = cssGrade(grade.graded)
+    buffer.globalAlpha = grade.amount
+    buffer.drawImage(picture, sourceX, sourceY, cropWidth, cropHeight, 0, 0, width, height)
+    buffer.restore()
+    return buffer.canvas
+  }
   buffer.drawImage(picture, sourceX, sourceY, cropWidth, cropHeight, 0, 0, width, height)
   const pixels = buffer.getImageData(0, 0, width, height)
-  const data = pixels.data
-  const { brightness, contrast, saturation, sepia } = filter
-  for (let index = 0; index < data.length; index += 4) {
-    const gray = 0.213 * data[index] + 0.715 * data[index + 1] + 0.072 * data[index + 2]
-    const red = between(gray + (data[index] - gray) * saturation, 0, 255)
-    const green = between(gray + (data[index + 1] - gray) * saturation, 0, 255)
-    const blue = between(gray + (data[index + 2] - gray) * saturation, 0, 255)
-    data[index] =
-      brightness *
-      between(
-        contrast * (red + sepia * (0.393 * red + 0.769 * green + 0.189 * blue - red) - 127.5) + 127.5,
-        0,
-        255,
-      )
-    data[index + 1] =
-      brightness *
-      between(
-        contrast * (green + sepia * (0.349 * red + 0.686 * green + 0.168 * blue - green) - 127.5) + 127.5,
-        0,
-        255,
-      )
-    data[index + 2] =
-      brightness *
-      between(
-        contrast * (blue + sepia * (0.272 * red + 0.534 * green + 0.131 * blue - blue) - 127.5) + 127.5,
-        0,
-        255,
-      )
-  }
+  gradePixels(pixels.data, grade)
   buffer.putImageData(pixels, 0, 0)
   return buffer.canvas
 }
@@ -358,28 +341,21 @@ function drawLayer(
   const geometry = visualGeometry(width, height, targetWidth, targetHeight, visual)
   const drawWidth = geometry.width * zoom
   const drawHeight = geometry.height * zoom
-  const preset = presets[visual.filter] ?? presets.none
-  const filter = {
-    brightness: preset.brightness * 2 ** visual.exposure,
-    contrast: preset.contrast * visual.contrast,
-    saturation: preset.saturation * visual.saturation,
-    sepia: preset.sepia,
-  }
-  const filtered =
-    filter.brightness !== 1 || filter.contrast !== 1 || filter.saturation !== 1 || filter.sepia > 0
+  const grade = colorGrade(visual)
+  const filter = cssGrade(grade.amount === 0 ? grade.baseline : grade.graded)
+  const blended = grade.amount > 0 && grade.amount < 1
+  const native = typeof context.filter === 'string'
   context.save()
   if (overlay && visual.blendMode !== 'normal') context.globalCompositeOperation = visual.blendMode
   context.globalAlpha *= clamp(visual.opacity)
   context.translate((0.5 + visual.x) * targetWidth, (0.5 + visual.y) * targetHeight)
   context.rotate((visual.rotation * Math.PI) / 180)
   context.scale(visual.mirrorX ? -1 : 1, visual.mirrorY ? -1 : 1)
-  if (filtered && typeof context.filter !== 'string') {
-    const tinted = colorize(context, picture, geometry, filter)
+  if (blended || (!native && filter !== 'none')) {
+    const tinted = colorize(context, picture, geometry, grade, native)
     context.drawImage(tinted, -drawWidth / 2, -drawHeight / 2, drawWidth, drawHeight)
   } else {
-    if (filtered) {
-      context.filter = `saturate(${filter.saturation}) sepia(${filter.sepia}) contrast(${filter.contrast}) brightness(${filter.brightness})`
-    }
+    if (filter !== 'none') context.filter = filter
     const { sourceX, sourceY, cropWidth, cropHeight } = geometry
     context.drawImage(
       picture,
@@ -394,6 +370,15 @@ function drawLayer(
     )
   }
   context.restore()
+}
+
+export function paintFilterThumbnail(
+  context: CanvasRenderingContext2D,
+  picture: HTMLImageElement,
+  visual: Pick<Required<Visual>, 'brightness' | 'contrast' | 'saturation' | 'exposure' | 'hue' | 'filter'>,
+) {
+  context.clearRect(0, 0, context.canvas.width, context.canvas.height)
+  drawLayer(context, picture, { ...visualDefaults, ...visual })
 }
 
 function drawCover(context: CanvasRenderingContext2D, picture: Picture, margin = 0) {

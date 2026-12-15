@@ -15,6 +15,8 @@ import './titles.css'
 import { AutoCaptions } from './AutoCaptions'
 import { readCaptions } from './caption-files'
 import { CaptionTools } from './CaptionTools'
+import { CaptionTemplates } from './CaptionTemplates'
+import { captionTemplates, type CaptionTemplateId } from './caption-templates'
 import { renameSpeaker } from './caption-track'
 
 type Props = {
@@ -80,6 +82,9 @@ export function TitlePanel({ p, time, edit, activeId, select, seek, report }: Pr
   const latest = useRef({ p, edit, select, seek, report })
   latest.current = { p, edit, select, seek, report }
   const [importing, setImporting] = useState(false)
+  const [templateSelection, setTemplateSelection] = useState<{ project: string; id: CaptionTemplateId }>()
+  const templateId = templateSelection?.project === p.id ? templateSelection.id : 'standard'
+  const templateStyle = captionTemplates[templateId].style
   const texts = p.texts ?? []
   const active = texts.find((cue) => cue.id === activeId)
   const style = active && titleStyle(active)
@@ -95,7 +100,10 @@ export function TitlePanel({ p, time, edit, activeId, select, seek, report }: Pr
   function add(kind: TextCue['kind']) {
     const start = milliseconds(time)
     const end = start + (kind === 'title' ? 3 : 2)
-    const cue = { id: uid(), kind, start, end, text: kind === 'title' ? 'Your title' : 'Your caption' }
+    const cue = {
+      ...(kind === 'caption' ? templateStyle : {}),
+      id: uid(), kind, start, end, text: kind === 'title' ? 'Your title' : 'Your caption',
+    }
     edit({ ...p, texts: [...texts, cue] })
     select(cue.id)
     seek(cue.start)
@@ -118,7 +126,8 @@ export function TitlePanel({ p, time, edit, activeId, select, seek, report }: Pr
   async function importSubtitles(file: File) {
     setImporting(true)
     try {
-      const cues = await readCaptions(file)
+      const imported = await readCaptions(file)
+      const cues = /\.lrc$/i.test(file.name) ? imported.map((cue) => ({ ...cue, ...templateStyle })) : imported
       const current = latest.current
       if (current.p.id !== p.id) return
       current.edit({ ...current.p, texts: [...(current.p.texts ?? []), ...cues] })
@@ -200,7 +209,7 @@ export function TitlePanel({ p, time, edit, activeId, select, seek, report }: Pr
             return
           }
           const old = replace ? texts.filter((t) => t.kind !== 'caption') : texts
-          edit({ ...p, texts: [...old, ...cues] })
+          edit({ ...p, texts: [...old, ...cues.map((cue) => ({ ...cue, ...templateStyle }))] })
           select(cues[0].id)
           seek(cues[0].start)
           report(
@@ -216,6 +225,14 @@ export function TitlePanel({ p, time, edit, activeId, select, seek, report }: Pr
           <Plus size={14} /> Caption
         </button>
       </div>
+      <CaptionTemplates
+        value={templateId}
+        choose={(id) => setTemplateSelection({ project: p.id, id })}
+        apply={active?.kind === 'caption' ? () => {
+          update(templateStyle)
+          report(`Applied ${captionTemplates[templateId].name}.`)
+        } : undefined}
+      />
       <CaptionTools {...{ p, edit, activeId, seek, time }} />
       {translated && (
         <label className="title-field">
@@ -306,6 +323,7 @@ export function TitlePanel({ p, time, edit, activeId, select, seek, report }: Pr
           <label className="title-field">
             <span>{cueName(active.kind)} text</span>
             <textarea
+              aria-label={`${cueName(active.kind)} text`}
               rows={3}
               dir="auto"
               value={active.text}
@@ -410,17 +428,27 @@ export function TitlePanel({ p, time, edit, activeId, select, seek, report }: Pr
                 />
               </label>
               <label className="title-field">
-                <span>Text effect</span>
+                <span>Glow</span>
                 <select
-                  value={style.effect}
-                  onChange={(e) => update({ effect: e.target.value as TextCue['effect'] })}
+                  value={style.effect === 'glow' ? 'glow' : 'plain'}
+                  onChange={(e) => update({
+                    effect: e.target.value as TextCue['effect'],
+                    outlineEnabled: style.outlineEnabled,
+                    shadowEnabled: style.shadowEnabled,
+                  })}
                 >
-                  <option value="plain">Plain</option>
-                  <option value="outline">Outline</option>
-                  <option value="shadow">Shadow</option>
-                  <option value="glow">Glow</option>
+                  <option value="plain">Off</option>
+                  <option value="glow">On</option>
                 </select>
               </label>
+              <NumberField
+                label="Letter spacing (%)" value={style.letterSpacing} min={-10} max={50} step="1"
+                commit={(letterSpacing) => update({ letterSpacing })}
+              />
+              <NumberField
+                label="Line spacing (%)" value={style.lineSpacing} min={-30} max={150} step="1"
+                commit={(lineSpacing) => update({ lineSpacing })}
+              />
               <NumberField
                 label="Opacity (%)"
                 value={style.opacity}
@@ -462,6 +490,59 @@ export function TitlePanel({ p, time, edit, activeId, select, seek, report }: Pr
                 Backplate
               </label>
             </div>
+            <fieldset className="title-effects">
+              <legend>Outline and shadow</legend>
+              <label className="title-check">
+                <input
+                  type="checkbox" checked={style.outlineEnabled}
+                  onChange={(e) => update({ outlineEnabled: e.currentTarget.checked })}
+                />
+                Outline
+              </label>
+              {style.outlineEnabled && (
+                <div className="title-grid">
+                  <label className="title-field">
+                    Outline color
+                    <input type="color" value={style.outlineColor} onChange={(e) => update({ outlineColor: e.currentTarget.value })} />
+                  </label>
+                  <NumberField
+                    label="Outline width (%)" value={style.outlineWidth} min={0} max={30} step="0.5"
+                    commit={(outlineWidth) => update({ outlineWidth })}
+                  />
+                </div>
+              )}
+              <label className="title-check">
+                <input
+                  type="checkbox" checked={style.shadowEnabled}
+                  onChange={(e) => update({ shadowEnabled: e.currentTarget.checked })}
+                />
+                Shadow
+              </label>
+              {style.shadowEnabled && (
+                <div className="title-grid">
+                  <label className="title-field">
+                    Shadow color
+                    <input type="color" value={style.shadowColor} onChange={(e) => update({ shadowColor: e.currentTarget.value })} />
+                  </label>
+                  <NumberField
+                    label="Shadow opacity (%)" value={style.shadowOpacity} min={0} max={100} step="1"
+                    commit={(shadowOpacity) => update({ shadowOpacity })}
+                  />
+                  <NumberField
+                    label="Shadow blur (%)" value={style.shadowBlur} min={0} max={100} step="1"
+                    commit={(shadowBlur) => update({ shadowBlur })}
+                  />
+                  <NumberField
+                    label="Shadow distance (%)" value={style.shadowDistance} min={0} max={100} step="1"
+                    commit={(shadowDistance) => update({ shadowDistance })}
+                  />
+                  <NumberField
+                    label="Shadow angle (°)" value={style.shadowAngle} min={-180} max={180} step="1"
+                    commit={(shadowAngle) => update({ shadowAngle })}
+                  />
+                </div>
+              )}
+            </fieldset>
             {active.kind === 'caption' && captions.length > 1 && (
               <button
                 className="soft wide"

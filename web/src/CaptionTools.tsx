@@ -196,8 +196,10 @@ export function CaptionTools({
             className="soft"
             disabled={!selected.length || !active}
             onClick={() => {
-              if (active)
-                update(p.texts!.map((t) => (selected.includes(t) ? { ...t, ...titleStyle(active) } : t)))
+              if (!active) return
+              const style = titleStyle(active)
+              const selectedIds = new Set(selected.map((cue) => cue.id))
+              update(p.texts!.map((cue) => (selectedIds.has(cue.id) ? { ...cue, ...style } : cue)))
             }}
           >
             Copy active style

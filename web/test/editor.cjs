@@ -51,7 +51,7 @@ async function test() {
     assert.match(await p.locator('.times').innerText(), /00:08:00/)
     await p.getByLabel('Framing', { exact: true }).selectOption('fit')
     await p.locator('summary').filter({ hasText: 'Color' }).click()
-    await p.getByLabel('Filter', { exact: true }).selectOption('mono')
+    await press(p, 'Monochrome')
     await p.locator('.filmstrip').first().click()
     await p.keyboard.press('Control+d')
     assert.equal(await count(), 3)

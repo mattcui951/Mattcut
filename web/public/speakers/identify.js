@@ -23,7 +23,7 @@ ort.env.wasm.wasmPaths = {
 
 async function asset(name, size) {
   const response = await fetch(assetUrl(name), {
-    credentials: 'omit',
+    credentials: 'same-origin',
     redirect: 'error',
     referrerPolicy: 'no-referrer',
   })

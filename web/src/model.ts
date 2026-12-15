@@ -1,4 +1,5 @@
 import type { Mix } from './audio'
+import type { ColorFilter } from './color'
 import type { TextCue } from './titles'
 
 export const blendModes = [
@@ -32,9 +33,12 @@ export type Visual = {
   cropRight?: number
   cropBottom?: number
   exposure?: number
+  brightness?: number
   contrast?: number
   saturation?: number
-  filter?: 'none' | 'vivid' | 'warm' | 'mono'
+  hue?: number
+  filter?: ColorFilter
+  filterStrength?: number
 }
 
 export const visualChannels = ['x', 'y', 'scaleX', 'scaleY', 'rotation', 'opacity'] as const

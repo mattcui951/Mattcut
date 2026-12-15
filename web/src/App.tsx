@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
-import { isDesktop, releasePage, subscribeUpdates, updateReady } from './updates'
+import { isDesktop, privateSite, releasePage, signOut, subscribeUpdates, updateReady } from './updates'
 import {
   ArrowUpRight,
   Check,
@@ -1151,6 +1151,18 @@ export default function App() {
                       <Download size={15} /> Get MattCut for Mac or Windows <ArrowUpRight size={14} />
                     </a>
                     <small>Checks for updates every 30 minutes. Your open edit stays in place.</small>
+                      {privateSite && (
+                        <div className="version-ready">
+                          <button
+                            className="soft"
+                            disabled={!!busy || saved === 'Saving…'}
+                            onClick={() => void signOut().catch(error)}
+                          >
+                            Log out
+                          </button>
+                          <small>Signs out of the editor and review. Local drafts stay on this device.</small>
+                        </div>
+                      )}
                   </div>
                 )}
                 <p>

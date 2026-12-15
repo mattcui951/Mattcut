@@ -24,7 +24,7 @@ const modelAsset = /^(?:(?:config|tokenizer|tokenizer_config|generation_config|p
 const decoder = 'onnx/decoder_model_merged_quantized.onnx'
 async function asset(name) {
   const url = new URL(name, assetRoot)
-  const res = await get(url, { credentials: 'omit', referrerPolicy: 'no-referrer', redirect: 'error' })
+  const res = await get(url, { credentials: 'same-origin', referrerPolicy: 'no-referrer', redirect: 'error' })
   if (!res.ok) throw Error('Could not open speech files. Reconnect and retry.')
   const bytes = await res.arrayBuffer()
   if (!loaded.has(name)) {

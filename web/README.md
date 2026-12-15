@@ -1,5 +1,7 @@
 # MattCut Web
 
+The Tonalette site uses a shared password for the editor and review. Sign in online once per browser session, which lasts up to seven days. **Help > Log out** ends access to both. Local drafts stay in the browser profile. Use separate browser profiles on shared computers. Self-hosted builds and desktop apps work independently.
+
 Open [MattCut](https://tonalette.com/mattcut/) in current desktop Safari on macOS or Chrome on macOS or Windows. The built-in Teton Sunrise example is immediately playable with Space. Open **Projects** next to Undo for a new project, another browser draft, the sample, or a portable project file. On a narrow screen use the project name for the same menu.
 
 ## Check a browser
@@ -15,6 +17,8 @@ The test uses a separate temporary database and leaves your drafts closed. **Cop
 - After granting access, wait for the three-second countdown. Stop to review the recording. Download a copy, save to a file where supported, retake or add it to Media. Save before leaving the review if you want to keep the take. All recording and processing happen in the browser.
 
 ## Automatic captions
+
+Open **Text > Caption templates** to search six styles and preview them. Choose a preset before creating captions or importing LRC lyrics. For an existing caption, select it and use **Apply to selected caption**. Under **Appearance**, control outline, shadow, letter spacing and line spacing separately. Copy the style to selected lines in **Manage captions**. Portable projects and rendered movies preserve appearance. SRT carries timing and text only.
 
 Import footage with speech or a voice recording. Open **Text > Auto captions**, choose the source and language, then choose **Generate captions**. Selecting a single source isolates it from the rest of the mix, even when muted. Full timeline mix uses the audible levels and fades. You can keep or replace existing captions without removing titles.
 
@@ -33,6 +37,8 @@ In **Text > Auto captions**, select the spoken language and optionally enable sp
 - **Preview and export** switches between original, translated and bilingual captions. The setting applies to video and subtitle downloads. The portable project retains the original and one translation per cue. Repeating translation replaces that translation. If the source changes, review the translation before export.
 
 ## Edit a video
+
+Select a shot, open **Clip > Color** and browse Natural, Film or Black & white. Search by name and preview each look on the clip's poster frame. **Filter intensity** at 0% keeps your manual adjustments alone. At 100% the full preset is added. Brightness, hue, exposure, contrast and saturation remain editable.
 
 - Under **Projects**, choose the duration of newly added photos and the number of frames to jump. Existing shots keep their lengths.
 - Use the bookmark button on the timeline to name, color, visit or remove markers. Right-click a marker to edit it. Markers are independent of music beats.
@@ -114,8 +120,9 @@ node web/test/draft-folder.cjs http://127.0.0.1:5173/mattcut/
 powershell -NoProfile -File web/test/speech-fixtures.ps1
 node web/test/speech.cjs http://127.0.0.1:5173/mattcut/
 node web/test/dialogue.cjs http://127.0.0.1:5173/mattcut/
-node web/test/webkit-workers.cjs https://tonalette.com/mattcut/
-node web/test/overlap.cjs https://tonalette.com/mattcut/
+node web/test/webkit-workers.cjs http://127.0.0.1:4173/mattcut/
+node web/test/overlap.cjs http://127.0.0.1:4173/mattcut/
+node web/test/color-filters.cjs http://127.0.0.1:4173/mattcut/
 ```
 
 The capture suite simulates devices and permissions. The canvas suite requires the Vite development server and FFmpeg to inspect exported pixels. The speech fixtures use the local Windows Zira and David voices and FFmpeg. Set ASR_OFFLINE=1 for a production build served over HTTPS or localhost to test offline reload, recognition and export. The development server does not install an offline worker.

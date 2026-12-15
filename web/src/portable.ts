@@ -1,4 +1,5 @@
 import type { AudioItem, Mix } from './audio'
+import { colorFilterIds } from './color'
 import {
   blank,
   loadMedia,
@@ -159,6 +160,21 @@ function validateTimeline({ scene, audio }: PackedTimeline, clips: Set<string>) 
         (cue.color === undefined || typeof cue.color === 'string') &&
         (cue.backplate === undefined || typeof cue.backplate === 'boolean') &&
         (cue.effect === undefined || ['plain', 'outline', 'shadow', 'glow'].includes(cue.effect)) &&
+        [cue.outlineEnabled, cue.shadowEnabled].every((value) => value === undefined || typeof value === 'boolean') &&
+        [cue.outlineColor, cue.shadowColor].every(
+          (value) => value === undefined || (typeof value === 'string' && /^#[\da-f]{6}$/i.test(value)),
+        ) &&
+        ([
+          [cue.outlineWidth, 0, 30],
+          [cue.shadowOpacity, 0, 100],
+          [cue.shadowBlur, 0, 100],
+          [cue.shadowDistance, 0, 100],
+          [cue.shadowAngle, -180, 180],
+          [cue.letterSpacing, -10, 50],
+          [cue.lineSpacing, -30, 150],
+        ] as const).every(([value, min, max]) =>
+          value === undefined || (Number.isFinite(value) && value >= min && value <= max),
+        ) &&
         [cue.shiftX, cue.shiftY, cue.rotation, cue.opacity].every(
           (v) => v === undefined || Number.isFinite(v),
         ) &&
@@ -178,11 +194,12 @@ function validateTimeline({ scene, audio }: PackedTimeline, clips: Set<string>) 
     )
     if (shot.visual !== undefined) {
       check(object(shot.visual))
-      const { fit, filter, mirrorX, mirrorY, linkScale, blendMode, ...numbers } = shot.visual
+      const { fit, filter, filterStrength, mirrorX, mirrorY, linkScale, blendMode, ...numbers } = shot.visual
       check(
         (blendMode === undefined || blendModes.includes(blendMode)) &&
           (fit === undefined || ['fill', 'fit'].includes(fit)) &&
-          (filter === undefined || ['none', 'vivid', 'warm', 'mono'].includes(filter)) &&
+          (filter === undefined || colorFilterIds.includes(filter)) &&
+          (filterStrength === undefined || (Number.isFinite(filterStrength) && filterStrength >= 0 && filterStrength <= 1)) &&
           [mirrorX, mirrorY, linkScale].every((value) => value === undefined || typeof value === 'boolean') &&
           Object.values(numbers).every(Number.isFinite),
       )

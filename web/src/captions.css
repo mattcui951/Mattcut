@@ -161,3 +161,34 @@
   width: 15px;
   accent-color: var(--accent);
 }
+.caption-templates .caption-template-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.caption-templates .caption-template-grid button {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+  padding: 4px 4px 6px;
+  border: 1px solid var(--line);
+  text-align: center;
+  font-size: 11px;
+}
+
+.caption-templates .caption-template-grid button[aria-pressed='true'] {
+  border-color: var(--accent);
+}
+
+.caption-template-grid canvas {
+  display: block;
+  width: 100%;
+  height: auto;
+  border-radius: 3px;
+  background: #33383f;
+}
+
+.caption-templates > .wide {
+  margin-bottom: 8px;
+}

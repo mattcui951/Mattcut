@@ -13,7 +13,8 @@ import {
   AlignStartHorizontal,
   AlignEndHorizontal,
 } from 'lucide-react'
-import { useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react'
+import { colorFilterIds, colorFilters, filterCategories, type ColorFilter } from './color'
 import {
   blendModes,
   type BlendMode,
@@ -23,7 +24,7 @@ import {
   type VisualChannel,
   type VisualKeyframe,
 } from './model'
-import { resolveVisual, visualGeometry } from './render-composition'
+import { paintFilterThumbnail, resolveVisual, visualGeometry } from './render-composition'
 import './visual.css'
 
 export const pipDefaults: Visual = { x: 0.27, y: 0.26, scale: 0.34, fit: 'fit' }
@@ -168,6 +169,81 @@ function Adjustment({ label, value, min, max, step = 1, unit, onChange }: Number
   )
 }
 
+function FilterBrowser({ thumb, visual, select, setStrength }: {
+  thumb: string
+  visual: Required<Visual>
+  select: (filter: ColorFilter) => void
+  setStrength: (strength: number) => void
+}) {
+  const [category, setCategory] = useState<(typeof filterCategories)[number] | 'All'>('All')
+  const [query, setQuery] = useState('')
+  const [poster, setPoster] = useState<{ src: string; image: HTMLImageElement }>()
+  const grid = useRef<HTMLDivElement>(null)
+  const { brightness, contrast, exposure, hue, saturation } = visual
+  const search = query.trim().toLocaleLowerCase()
+  const visible = colorFilterIds.filter((id) => {
+    const look = colorFilters[id]
+    return (
+      (category === 'All' || look.category === category) &&
+      `${look.name} ${look.category}`.toLocaleLowerCase().includes(search)
+    )
+  })
+
+  useEffect(() => {
+    if (!thumb) return
+    const image = new Image()
+    image.onload = () => setPoster({ src: thumb, image })
+    image.src = thumb
+    return () => { image.onload = null }
+  }, [thumb])
+
+  useLayoutEffect(() => {
+    if (!poster || poster.src !== thumb || !grid.current) return
+    for (const canvas of grid.current.querySelectorAll<HTMLCanvasElement>('canvas[data-color-filter]')) {
+      const context = canvas.getContext('2d')
+      if (context) paintFilterThumbnail(context, poster.image, {
+        brightness, contrast, exposure, hue, saturation, filter: canvas.dataset.colorFilter as ColorFilter,
+      })
+    }
+  }, [poster, thumb, category, search, brightness, contrast, exposure, hue, saturation])
+
+  return (
+    <div className="color-filters" role="group" aria-label="Color filters">
+      <input
+        type="search"
+        aria-label="Search filters"
+        placeholder="Search filters"
+        value={query}
+        onChange={(event) => setQuery(event.currentTarget.value)}
+      />
+      <div className="color-categories" role="group" aria-label="Filter categories">
+        {(['All', ...filterCategories] as const).map((name) => (
+          <button key={name} type="button" aria-pressed={category === name} onClick={() => setCategory(name)}>
+            {name}
+          </button>
+        ))}
+      </div>
+      {visual.filter !== 'none' && <Adjustment
+        label="Filter intensity"
+        unit="%"
+        value={percent(visual.filterStrength)}
+        min={0}
+        max={100}
+        onChange={(next) => setStrength(next / 100)}
+      />}
+      <div className="color-filter-grid" ref={grid}>
+        {visible.map((id) => (
+          <button key={id} type="button" aria-pressed={visual.filter === id} onClick={() => select(id)}>
+            {poster?.src === thumb && <canvas data-color-filter={id} width={144} height={90} aria-hidden="true" />}
+            <span>{colorFilters[id].name}</span>
+          </button>
+        ))}
+      </div>
+      {visible.length === 0 && <p className="color-filter-empty" role="status">No matching filters</p>}
+    </div>
+  )
+}
+
 export function VisualEditor({
   segment,
   time,
@@ -184,6 +260,7 @@ export function VisualEditor({
   onSeek: (time: number) => void
   allowBlend?: boolean
 }) {
+  const [colorOpen, setColorOpen] = useState(false)
   const timeInClip = localTime(segment, time)
   const keys = segment.visualKeyframes ?? []
   const visual = resolveVisual(segment.visual, keys, timeInClip)
@@ -480,24 +557,33 @@ export function VisualEditor({
           ))}
         </div>
       </details>
-      <details className="visual-section">
+      <details className="visual-section" onToggle={(event) => setColorOpen(event.currentTarget.open)}>
         <summary>
           <ChevronRight size={14} />
           Color
         </summary>
-        <label className="visual-field">
-          Filter
-          <select
-            aria-label="Filter"
-            value={visual.filter}
-            onChange={(event) => change('filter', event.currentTarget.value as Visual['filter'])}
-          >
-            <option value="none">None</option>
-            <option value="vivid">Vivid</option>
-            <option value="warm">Warm</option>
-            <option value="mono">Monochrome</option>
-          </select>
-        </label>
+        {colorOpen && <FilterBrowser
+          thumb={clip.thumb}
+          visual={visual}
+          setStrength={(strength) => change('filterStrength', strength)}
+          select={(filter) => {
+            if (filter !== visual.filter) onChange({
+              visual: {
+                ...segment.visual,
+                filter,
+                filterStrength: visual.filter === 'none' || visual.filterStrength === 0 ? 1 : visual.filterStrength,
+              },
+            })
+          }}
+        />}
+        <Adjustment
+          label="Brightness"
+          unit="%"
+          value={percent(visual.brightness)}
+          min={0}
+          max={200}
+          onChange={(next) => change('brightness', next / 100)}
+        />
         <Adjustment
           label="Exposure"
           unit=" EV"
@@ -522,6 +608,14 @@ export function VisualEditor({
           min={0}
           max={200}
           onChange={(next) => change('saturation', next / 100)}
+        />
+        <Adjustment
+          label="Hue"
+          unit="°"
+          value={visual.hue}
+          min={-180}
+          max={180}
+          onChange={(next) => change('hue', next)}
         />
       </details>
     </div>
