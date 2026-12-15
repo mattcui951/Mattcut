@@ -80,6 +80,7 @@ Open [the local editor](http://127.0.0.1:5173/mattcut/). In another terminal run
 npm --prefix web test
 npm --prefix web run build
 $env:NODE_PATH = npm root -g
+node web/test/offline-rollout.cjs
 node web/test/studio.cjs
 node web/test/editor.cjs
 node web/test/settings.cjs http://127.0.0.1:5173/mattcut/

@@ -31,7 +31,14 @@ self.addEventListener('install', (event) =>
             const path = queue.shift()
             const url = path === 'index.html' ? root : pathOf(path)
             const res = await requestAsset(path === 'index.html' ? '' : path)
-            await cache.put(url, res)
+            if (path === 'index.html') {
+              // Preserve the host's security policy but always reference this release's bundles.
+              const headers = new Headers(res.headers)
+              for (const name of ['content-encoding', 'content-length', 'etag', 'last-modified', 'vary'])
+                headers.delete(name)
+              headers.set('Content-Type', 'text/html; charset=utf-8')
+              await cache.put(url, new Response(manifest.html, { headers }))
+            } else await cache.put(url, res)
           }
         }),
       )
