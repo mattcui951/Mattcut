@@ -167,8 +167,15 @@ export class Preview {
 
   draw(scene: Scene, time: number, playing: boolean): void {
     if (this.scene !== scene) {
+      const previousBackdrop = this.composition?.backdrop
       this.scene = scene
-      this.composition = new Composition(scene)
+      this.composition = new Composition(scene, previousBackdrop)
+      const backdrop = this.composition.backdrop
+      if (backdrop && backdrop !== previousBackdrop) {
+        void backdrop.ready.then(() => {
+          if (this.composition?.backdrop === backdrop) this.scheduleRedraw()
+        })
+      }
     }
     this.time = time
     this.playing = playing

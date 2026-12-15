@@ -10,7 +10,7 @@ import {
   type TimelineData,
 } from './project'
 import { timed } from './editing'
-import { transitions, visualChannels } from './model'
+import { transitions, visualChannels, blendModes, canvasPatterns, canvasImageLimit } from './model'
 import { currentSequence, sequenceNameLimit, timelineData, withSequenceTime } from './sequences'
 import { titleAlignments, titleFonts, titlePositions } from './titles'
 
@@ -88,6 +88,44 @@ function validateTimeline({ scene, audio }: PackedTimeline, clips: Set<string>) 
       scene.beats.every((beat) => object(beat) && validOffset(beat.time) && Number.isFinite(beat.strength)),
   )
   check(scene.markers === undefined || (Array.isArray(scene.markers) && scene.markers.every(validOffset)))
+  check(
+    scene.markerDetails === undefined ||
+      (Array.isArray(scene.markerDetails) &&
+        scene.markerDetails.every(
+          (m) =>
+            object(m) &&
+            validOffset(m.time) &&
+            typeof m.name === 'string' &&
+            m.name.length <= 80 &&
+            typeof m.color === 'string' &&
+            /^#[0-9a-f]{6}$/i.test(m.color),
+        )),
+  )
+  check(
+    scene.frameStep === undefined ||
+      (Number.isInteger(scene.frameStep) && scene.frameStep >= 1 && scene.frameStep <= 120),
+  )
+  check(
+    scene.stillSeconds === undefined ||
+      (Number.isFinite(scene.stillSeconds) && scene.stillSeconds >= 0.1 && scene.stillSeconds <= 600),
+  )
+  const fill = scene.canvasFill
+  if (fill !== undefined) {
+    check(
+      object(fill) &&
+        ((fill.mode === 'blur' &&
+          Number.isInteger(fill.strength) &&
+          fill.strength >= 1 &&
+          fill.strength <= 100) ||
+          (fill.mode === 'pattern' && canvasPatterns.includes(fill.pattern)) ||
+          (fill.mode === 'image' &&
+            (fill.name === undefined || (typeof fill.name === 'string' && fill.name.length <= 255)) &&
+            (fill.src === undefined ||
+              (typeof fill.src === 'string' &&
+                fill.src.length <= canvasImageLimit &&
+                /^data:image\/(?:jpeg|png);base64,[\w+/]+={0,2}$/.test(fill.src))))),
+    )
+  }
   validateMix(scene.musicMix)
   const items = new Set<string>()
   for (const item of [...scene.segments, ...(scene.overlays ?? []), ...(scene.texts ?? []), ...audio]) {
@@ -140,9 +178,10 @@ function validateTimeline({ scene, audio }: PackedTimeline, clips: Set<string>) 
     )
     if (shot.visual !== undefined) {
       check(object(shot.visual))
-      const { fit, filter, mirrorX, mirrorY, linkScale, ...numbers } = shot.visual
+      const { fit, filter, mirrorX, mirrorY, linkScale, blendMode, ...numbers } = shot.visual
       check(
-        (fit === undefined || ['fill', 'fit'].includes(fit)) &&
+        (blendMode === undefined || blendModes.includes(blendMode)) &&
+          (fit === undefined || ['fill', 'fit'].includes(fit)) &&
           (filter === undefined || ['none', 'vivid', 'warm', 'mono'].includes(filter)) &&
           [mirrorX, mirrorY, linkScale].every((value) => value === undefined || typeof value === 'boolean') &&
           Object.values(numbers).every(Number.isFinite),

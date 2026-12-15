@@ -1,0 +1,222 @@
+.capture-library {
+  margin-bottom: 6px;
+}
+.capture-library button {
+  justify-content: flex-start;
+  width: 100%;
+  padding-inline: 6px;
+  font-size: 12px;
+  font-weight: 600;
+}
+.capture-dialog {
+  width: min(600px, calc(100% - 24px));
+  max-height: calc(100dvh - 24px);
+  padding: 20px;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+  color: var(--white);
+}
+.capture-dialog::backdrop {
+  background: #0c0d10bb;
+}
+.capture-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 16px;
+}
+.capture-header h2 {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+}
+.capture-setup fieldset {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.capture-setup legend {
+  margin: 0 0 6px;
+  padding: 0;
+  font-weight: 600;
+}
+.capture-modes {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 5px;
+}
+.capture-modes > label {
+  position: relative;
+}
+.capture-modes input,
+.capture-visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.capture-modes span {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 100%;
+  min-height: 38px;
+  padding: 6px 7px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  text-align: center;
+  cursor: pointer;
+}
+.capture-modes svg {
+  flex: none;
+}
+.capture-modes label:hover input:enabled + span {
+  background: var(--soft);
+}
+.capture-modes input:disabled + span {
+  opacity: 0.45;
+  cursor: default;
+}
+.capture-modes input:checked + span {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.capture-modes input:focus-visible + span {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.capture-setup p,
+.capture-message {
+  margin: 9px 0 0;
+  color: var(--muted);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.capture-setup .capture-inputs {
+  margin-top: 14px;
+  border-top: 1px solid var(--line);
+  padding-top: 9px;
+}
+.capture-toggles,
+.capture-devices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+}
+.capture-toggles label {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 30px;
+  cursor: pointer;
+}
+.capture-toggles input {
+  width: auto;
+  flex: none;
+  accent-color: var(--accent);
+  margin: 0;
+}
+.capture-field {
+  flex: 1 1 160px;
+  min-width: 0;
+  display: grid;
+  gap: 5px;
+  margin-top: 7px;
+}
+.capture-field select {
+  width: 100%;
+  text-overflow: ellipsis;
+}
+.capture-device-button {
+  margin-top: 5px;
+}
+.capture-screen {
+  position: relative;
+  display: grid;
+  place-items: center;
+  aspect-ratio: 16 / 9;
+  max-height: 55dvh;
+  overflow: hidden;
+  background: #0c0d10;
+  border-radius: 6px;
+}
+.capture-screen video {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.capture-screen output {
+  z-index: 1;
+  min-width: 1.6em;
+  padding: 0 0.2em;
+  color: white;
+  background: #0c0d10dc;
+  border-radius: 6px;
+  font: 600 3rem var(--mono);
+  text-align: center;
+}
+.capture-live {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--accent);
+}
+.capture-live::before {
+  content: '';
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.capture-live time {
+  font-family: var(--mono);
+}
+.capture-error {
+  color: #ffb5a5;
+}
+.capture-actions {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 16px;
+}
+.capture-actions:empty {
+  display: none;
+}
+.capture-download {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 32px;
+  padding-inline: 8px;
+  border-radius: 6px;
+  text-decoration: none;
+}
+.capture-download:hover {
+  background: var(--soft);
+}
+.capture-download[aria-disabled='true'] {
+  opacity: 0.36;
+  cursor: default;
+}
+@media (max-width: 420px) {
+  .capture-dialog {
+    padding: 14px;
+  }
+  .capture-modes span {
+    flex-direction: column;
+  }
+}

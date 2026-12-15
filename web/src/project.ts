@@ -15,6 +15,9 @@ export type TimelineData = Omit<Scene, 'clips'> & {
   audio?: AudioItem[]
   musicMix?: Mix
   markers?: number[]
+  markerDetails?: { time: number; name: string; color: string }[]
+  stillSeconds?: number
+  frameStep?: number
   trackLocked?: boolean
   song: Song | null
   options: CutOptions

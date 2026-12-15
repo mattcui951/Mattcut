@@ -1,4 +1,4 @@
-import { useRef, useState, useEffect, useMemo, type PointerEvent } from 'react'
+import { useRef, useState, useEffect, useMemo, type CSSProperties, type PointerEvent } from 'react'
 import { captionText } from './titles'
 import {
   Scissors,
@@ -24,6 +24,8 @@ import { atTime, clamp, clock, seconds, type Project } from './project'
 import type { Segment } from './model'
 import { Sequences } from './SequenceSwitcher'
 import { decodeAudioFile, decodeCameraAudio, type AudioItem } from './audio'
+import { MarkerMenu, type MarkerMenuHandle } from './MarkerMenu'
+import { defaultMarkerColor } from './markers'
 type LaneItem = { id: string; start: number; end: number; label: string; locked?: boolean; audio?: AudioItem }
 function Waveform({ item }: { item: AudioItem }) {
   const [path, setPath] = useState('')
@@ -105,7 +107,6 @@ function lanesFor(p: Project) {
 type Props = {
   report: (s: string) => void
   edit: (p: Project, t?: number) => void
-  marker: () => void
   pickLane: (kind: string, id: string, t: number) => void
   tool: string
   activeId: string
@@ -128,7 +129,6 @@ type Props = {
 export function Timeline({
   report,
   edit,
-  marker,
   pickLane,
   tool,
   activeId,
@@ -153,10 +153,19 @@ export function Timeline({
   const [pending, setPending] = useState<{ i: number; t: number } | null>(null)
   const scroller = useRef<HTMLDivElement>(null),
     ruler = useRef<HTMLDivElement>(null)
+  const markerMenu = useRef<MarkerMenuHandle>(null)
   const len = p.duration || 16
   const pos = (s: number) => (s / len) * 100 + '%'
   const visual = useMemo(() => new Map(p.clips.map((c) => [c.id, c])), [p.clips])
   const beats = p.beats.filter((b) => b.time < len)
+  const markerTimes = useMemo(
+    () => (p.markers ?? []).filter((t) => t >= 0 && t <= len).sort((a, b) => a - b),
+    [p.markers, len],
+  )
+  const markerDetails = useMemo(
+    () => new Map(p.markerDetails?.map((item) => [item.time, item])),
+    [p.markerDetails],
+  )
   const tick =
     [0.25, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 1800].find((n) => len / n / zoom < 18) ?? 3600
   const overlay = selected && p.overlays?.includes(selected)
@@ -184,6 +193,13 @@ export function Timeline({
     if (x > el.scrollLeft + el.clientWidth || x < el.scrollLeft) el.scrollLeft = Math.max(0, x - 50)
   }, [playing, time, len])
   const segmentIndex = p.segments.findIndex((s) => s.id === selected?.id)
+  function jumpToMarker(t: number) {
+    seek(t)
+    const el = scroller.current
+    if (!el) return
+    const x = (el.scrollWidth * t) / len
+    if (x >= el.scrollLeft + el.clientWidth || x < el.scrollLeft) el.scrollLeft = x - el.clientWidth / 2
+  }
   const pointerTime = (x: number) => {
     const rect = ruler.current!.getBoundingClientRect()
     return clamp(((x - rect.left) / rect.width) * len, 0, len)
@@ -334,17 +350,24 @@ export function Timeline({
           <Trash2 />
         </button>
         <i className="divider" />
-        <button title="Toggle timeline marker (Shift+M)" onClick={marker} disabled={!p.duration}>
-          <Bookmark />
-        </button>
+        <MarkerMenu
+          ref={markerMenu}
+          p={p}
+          time={time}
+          times={markerTimes}
+          edit={edit}
+          jump={jumpToMarker}
+          report={report}
+        />
         <button
           onClick={beat}
           disabled={!p.song || time >= p.duration}
           title="Toggle beat marker (M)"
           className="beat-tool"
+          aria-label={near ? 'Remove beat' : 'Add beat'}
         >
           <Diamond size={14} fill={near ? 'currentColor' : 'none'} />
-          {near ? 'Remove beat' : 'Add beat'}
+          <span>{near ? 'Remove beat' : 'Add beat'}</span>
         </button>
         <div className="grow" />
         <button
@@ -419,21 +442,37 @@ export function Timeline({
                   {tick < 1 && (i * tick) % 1 ? '.' + String((i * tick) % 1).split('.')[1] : ''}
                 </span>
               ))}
-              {p.markers?.map(
-                (t) =>
-                  t <= len && (
-                    <button
-                      className="flag"
-                      key={t}
-                      title={'Marker at ' + seconds(t)}
-                      style={{ left: pos(t) }}
-                      onPointerDown={(e) => e.stopPropagation()}
-                      onClick={() => seek(t)}
-                    >
-                      <Bookmark size={13} fill="currentColor" />
-                    </button>
-                  ),
-              )}
+              {markerTimes.map((t, index) => {
+                const detail = markerDetails.get(t)
+                const label = detail?.name ? detail.name + ' at ' + seconds(t) : 'Marker at ' + seconds(t)
+                const alignRight = t > len * 0.86
+                const neighbor = alignRight ? (markerTimes[index - 1] ?? 0) : (markerTimes[index + 1] ?? len)
+                return (
+                  <button
+                    className={'flag' + (alignRight ? ' flag-end' : '')}
+                    key={t}
+                    title={label + ' (right-click to edit)'}
+                    aria-label={label}
+                    style={
+                      {
+                        left: pos(t),
+                        '--marker-available': pos(Math.abs(neighbor - t)),
+                        '--marker-color': detail?.color ?? defaultMarkerColor,
+                      } as CSSProperties
+                    }
+                    onPointerDown={(event) => event.stopPropagation()}
+                    onClick={() => jumpToMarker(t)}
+                    onContextMenu={(event) => {
+                      event.preventDefault()
+                      jumpToMarker(t)
+                      markerMenu.current?.open(event.currentTarget, t)
+                    }}
+                  >
+                    <Bookmark size={13} fill="currentColor" aria-hidden="true" />
+                    {detail?.name && <b>{detail.name}</b>}
+                  </button>
+                )
+              })}
             </div>
             <div className="filmrow">
               {!p.segments.length && <span className="emptyrow">Import a video or photo to start</span>}

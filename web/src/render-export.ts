@@ -178,6 +178,7 @@ export async function renderExport(
   canvas.height = outputHeight
   const context = canvas.getContext('2d', { alpha: false })
   if (!context) throw new Error('This browser could not create a video export canvas.')
+  if (composition.backdrop) await abortable(composition.backdrop.ready, signal)
 
   const fps = scene.fps && FRAME_RATES.includes(scene.fps) ? scene.fps : 30
   const frameCount = Math.ceil(scene.duration * fps)

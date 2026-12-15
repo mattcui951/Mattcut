@@ -1,5 +1,19 @@
 import type { Mix } from './audio'
 import type { TextCue } from './titles'
+
+export const blendModes = [
+  'normal', 'lighten', 'screen', 'darken', 'multiply', 'overlay', 'soft-light', 'difference',
+] as const
+export type BlendMode = (typeof blendModes)[number]
+
+export const canvasPatterns = ['checker', 'stripes', 'dots'] as const
+export type CanvasPatternName = (typeof canvasPatterns)[number]
+export const canvasImageLimit = 3_000_000
+export type CanvasFillSettings =
+  | { mode: 'blur'; strength: number }
+  | { mode: 'image'; src?: string; name?: string }
+  | { mode: 'pattern'; pattern: CanvasPatternName }
+
 export type Visual = {
   x?: number
   y?: number
@@ -9,6 +23,7 @@ export type Visual = {
   linkScale?: boolean
   rotation?: number
   opacity?: number
+  blendMode?: BlendMode
   fit?: 'fit' | 'fill'
   mirrorX?: boolean
   mirrorY?: boolean
@@ -65,6 +80,7 @@ export type CutOptions = {
 export type Scene = {
   overlays?: Segment[]
   background?: string
+  canvasFill?: CanvasFillSettings
   fps?: number
   resolution?: 720 | 1080
   texts?: TextCue[]

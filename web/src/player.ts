@@ -19,6 +19,7 @@ export function usePlayer(p: Project, onError?: (error: unknown) => void) {
     raf = useRef(0),
     version = useRef(0)
   const scene = useRef(p)
+  const reversing = useRef(false)
   useEffect(() => {
     if (canvas.current) preview.current = new Preview(canvas.current)
     return () => {
@@ -32,11 +33,12 @@ export function usePlayer(p: Project, onError?: (error: unknown) => void) {
   }, [])
   useEffect(() => {
     scene.current = p
-    preview.current?.draw(p, pos.current, running.current)
+    preview.current?.draw(p, pos.current, running.current && !reversing.current)
   }, [p])
   function cancelPlayback() {
     ++version.current
     running.current = false
+    reversing.current = false
     pending.current = false
     cancelAnimationFrame(raf.current)
     stopAudio.current?.()
@@ -51,6 +53,30 @@ export function usePlayer(p: Project, onError?: (error: unknown) => void) {
     pos.current = Math.max(0, t)
     show(pos.current)
     stop()
+  }
+  // Decode reverse shuttle frames at their source timestamps. Native media
+  // playback rates cannot reliably run backwards across browser engines.
+  function reverse() {
+    if (!p.duration) return
+    cancelPlayback()
+    const session = version.current
+    const offset = pos.current > 0 ? pos.current : p.duration
+    const start = performance.now()
+    running.current = true
+    reversing.current = true
+    setPlaying(true)
+    const frame = () => {
+      if (!running.current || version.current !== session) return
+      pos.current = Math.max(0, offset - (performance.now() - start) / 1000)
+      show(pos.current)
+      if (pos.current <= 0) {
+        stop()
+        return
+      }
+      preview.current?.draw(scene.current, pos.current, false)
+      raf.current = requestAnimationFrame(frame)
+    }
+    frame()
   }
   async function play(until = p.duration) {
     if (!p.duration) return
@@ -126,5 +152,5 @@ export function usePlayer(p: Project, onError?: (error: unknown) => void) {
       gain.current.gain.setTargetAtTime(muted.current ? 0 : 1, ctx.current.currentTime, 0.008)
     setMute(muted.current)
   }
-  return { canvas, play, stop, seek, time, playing, mute, toggleMute }
+  return { canvas, play, reverse, stop, seek, time, playing, mute, toggleMute }
 }

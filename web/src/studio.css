@@ -291,3 +291,19 @@
     grid-template-rows: 50px minmax(0, 1fr) clamp(268px, 35.8vh, 380px) 22px;
   }
 }
+.media-import {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.media-import button:first-child {
+  color: var(--muted);
+  padding-inline: 7px;
+}
+.filetools.timeline-prefs {
+  margin-top: -10px;
+}
+.timeline-prefs label {
+  margin-top: 0;
+  min-width: 0;
+}

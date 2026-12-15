@@ -1,10 +1,11 @@
 # MattCut
 
-[Open the browser editor](https://tonalette.com/mattcut/) · [Editing guide and tests](web/README.md)
+[Open the browser editor](https://tonalette.com/mattcut/) · [Check this browser](https://tonalette.com/mattcut/?check=1) · [Editing guide and tests](web/README.md)
 
 MattCut is a local-first video editor built with React, TypeScript, Web Audio, Canvas and WebCodecs. Press Space to play the sample or open **Projects** to start an edit.
 
-- Cut, trim, arrange and retime shots across timelines with layered visuals, keyframes and transitions.
+- Import folders or record your screen, camera or both. Review takes before adding them to the timeline.
+- Cut, trim, arrange and retime shots across timelines with named markers, layered visuals, blend modes, custom backgrounds, keyframes and transitions.
 - Mix original sound, local music and microphone recordings. Snap cuts to beats.
 - Transcribe speech, group voices and translate timed captions on the device. Edit speaker names, original text, translations and timings. Burn captions into a movie or export SRT, WebVTT and timed text.
 - Save portable projects, export MP4, MOV or WebM, and render WAV audio. Encoder support varies by browser.

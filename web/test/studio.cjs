@@ -42,7 +42,7 @@ async function test() {
           .getContext('2d')
           .getImageData(640, 360, 1, 1)
           .data.slice(0, 3)
-          .some((v) => v > 10),
+          .some((v) => v > 30),
       undefined,
       { timeout: 15000 },
     )
@@ -119,8 +119,7 @@ async function test() {
     await p.locator('.projectname').click()
     await click('New project')
     await p
-      .locator('input[type=file]')
-      .first()
+      .getByLabel('Import footage and music', { exact: true })
       .setInputFiles(['1.mp4', '2.jpg', 'beat.wav'].map((name) => resolve(__dirname, '../public/demo', name)))
     await wait()
     await shots.first().waitFor()

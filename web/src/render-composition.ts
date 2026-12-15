@@ -1,6 +1,9 @@
 import {
+  canvasImageLimit,
   visualChannels,
   type Beat,
+  type CanvasFillSettings,
+  type CanvasPatternName,
   type Clip,
   type Scene,
   type Segment,
@@ -22,6 +25,8 @@ type Frame = {
   zoom: number
   flash: number
   background: string
+  canvasFill?: CanvasFillSettings
+  backgroundPicture?: HTMLImageElement
   texts: NonNullable<Scene['texts']>
   time: number
 }
@@ -39,6 +44,7 @@ export const visualDefaults: VisualSettings = {
   linkScale: true,
   rotation: 0,
   opacity: 1,
+  blendMode: 'normal',
   fit: 'fill',
   mirrorX: false,
   mirrorY: false,
@@ -127,12 +133,27 @@ function beatPulse(beat: Beat | undefined, time: number, attack: number, release
   return (0.4 + 0.6 * clamp(beat.strength)) * level ** 2
 }
 
+class BackdropImage {
+  readonly image = new Image()
+  readonly ready: Promise<void>
+
+  constructor(readonly src: string) {
+    this.image.src = src
+    this.ready = this.image.decode().catch(() => undefined)
+  }
+}
+
 export class Composition {
   readonly shots: Shot[]
   readonly overlays: Shot[]
+  readonly backdrop?: BackdropImage
   private readonly beats: Beat[]
 
-  constructor(private readonly scene: Scene) {
+  constructor(private readonly scene: Scene, previousBackdrop?: BackdropImage) {
+    const src = scene.canvasFill?.mode === 'image' ? scene.canvasFill.src : undefined
+    if (src && src.length <= canvasImageLimit && /^data:image\/(jpeg|png);base64,/.test(src)) {
+      this.backdrop = previousBackdrop?.src === src ? previousBackdrop : new BackdropImage(src)
+    }
     const clips = new Map(scene.clips.map((clip) => [clip.id, clip]))
     const resolve = (segments: Segment[]) =>
       segments.flatMap((segment) => {
@@ -197,6 +218,9 @@ export class Composition {
       zoom: this.scene.zoom ? 1 + pulse * 0.095 : 1,
       flash,
       background: this.scene.background || BACKGROUND,
+      canvasFill: this.scene.canvasFill,
+      backgroundPicture:
+        this.backdrop?.image.complete && this.backdrop.image.naturalWidth ? this.backdrop.image : undefined,
       texts: this.scene.texts ?? [],
       time,
     }
@@ -246,6 +270,9 @@ const presets = {
 type Filter = typeof presets.none
 const dissolveCanvases = new WeakMap<CanvasRenderingContext2D, CanvasRenderingContext2D>()
 const filterCanvases = new WeakMap<CanvasRenderingContext2D, CanvasRenderingContext2D>()
+const blurCanvases = new WeakMap<CanvasRenderingContext2D, CanvasRenderingContext2D>()
+const blurSamples = new WeakMap<CanvasRenderingContext2D, CanvasRenderingContext2D>()
+const patternTiles = new WeakMap<CanvasRenderingContext2D, { key: string; pattern: CanvasPattern }>()
 
 function scratch(
   context: CanvasRenderingContext2D,
@@ -312,19 +339,20 @@ function colorize(
   return buffer.canvas
 }
 
-function drawLayer(context: CanvasRenderingContext2D, picture: Picture, visual = visualDefaults, zoom = 1) {
-  const width =
-    'videoWidth' in picture
-      ? picture.videoWidth
-      : 'naturalWidth' in picture
-        ? picture.naturalWidth
-        : picture.width
-  const height =
-    'videoHeight' in picture
-      ? picture.videoHeight
-      : 'naturalHeight' in picture
-        ? picture.naturalHeight
-        : picture.height
+function dimensions(picture: Picture): [width: number, height: number] {
+  if ('videoWidth' in picture) return [picture.videoWidth, picture.videoHeight]
+  if ('naturalWidth' in picture) return [picture.naturalWidth, picture.naturalHeight]
+  return [picture.width, picture.height]
+}
+
+function drawLayer(
+  context: CanvasRenderingContext2D,
+  picture: Picture,
+  visual = visualDefaults,
+  zoom = 1,
+  overlay = false,
+) {
+  const [width, height] = dimensions(picture)
   if (!width || !height || visual.opacity <= 0) return
   const { width: targetWidth, height: targetHeight } = context.canvas
   const geometry = visualGeometry(width, height, targetWidth, targetHeight, visual)
@@ -340,6 +368,7 @@ function drawLayer(context: CanvasRenderingContext2D, picture: Picture, visual =
   const filtered =
     filter.brightness !== 1 || filter.contrast !== 1 || filter.saturation !== 1 || filter.sepia > 0
   context.save()
+  if (overlay && visual.blendMode !== 'normal') context.globalCompositeOperation = visual.blendMode
   context.globalAlpha *= clamp(visual.opacity)
   context.translate((0.5 + visual.x) * targetWidth, (0.5 + visual.y) * targetHeight)
   context.rotate((visual.rotation * Math.PI) / 180)
@@ -367,6 +396,95 @@ function drawLayer(context: CanvasRenderingContext2D, picture: Picture, visual =
   context.restore()
 }
 
+function drawCover(context: CanvasRenderingContext2D, picture: Picture, margin = 0) {
+  const [sourceWidth, sourceHeight] = dimensions(picture)
+  if (!sourceWidth || !sourceHeight) return
+  const { width, height } = context.canvas
+  const scale = Math.max((width + margin * 2) / sourceWidth, (height + margin * 2) / sourceHeight)
+  const w = sourceWidth * scale
+  const h = sourceHeight * scale
+  context.drawImage(picture, (width - w) / 2, (height - h) / 2, w, h)
+}
+
+function drawBlur(context: CanvasRenderingContext2D, picture: Picture, strength: number) {
+  const { width, height } = context.canvas
+  const scale = Math.min(1, 384 / Math.max(width, height))
+  const w = Math.max(1, Math.round(width * scale))
+  const h = Math.max(1, Math.round(height * scale))
+  const buffer = scratch(context, blurCanvases, w, h)
+  const radius = Math.min(w, h) * (0.002 + 0.048 * (between(strength, 1, 100) / 100) ** 1.5)
+  buffer.clearRect(0, 0, w, h)
+  if (typeof buffer.filter === 'string') {
+    buffer.save()
+    buffer.filter = `blur(${radius}px)`
+    drawCover(buffer, picture, Math.ceil(3 * radius))
+    buffer.restore()
+  } else {
+    // Smooth resampling supplies the backdrop on browsers without Canvas 2D filters.
+    const divisor = Math.max(1, radius * 2)
+    const sample = scratch(
+      context,
+      blurSamples,
+      Math.max(1, Math.round(w / divisor)),
+      Math.max(1, Math.round(h / divisor)),
+    )
+    sample.clearRect(0, 0, sample.canvas.width, sample.canvas.height)
+    sample.imageSmoothingQuality = 'high'
+    drawCover(sample, picture)
+    buffer.drawImage(sample.canvas, 0, 0, w, h)
+  }
+  context.drawImage(buffer.canvas, 0, 0, width, height)
+}
+
+function drawPattern(context: CanvasRenderingContext2D, name: CanvasPatternName) {
+  const { width, height } = context.canvas
+  const size = Math.max(8, Math.round(Math.min(width, height) / 18 / 2) * 2)
+  const key = `${name}:${size}`
+  let tile = patternTiles.get(context)
+  if (tile?.key !== key) {
+    const canvas = document.createElement('canvas')
+    canvas.width = canvas.height = size
+    const brush = canvas.getContext('2d')!
+    brush.fillStyle = '#292a2d'
+    brush.fillRect(0, 0, size, size)
+    brush.fillStyle = brush.strokeStyle = '#43454a'
+    if (name === 'checker') {
+      const half = size / 2
+      brush.fillRect(0, 0, half, half)
+      brush.fillRect(half, half, half, half)
+    } else if (name === 'stripes') {
+      brush.lineWidth = size / 5
+      brush.beginPath()
+      for (let offset = -size; offset <= size; offset += size) {
+        brush.moveTo(offset, 0)
+        brush.lineTo(offset + size, size)
+      }
+      brush.stroke()
+    } else {
+      brush.beginPath()
+      brush.arc(size / 2, size / 2, size * 0.12, 0, Math.PI * 2)
+      brush.fill()
+    }
+    const pattern = context.createPattern(canvas, 'repeat')
+    if (!pattern) return
+    tile = { key, pattern }
+    patternTiles.set(context, tile)
+  }
+  context.fillStyle = tile.pattern
+  context.fillRect(0, 0, width, height)
+}
+
+function drawBackground(context: CanvasRenderingContext2D, frame: Frame, picture?: Picture) {
+  const { width, height } = context.canvas
+  context.fillStyle = BACKGROUND
+  context.fillStyle = frame.background
+  context.fillRect(0, 0, width, height)
+  const fill = frame.canvasFill
+  if (fill?.mode === 'blur' && picture) drawBlur(context, picture, fill.strength)
+  if (fill?.mode === 'image' && frame.backgroundPicture) drawCover(context, frame.backgroundPicture)
+  if (fill?.mode === 'pattern') drawPattern(context, fill.pattern)
+}
+
 export function paint(
   context: CanvasRenderingContext2D,
   frame: Frame,
@@ -376,14 +494,11 @@ export function paint(
 ): void {
   const { width, height } = context.canvas
   context.globalAlpha = 1
-  context.fillStyle = BACKGROUND
-  context.fillStyle = frame.background
-  context.fillRect(0, 0, width, height)
+  drawBackground(context, frame, previous ?? current)
   if (previous) drawLayer(context, previous, frame.previous?.visual, frame.zoom)
   if (current && previous && frame.mix < 1) {
     const incoming = scratch(context, dissolveCanvases, width, height)
-    incoming.fillStyle = context.fillStyle
-    incoming.fillRect(0, 0, width, height)
+    drawBackground(incoming, frame, current)
     drawLayer(incoming, current, frame.current?.visual, frame.zoom)
     context.save()
     if (frame.transition === 'wipe-left' || frame.transition === 'wipe-right') {
@@ -411,7 +526,7 @@ export function paint(
   }
   context.globalAlpha = 1
   overlays.forEach((picture, index) => {
-    if (picture) drawLayer(context, picture, frame.overlays[index].visual)
+    if (picture) drawLayer(context, picture, frame.overlays[index].visual, 1, true)
   })
   if (frame.texts.length) drawTitles(context, frame.texts, frame.time)
 }

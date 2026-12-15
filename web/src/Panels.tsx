@@ -9,6 +9,7 @@ import {
   ChevronRight,
   Film,
   FolderPlus,
+  FolderOpen,
   Image as Picture,
   LockKeyhole,
   LockKeyholeOpen,
@@ -24,6 +25,7 @@ import {
 } from 'lucide-react'
 import { clock, seconds, type Project } from './project'
 import { TitlePanel } from './TitlePanel'
+import { CanvasFill } from './CanvasFill'
 import { AudioPanel } from './AudioPanel'
 import { VisualEditor, pipDefaults } from './visual'
 import type { Segment } from './model'
@@ -65,6 +67,7 @@ export function Library({
   removeSong: () => void
 }) {
   const input = useRef<HTMLInputElement>(null),
+    folder = useRef<HTMLInputElement>(null),
     audio = useRef<HTMLInputElement>(null)
   const pick = (files: FileList | null) => {
     if (files?.length) add(Array.from(files))
@@ -73,10 +76,44 @@ export function Library({
     <aside className="left panel">
       <header className="panelhead">
         <h2>Media</h2>
-        <button className="soft" onClick={() => input.current?.click()}>
-          <Plus size={15} /> Import
-        </button>
+        <div className="media-import">
+          <button
+            title="Import a folder of videos and photos"
+            aria-label="Import folder"
+            onClick={() => folder.current?.click()}
+          >
+            <FolderOpen size={16} />
+          </button>
+          <button className="soft" onClick={() => input.current?.click()}>
+            <Plus size={15} /> Import
+          </button>
+        </div>
       </header>
+      <input
+        type="file"
+        hidden
+        aria-label="Choose media folder"
+        multiple
+        ref={(node) => {
+          folder.current = node
+          node?.setAttribute('webkitdirectory', '')
+        }}
+        onChange={(e) => {
+          const group = Array.from(e.currentTarget.files ?? []).sort((a, b) =>
+            a.webkitRelativePath.localeCompare(b.webkitRelativePath, undefined, { numeric: true }),
+          )
+          if (group.length)
+            add(
+              group.filter(
+                (f) =>
+                  !f.webkitRelativePath.split('/').some((part) => part.startsWith('.')) &&
+                  (/^(video|image)\//.test(f.type) ||
+                    /\.(mov|mkv|mp4|webm|png|jpe?g|webp|avif)$/i.test(f.name)),
+              ),
+            )
+          e.currentTarget.value = ''
+        }}
+      />
       <input
         type="file"
         hidden
@@ -416,6 +453,7 @@ export function Inspector({
                   </div>
                 )}
                 <VisualEditor
+                  allowBlend={isLayer}
                   clip={clip}
                   ratio={p.ratio}
                   segment={selected}
@@ -464,14 +502,7 @@ export function Inspector({
               </fieldset>
             </>
           )}
-          <label className="canvasColor">
-            Canvas color
-            <input
-              type="color"
-              value={p.background ?? '#111111'}
-              onChange={(e) => edit({ ...p, background: e.target.value })}
-            />
-          </label>
+          <CanvasFill p={p} edit={edit} />
         </div>
       ) : (
         <>

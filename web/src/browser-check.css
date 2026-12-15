@@ -1,0 +1,118 @@
+.browser-check {
+  min-height: 100dvh;
+  background: var(--bg);
+  padding: 0 5vw 48px;
+  overflow: auto;
+  height: 100dvh;
+}
+.browser-check nav,
+.browser-check nav a,
+.browser-check .check-actions,
+.browser-check .brand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.browser-check nav {
+  height: 66px;
+  justify-content: space-between;
+  border-bottom: 1px solid var(--line);
+}
+.browser-check nav a {
+  text-decoration: none;
+  color: var(--accent);
+}
+.browser-check section {
+  max-width: 980px;
+  margin: clamp(24px, 8vh, 96px) auto 0;
+}
+.browser-check h1 {
+  font-size: clamp(28px, 4vw, 42px);
+  letter-spacing: -0.045em;
+  margin: 0;
+}
+.browser-check p {
+  line-height: 1.6;
+  color: var(--muted);
+  margin: 12px 0 24px;
+  font-size: 14px;
+  max-width: 60ch;
+}
+.check-layout {
+  display: grid;
+  grid-template-columns: 1.4fr 1fr;
+  gap: clamp(24px, 5vw, 64px);
+  align-items: start;
+}
+.browser-check video {
+  display: block;
+  aspect-ratio: 16 / 9;
+  background: #080809;
+  width: 100%;
+  border-radius: 9px;
+  object-fit: contain;
+}
+.browser-check ol {
+  margin: 0 0 18px;
+  padding: 0;
+}
+.browser-check li {
+  display: flex;
+  gap: 14px;
+  align-items: center;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--line);
+  font-weight: 550;
+}
+.browser-check li:first-child {
+  padding-top: 0;
+}
+.browser-check li span {
+  font: 13px var(--mono);
+  color: var(--muted);
+  width: 18px;
+  text-align: center;
+}
+.browser-check li small {
+  display: block;
+  font: 12px var(--mono);
+  color: var(--muted);
+  overflow-wrap: anywhere;
+  margin-top: 3px;
+}
+.browser-check li small:empty {
+  display: none;
+}
+.browser-check .passed svg {
+  color: var(--mint);
+}
+.browser-check .failed small,
+.browser-check .failed svg,
+.browser-check .running span {
+  color: var(--accent);
+}
+.browser-check .check-actions button.primary {
+  height: 38px;
+  padding: 0 17px;
+}
+.browser-check textarea {
+  width: 100%;
+  margin-top: 12px;
+  height: 140px;
+}
+@media (max-width: 740px) {
+  .check-layout {
+    grid-template-columns: 1fr;
+    gap: 0;
+  }
+  .browser-check section {
+    max-width: 500px;
+  }
+  .browser-check p {
+    font-size: 13px;
+    margin: 8px 0 18px;
+  }
+  .browser-check li {
+    padding: 9px 0;
+  }
+}

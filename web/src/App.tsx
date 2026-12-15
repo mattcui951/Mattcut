@@ -31,10 +31,12 @@ import { readCaptions } from './caption-files'
 import { ExportPanel } from './ExportPanel'
 import { exportDimensions } from './render'
 import { LinkedMedia } from './LinkedMedia'
+import { Capture } from './Capture'
 import { useDraftFolder } from './DraftFolder'
 import { timed, arrange, assertEditable, patchShot, pasteShot, splitShot, trimSource } from './editing'
 import { downloadBlob, packageProject, unpackProject } from './portable'
 import { Timeline } from './Timeline'
+import { adjacentMarker, markerNear } from './markers'
 import { Templates, Slots } from './TemplatePicker'
 import { templateSlots } from './templates'
 import { currentSequence, withSequenceTime, usesClipInOtherSequence } from './sequences'
@@ -63,7 +65,8 @@ import type { Segment } from './model'
 function append(current: Project, clips: Media[]) {
   let t = current.segments.at(-1)?.end ?? 0
   const added = clips.map((c) => {
-    const s = { id: uid(), clipId: c.id, start: t, end: t + c.duration, locked: false, offset: 0 }
+    const duration = c.kind === 'image' ? (current.stillSeconds ?? c.duration) : c.duration
+    const s = { id: uid(), clipId: c.id, start: t, end: t + duration, locked: false, offset: 0 }
     t = s.end
     return s
   })
@@ -95,7 +98,7 @@ export default function App() {
   const past = useRef<Project[]>([]),
     future = useRef<Project[]>([]),
     abort = useRef<AbortController | null>(null)
-  const { canvas, play, stop, seek, time, playing, mute, toggleMute } = usePlayer(p, error)
+  const { canvas, play, reverse, stop, seek, time, playing, mute, toggleMute } = usePlayer(p, error)
   const selected =
     p.overlays?.find((s) => s.id === id) ?? p.segments.find((s) => s.id === id) ?? atTime(p.segments, time)
   const isLayer = !!selected && !!p.overlays?.includes(selected)
@@ -282,7 +285,11 @@ export default function App() {
     select('')
   }
   async function add(files: File[]) {
-    if (!files.length || busy || modal) return
+    if (busy || modal) return
+    if (!files.length) {
+      say('No supported videos or photos in this folder.')
+      return
+    }
     const packaged = files.find((f) => /\.mattcut$/i.test(f.name))
     if (packaged) {
       await run('Opening project…', async () => project(await unpackProject(packaged)))
@@ -435,11 +442,12 @@ export default function App() {
   function overlay(clipId: string) {
     const c = p.clips.find((c) => c.id === clipId)!
     const start = time >= p.duration ? 0 : time
+    const duration = c.kind === 'image' ? (p.stillSeconds ?? c.duration) : c.duration
     const item = {
       id: uid(),
       clipId,
       start,
-      end: start + Math.min(c.duration, p.duration - start || c.duration),
+      end: start + Math.min(duration, p.duration - start || duration),
       visual: { ...pipDefaults },
       offset: 0,
       locked: false,
@@ -503,9 +511,10 @@ export default function App() {
   }
   function marker() {
     const markers = p.markers ?? [],
-      near = markers.find((t) => Math.abs(time - t) < 1 / fps)
+      near = markerNear(markers, time, fps)
     const next = {
       ...p,
+      markerDetails: p.markerDetails?.filter((m) => m.time !== near),
       markers:
         near === undefined ? [...markers, time].sort((a, b) => a - b) : markers.filter((t) => t !== near),
     }
@@ -599,6 +608,21 @@ export default function App() {
       )
         return
       const k = e.key.toLowerCase()
+      if (k === 'home' || k === 'end' || (e.metaKey && (k === 'arrowleft' || k === 'arrowright'))) {
+        e.preventDefault()
+        jump(k === 'home' || k === 'arrowleft' ? 0 : p.duration)
+        return
+      }
+      if (e.altKey && (k === 'arrowup' || k === 'arrowdown')) {
+        e.preventDefault()
+        const target = adjacentMarker(
+          (p.markers ?? []).filter((m) => m <= p.duration),
+          time,
+          k === 'arrowup' ? -1 : 1,
+        )
+        if (target !== undefined) jump(target)
+        return
+      }
       if (e.ctrlKey || e.metaKey) {
         if (['x', 'c', 'v', 'd', 's'].includes(k)) {
           e.preventDefault()
@@ -625,7 +649,15 @@ export default function App() {
         e.preventDefault()
         const d = k === 'arrowleft' ? -1 : 1
         if (e.shiftKey) next(d)
-        else jump(time + d / fps)
+        else jump(time + (d * (e.altKey ? (p.frameStep ?? 5) : 1)) / fps)
+      }
+      if (!e.repeat && !e.altKey) {
+        if (k === 'j') reverse()
+        if (k === 'k') stop()
+        if (k === 'p') {
+          stop()
+          void play()
+        }
       }
       if (k === 'm' && !e.repeat) {
         if (e.shiftKey || !p.song) marker()
@@ -728,6 +760,7 @@ export default function App() {
           p={p}
           slots={
             <>
+              <Capture key={p.id} add={add} pause={stop} />
               <LinkedMedia p={p} edit={edit} report={say} add={addLinked} />
               <Slots
                 p={p}
@@ -870,7 +903,6 @@ export default function App() {
           select,
           split,
           edit,
-          marker,
           pickLane,
           activeId,
           tool,
@@ -965,6 +997,48 @@ export default function App() {
                     </select>
                   </label>
                 </div>
+                <div className="filetools timeline-prefs">
+                  <label>
+                    Still duration (s)
+                    <input
+                      type="number"
+                      min="0.1"
+                      max="600"
+                      step="0.1"
+                      key={p.id + 'still'}
+                      defaultValue={p.stillSeconds ?? 5}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') e.currentTarget.blur()
+                      }}
+                      onBlur={(e) => {
+                        const value = e.currentTarget.valueAsNumber
+                        if (!Number.isFinite(value) || value < 0.1 || value > 600)
+                          e.currentTarget.value = String(p.stillSeconds ?? 5)
+                        else if (value !== (p.stillSeconds ?? 5)) edit({ ...p, stillSeconds: value })
+                      }}
+                    />
+                  </label>
+                  <label>
+                    Frame jump
+                    <input
+                      type="number"
+                      min="1"
+                      max="120"
+                      step="1"
+                      key={p.id + 'jump'}
+                      defaultValue={p.frameStep ?? 5}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') e.currentTarget.blur()
+                      }}
+                      onBlur={(e) => {
+                        const value = e.currentTarget.valueAsNumber
+                        if (!Number.isInteger(value) || value < 1 || value > 120)
+                          e.currentTarget.value = String(p.frameStep ?? 5)
+                        else if (value !== (p.frameStep ?? 5)) edit({ ...p, frameStep: value })
+                      }}
+                    />
+                  </label>
+                </div>
                 <div className="filetools">
                   <button className="primary" onClick={() => project(blank())}>
                     <Plus />
@@ -1043,6 +1117,10 @@ export default function App() {
                 <div className="keys">
                   {[
                     ['Space', 'Play or pause'],
+                    ['J / K / P', 'Reverse silently, pause, play'],
+                    ['Home / End', 'Start or end of timeline'],
+                    ['⌥ or Alt + ← / →', 'Jump ' + (p.frameStep ?? 5) + ' frames'],
+                    ['⌥ or Alt + ↑ / ↓', 'Previous or next marker'],
                     ['[ / ]', 'Trim start / end to playhead'],
                     ['Shift + M', 'Add or remove marker'],
                     ['Ctrl / ⌘ + C, X, V, D', 'Copy, cut, paste, duplicate'],
@@ -1060,6 +1138,9 @@ export default function App() {
                     </div>
                   ))}
                 </div>
+                <a target="_blank" rel="noopener" href="/mattcut/?check=1">
+                  Browser check <ArrowUpRight size={14} />
+                </a>
                 <a target="_blank" rel="noopener" href="/mattcut/demo/credits.txt">
                   Sample credits <ArrowUpRight size={14} />
                 </a>

@@ -14,7 +14,15 @@ import {
   AlignEndHorizontal,
 } from 'lucide-react'
 import { useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react'
-import type { Clip, Segment, Visual, VisualChannel, VisualKeyframe } from './model'
+import {
+  blendModes,
+  type BlendMode,
+  type Clip,
+  type Segment,
+  type Visual,
+  type VisualChannel,
+  type VisualKeyframe,
+} from './model'
 import { resolveVisual, visualGeometry } from './render-composition'
 import './visual.css'
 
@@ -168,7 +176,14 @@ export function VisualEditor({
   defaults,
   clip,
   ratio,
-}: VisualProps & { defaults?: Visual; clip: Clip; ratio: string; onSeek: (time: number) => void }) {
+  allowBlend = false,
+}: VisualProps & {
+  defaults?: Visual
+  clip: Clip
+  ratio: string
+  onSeek: (time: number) => void
+  allowBlend?: boolean
+}) {
   const timeInClip = localTime(segment, time)
   const keys = segment.visualKeyframes ?? []
   const visual = resolveVisual(segment.visual, keys, timeInClip)
@@ -328,6 +343,22 @@ export function VisualEditor({
         max={100}
         onChange={(next) => change('opacity', next / 100)}
       />
+      {allowBlend && (
+        <label className="visual-field">
+          Blend mode
+          <select
+            aria-label="Blend mode"
+            value={visual.blendMode}
+            onChange={(event) => change('blendMode', event.currentTarget.value as BlendMode)}
+          >
+            {blendModes.map((mode) => (
+              <option key={mode} value={mode}>
+                {mode[0].toUpperCase() + mode.slice(1).replace('-', ' ')}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
       <details className="visual-section">
         <summary>
           <ChevronRight size={14} />
@@ -409,12 +440,12 @@ export function VisualEditor({
             <option value="fit">Fit</option>
           </select>
         </label>
-        <div className="visual-mirror" role="group" aria-label="Mirror">
+        <div className="visual-mirror" role="group" aria-label="Flip">
           <button
             type="button"
             aria-pressed={visual.mirrorX}
-            aria-label="Mirror horizontally"
-            title="Mirror horizontally"
+            aria-label="Flip horizontally"
+            title="Flip horizontally"
             onClick={() => change('mirrorX', !visual.mirrorX)}
           >
             <FlipHorizontal2 size={16} />
@@ -422,8 +453,8 @@ export function VisualEditor({
           <button
             type="button"
             aria-pressed={visual.mirrorY}
-            aria-label="Mirror vertically"
-            title="Mirror vertically"
+            aria-label="Flip vertically"
+            title="Flip vertically"
             onClick={() => change('mirrorY', !visual.mirrorY)}
           >
             <FlipVertical2 size={16} />

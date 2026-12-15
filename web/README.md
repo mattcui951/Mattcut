@@ -2,6 +2,18 @@
 
 Open [MattCut](https://tonalette.com/mattcut/) in an up-to-date desktop Chrome on macOS or Windows. The built-in Teton Sunrise example is immediately playable with Space. Open **Projects** next to Undo for a new project, another browser draft, the sample, or a portable project file. On a narrow screen use the project name for the same menu.
 
+## Check a browser
+
+Open [Browser check](https://tonalette.com/mattcut/?check=1) on the computer you plan to use and select **Run check**. Keep the tab visible. MattCut imports a sample video, photo and soundtrack, cuts on a beat, adds a caption, saves and reopens a temporary project, mixes audio and exports a two-second 720p video. It checks playback and decodes the sound. Press play and unmute to hear the result.
+
+The test uses a separate temporary database and leaves your drafts closed. **Copy results** lets you share the text yourself. It does not test camera permissions, speech models, long projects or every codec. Try current desktop Chrome if your browser cannot complete a step.
+
+## Import and record
+
+- The folder icon beside **Import** adds videos and images from a folder and its subfolders in natural filename order. Hidden files and folders are skipped. Use **Import** for individual files, soundtracks and subtitles.
+- Choose **Media > Record media** to capture a screen, window, tab, camera or screen with a camera inset. Pick an optional microphone. For shared sound, enable it both in MattCut and in the browser picker if offered. Available sources depend on the browser and OS.
+- After granting access, wait for the three-second countdown. Stop to review the recording. Download a copy, save to a file where supported, retake or add it to Media. Save before leaving the review if you want to keep the take. All recording and processing happen in the browser.
+
 ## Automatic captions
 
 Import footage with speech or a voice recording. Open **Text > Auto captions**, choose the source and language, then choose **Generate captions**. Selecting a single source isolates it from the rest of the mix, even when muted. Full timeline mix uses the audible levels and fades. You can keep or replace existing captions without removing titles.
@@ -20,6 +32,9 @@ In **Text > Auto captions**, select the spoken language and optionally enable sp
 
 ## Edit a video
 
+- Under **Projects**, choose the duration of newly added photos and the number of frames to jump. Existing shots keep their lengths.
+- Use the bookmark button on the timeline to name, color, visit or remove markers. Right-click a marker to edit it. Markers are independent of music beats.
+- Use **Clip > Canvas background** to choose a solid color, blurred video, a picture or a pattern. Set framing to Fit to see the background around a differently shaped clip. Flip either axis or set a blend mode on an overlay. A chosen background picture is embedded at a reduced size in the project.
 - Drop sources into Media. A fresh project places videos and images end to end. Importing footage over the untouched demo replaces the sample sequence and bundled music. Importing your own song preserves manual cuts. The first song is the beat soundtrack. Use Audio to add independent tracks.
 - Click a shot to select it. Set the working resolution and frame rate in **Projects**. Use the Clip inspector for source in, length, playback speed, framing, color, opacity, crop, rotation and alignment. Drag or resize on the paused monitor. Set the canvas ratio above the preview. Animate position, scale, opacity or rotation with keyframes. Shorter sources loop if a shot extends past available footage.
 - Move a cut between adjacent shots by dragging its handle. The magnet snaps to nearby beats. Use the arrow controls to reorder full shots. A shot lock preserves timing during recuts. A video track lock prevents timing edits to the primary sequence.
@@ -46,6 +61,10 @@ The portable format consists of a magic header, a big-endian manifest length, UT
 | Keys | Action |
 | --- | --- |
 | Space | Play or pause |
+| J / K / P | Play backward silently, pause, play forward |
+| Home / End or Command + Left / Right | Start or end of timeline |
+| Alt or Option + Left / Right | Jump by the configured number of frames |
+| Alt or Option + Up / Down | Previous or next marker |
 | Left / Right | Step one frame |
 | Shift + Left / Right | Jump between cuts |
 | B | Split video |
@@ -81,6 +100,10 @@ npm --prefix web test
 npm --prefix web run build
 $env:NODE_PATH = npm root -g
 node web/test/offline-rollout.cjs
+node web/test/browser-check.cjs http://127.0.0.1:5173/mattcut/
+node web/test/markers.cjs http://127.0.0.1:5173/mattcut/
+node web/test/capture.cjs http://127.0.0.1:5173/mattcut/
+node web/test/canvas-fill.cjs http://127.0.0.1:5173/mattcut/
 node web/test/studio.cjs
 node web/test/editor.cjs
 node web/test/settings.cjs http://127.0.0.1:5173/mattcut/
@@ -91,6 +114,6 @@ node web/test/speech.cjs http://127.0.0.1:5173/mattcut/
 node web/test/dialogue.cjs http://127.0.0.1:5173/mattcut/
 ```
 
-The speech fixtures use the local Windows Zira and David voices and FFmpeg. Set ASR_OFFLINE=1 for a production build served over HTTPS or localhost to test offline reload, recognition and export. The development server does not install an offline worker.
+The capture suite simulates devices and permissions. The canvas suite requires the Vite development server and FFmpeg to inspect exported pixels. The speech fixtures use the local Windows Zira and David voices and FFmpeg. Set ASR_OFFLINE=1 for a production build served over HTTPS or localhost to test offline reload, recognition and export. The development server does not install an offline worker.
 
 Pass an editor URL as the last argument to check a deployed build in isolated browser contexts. The tests exercise the sample, real file imports, editing, portable transfer, IndexedDB recovery, SRT and WAV downloads, mixed layers, and video rendering. The portrait test disconnects the network after loading the export module.
