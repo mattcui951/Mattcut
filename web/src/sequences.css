@@ -1,0 +1,110 @@
+.tools button.sequence-trigger {
+  flex: 0 0 auto;
+  max-width: 160px;
+  min-width: 0;
+  color: var(--white);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  margin-right: 4px;
+}
+
+.sequence-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tools button.sequence-trigger > .sequence-name {
+  display: block;
+}
+
+.sequence-menu {
+  position: fixed;
+  inset: auto;
+  width: min(250px, calc(100vw - 16px));
+  max-height: var(--sequence-menu-height, 65dvh);
+  min-height: 0;
+  margin: 0;
+  padding: 5px;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--white);
+  box-shadow: 0 8px 28px #0007;
+}
+
+.sequence-options,
+.sequence-actions {
+  display: grid;
+  gap: 1px;
+}
+
+.sequence-options {
+  max-height: 185px;
+  overflow-y: auto;
+}
+
+.sequence-actions {
+  padding-top: 5px;
+  margin-top: 5px;
+  border-top: 1px solid var(--line);
+}
+
+.sequence-menu button {
+  min-width: 0;
+  justify-content: flex-start;
+  text-align: left;
+}
+
+.sequence-options button {
+  justify-content: space-between;
+}
+
+.sequence-options button[aria-current] {
+  background: var(--soft);
+  color: var(--white);
+}
+
+.sequence-options button[aria-current] svg {
+  color: var(--accent);
+}
+
+.sequence-menu button:focus-visible {
+  outline-offset: -2px;
+}
+
+.sequence-dialog::backdrop {
+  background: #08090bba;
+}
+
+.sequence-dialog h2 {
+  margin: 0 0 16px;
+}
+
+.sequence-dialog label {
+  display: grid;
+  gap: 6px;
+}
+
+.sequence-dialog strong {
+  overflow-wrap: anywhere;
+}
+
+.sequence-dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 20px;
+}
+
+@media (max-width: 620px) {
+  .tools button.sequence-trigger {
+    max-width: 106px;
+  }
+
+  .sequence-menu button {
+    min-height: 40px;
+  }
+}

@@ -1,0 +1,220 @@
+import { FolderOpen } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
+import type { Project } from './project'
+import {
+  chooseDraftFolder,
+  folderPermission,
+  readDraftFolder,
+  reconnectFolder,
+  saveDraftFolder,
+  supportsDraftFolder,
+  writeDraft,
+  type DraftFolder,
+} from './draft-folder'
+import './draft-folder.css'
+
+export function useDraftFolder(p: Project, ready: boolean) {
+  const [folder, setFolder] = useState<DraftFolder | null>(null)
+  const [connected, setConnected] = useState(false)
+  const [loading, setLoading] = useState(true)
+  const [busy, setBusy] = useState(false)
+  const [status, setStatus] = useState('')
+  const supported = supportsDraftFolder()
+  const queue = useRef(new Map<string, Project>())
+  const timer = useRef<number | undefined>(undefined)
+  const active = useRef<{ folder: DraftFolder; controller: AbortController } | null>(null)
+  const writing = useRef(false)
+  const previousId = useRef(p.id)
+  const updates = useRef<BroadcastChannel | null>(null)
+
+  function disconnect() {
+    window.clearTimeout(timer.current)
+    active.current?.controller.abort()
+    active.current = null
+    queue.current.clear()
+  }
+
+  useEffect(() => {
+    if (!supported) return
+    let mounted = true
+    const channel = new BroadcastChannel('mattcut-draft-folder')
+    updates.current = channel
+    channel.onmessage = () => {
+      disconnect()
+      setConnected(false)
+      setFolder(null)
+      setStatus('Folder settings changed in another tab. Folder saves here are paused.')
+    }
+    void (async () => {
+      try {
+        const saved = await readDraftFolder()
+        if (!saved || !mounted) return
+        setFolder(saved)
+        const permission = await folderPermission(saved)
+        if (mounted) setConnected(permission === 'granted')
+      } catch {
+        if (mounted) setStatus('Could not load the saved folder. Choose a folder to try again.')
+      } finally {
+        if (mounted) setLoading(false)
+      }
+    })()
+    return () => {
+      mounted = false
+      channel.close()
+      updates.current = null
+      disconnect()
+    }
+  }, [supported])
+
+  async function flush() {
+    if (writing.current) return
+    writing.current = true
+    try {
+      while (active.current && queue.current.size) {
+        const target = active.current
+        const [id, project] = queue.current.entries().next().value!
+        queue.current.delete(id)
+        try {
+          await writeDraft(target.folder, project, target.controller.signal)
+          if (active.current === target) setStatus('Draft saved to folder.')
+        } catch (error) {
+          if (active.current !== target) continue
+          const denied = error instanceof DOMException && error.name === 'NotAllowedError'
+          if (denied) {
+            disconnect()
+            setConnected(false)
+          }
+          setStatus(
+            denied
+              ? 'Folder access expired. Reconnect to resume.'
+              : error instanceof Error
+                ? `Folder save failed. ${error.message}`
+                : 'Folder save failed.',
+          )
+        }
+      }
+    } finally {
+      writing.current = false
+    }
+  }
+
+  useEffect(() => {
+    if (!ready || !connected || !folder) return
+    if (active.current?.folder !== folder) {
+      disconnect()
+      active.current = { folder, controller: new AbortController() }
+    }
+    window.clearTimeout(timer.current)
+    const switched = previousId.current !== p.id
+    previousId.current = p.id
+    queue.current.set(p.id, p)
+    if (switched) void flush()
+    else timer.current = window.setTimeout(() => void flush(), 650)
+  }, [p, ready, connected, folder])
+
+  async function changeFolder() {
+    setBusy(true)
+    try {
+      const directory = await chooseDraftFolder()
+      const same = folder && (await folder.directory.isSameEntry(directory))
+      const next = { id: same ? folder.id : crypto.randomUUID(), directory }
+      await saveDraftFolder(next)
+      updates.current?.postMessage('changed')
+      disconnect()
+      setFolder(next)
+      setConnected(true)
+      setStatus('')
+    } catch (error) {
+      if (!(error instanceof DOMException) || error.name !== 'AbortError') {
+        setStatus('Could not use that folder. Choose a writable folder and try again.')
+      }
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function reconnect() {
+    if (!folder) return
+    setBusy(true)
+    try {
+      const permission = await reconnectFolder(folder)
+      setConnected(permission === 'granted')
+      setStatus(permission === 'granted' ? '' : 'Folder access was not granted.')
+    } catch {
+      setStatus('Could not reconnect. Choose the drafts folder again.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function stop() {
+    setBusy(true)
+    try {
+      await saveDraftFolder(null)
+      updates.current?.postMessage('stopped')
+      disconnect()
+      setFolder(null)
+      setConnected(false)
+      setStatus('Folder saving stopped. Existing files are still in the folder.')
+    } catch {
+      setStatus('Could not stop folder saving. Try again.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const retry = () => {
+    queue.current.set(p.id, p)
+    void flush()
+  }
+
+  return (
+    <section className="draft-folder" aria-label="Drafts folder">
+      <h3>Drafts folder</h3>
+      {supported ? (
+        <p>Keep a local .mattcut copy of this and future drafts. Each copy includes all original media.</p>
+      ) : (
+        <p>Use desktop Chrome to save draft copies to a folder. Browser drafts are saved here.</p>
+      )}
+      {folder && (
+        <div className="draft-folder-path">
+          <FolderOpen size={14} aria-hidden="true" />
+          <strong title={folder.directory.name}>{folder.directory.name}</strong>
+          <span>{connected ? 'Connected' : 'Access needed'}</span>
+        </div>
+      )}
+      {supported && (
+        <div className="draft-folder-actions">
+          <button
+            type="button"
+            className="soft"
+            disabled={busy || loading}
+            onClick={() => void changeFolder()}
+          >
+            {folder ? 'Change folder' : 'Choose drafts folder'}
+          </button>
+          {folder && !connected && (
+            <button type="button" className="soft" disabled={busy} onClick={() => void reconnect()}>
+              Reconnect
+            </button>
+          )}
+          {folder && (
+            <button type="button" disabled={busy} onClick={() => void stop()}>
+              Stop folder saves
+            </button>
+          )}
+          {connected && status.startsWith('Folder save failed') && (
+            <button type="button" disabled={busy} onClick={retry}>
+              Retry save
+            </button>
+          )}
+        </div>
+      )}
+      {status && (
+        <p className="draft-folder-status" role="status">
+          {status}
+        </p>
+      )}
+    </section>
+  )
+}

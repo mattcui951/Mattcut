@@ -1,0 +1,143 @@
+.caption-open {
+  background: var(--accent);
+  color: #231a17;
+  font-weight: 640;
+  width: 100%;
+  min-height: 34px;
+}
+.caption-open:not(:disabled):hover {
+  background: #ffab8d;
+  color: #151517;
+}
+.speech-modal {
+  margin: auto;
+  color: var(--white);
+  text-align: left;
+  width: min(464px, 94vw);
+  overscroll-behavior: contain;
+}
+.caption-options {
+  margin: 0;
+  border: none;
+  padding: 0;
+  min-width: 0;
+}
+.speech-modal .caption-options .tip {
+  margin: 7px 0 0;
+}
+.speech-modal .wide + .wide {
+  margin-top: 10px;
+}
+.speaker-rename {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 6px;
+}
+.speaker-rename input,
+.speaker-rename button {
+  min-width: 0;
+  font-size: 12px;
+}
+.title-panel > .title-actions button {
+  font-size: 12px;
+}
+.speech-modal::backdrop {
+  background: #08090bbf;
+}
+.speech-modal > header {
+  justify-content: space-between;
+}
+.speech-modal .tip,
+.speech-modal .speech-error {
+  margin: 12px 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.speech-modal .speech-error {
+  color: var(--accent);
+}
+.speech-modal label select {
+  max-width: 100%;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.speech-progress {
+  font-size: 12px;
+  color: var(--mint);
+}
+.shotKey {
+  width: 7px;
+  height: 7px;
+  background: #ffce7f;
+  position: absolute;
+  bottom: 5px;
+  border: 1px solid #31220e;
+  transform: translateX(-50%) rotate(45deg);
+  pointer-events: none;
+  z-index: 1;
+}
+.batch {
+  margin: auto;
+  width: min(520px, 94vw);
+  color: var(--white);
+}
+.batch::backdrop {
+  background: #08090bbf;
+}
+.batch-fields {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+.batch-fields > * {
+  min-width: 0;
+}
+.batch-fields button {
+  padding-inline: 4px;
+  font-size: 12px;
+}
+.batch-heading {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 13px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.batch-heading span {
+  flex: 1;
+}
+.batch-list {
+  max-height: min(290px, 35vh);
+  overflow: auto;
+  border-block: 1px solid var(--line);
+  margin: 6px 0 14px;
+}
+.batch-list label {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  margin: 0;
+  padding: 10px 4px;
+  cursor: pointer;
+}
+.batch-list label + label {
+  border-top: 1px solid var(--line);
+}
+.batch-list label span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.batch-list label small {
+  font-family: var(--mono);
+  min-width: 46px;
+  color: var(--muted);
+}
+.batch-list label input {
+  flex: none;
+  margin: 0;
+  height: 15px;
+  width: 15px;
+  accent-color: var(--accent);
+}

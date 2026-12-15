@@ -1,0 +1,229 @@
+import type { Clip, Scene } from './model'
+import {
+  Composition,
+  disposeVideo,
+  loopTime,
+  paint,
+  speedOf,
+  videoElement,
+  type Layer,
+  type Picture,
+} from './render-composition'
+
+export type VideoFormat = 'mp4' | 'mov' | 'webm'
+export type ExportOptions = {
+  format?: VideoFormat | 'auto'
+  bitrate?: number
+  onVideoBitrate?: (averageBitsPerSecond: number) => void
+}
+
+export function exportDimensions(ratio: Scene['ratio'], height: 720 | 1080) {
+  const longEdge = (height * 16) / 9
+  return {
+    width: ratio === '16:9' ? longEdge : height,
+    height: ratio === '9:16' ? longEdge : height,
+  }
+}
+
+export const defaultVideoBitrate = (height: 720 | 1080) => (height === 1080 ? 8_000_000 : 4_000_000)
+
+export async function exportVideo(
+  scene: Scene,
+  audio: AudioBuffer | null,
+  height: 720 | 1080,
+  onProgress: (fraction: number) => void,
+  signal: AbortSignal,
+  options?: ExportOptions,
+): Promise<Blob> {
+  const { renderExport } = await import('./render-export')
+  return renderExport(scene, audio, height, onProgress, signal, options)
+}
+
+class PreviewAsset {
+  private readonly media: HTMLImageElement | HTMLVideoElement
+  private poster: HTMLImageElement | undefined
+  private playPending = false
+  private playBlocked = false
+
+  constructor(
+    readonly clip: Clip,
+    private readonly onChange: () => void,
+  ) {
+    if (clip.kind === 'video') {
+      const video = videoElement()
+      video.loop = true
+      for (const event of ['loadedmetadata', 'loadeddata', 'canplay', 'seeked']) {
+        video.addEventListener(event, onChange)
+      }
+      video.addEventListener('error', this.onError)
+      this.media = video
+    } else {
+      const image = new Image()
+      image.crossOrigin = 'anonymous'
+      image.decoding = 'async'
+      image.onload = onChange
+      image.onerror = this.onError
+      this.media = image
+    }
+    this.media.src = clip.url
+  }
+
+  private onError = () => {
+    if (!this.poster && this.clip.thumb && this.clip.thumb !== this.clip.url) {
+      const poster = new Image()
+      poster.crossOrigin = 'anonymous'
+      poster.onload = this.onChange
+      poster.onerror = this.onChange
+      this.poster = poster
+      poster.src = this.clip.thumb
+    }
+    this.onChange()
+  }
+
+  private fallback(): HTMLImageElement | undefined {
+    return this.poster?.naturalWidth ? this.poster : undefined
+  }
+
+  getPicture(time: number, playing: boolean, speed: number): Picture | undefined {
+    const media = this.media
+    if (!(media instanceof HTMLVideoElement)) return media.naturalWidth ? media : this.fallback()
+    if (media.error) return this.fallback()
+    if (playing && media.playbackRate !== speed) {
+      try {
+        media.playbackRate = speed
+      } catch {
+        playing = false
+      }
+    }
+    if (!playing) {
+      media.pause()
+      this.playBlocked = false
+    }
+    if (media.readyState < HTMLMediaElement.HAVE_METADATA) return undefined
+    const drawable = () => (media.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA ? media : undefined)
+    if (media.seeking) return drawable()
+    const target = loopTime(time, media.duration)
+    const tolerance = playing ? (media.paused ? 0.05 : 0.11) : 0.004
+    if (Math.abs(media.currentTime - target) > tolerance) {
+      media.currentTime = target
+      return drawable()
+    }
+    if (playing && media.paused && !this.playBlocked && !this.playPending) {
+      this.playPending = true
+      void media
+        .play()
+        .catch(() => {
+          this.playBlocked = true
+        })
+        .finally(() => {
+          this.playPending = false
+        })
+    }
+    return drawable()
+  }
+
+  dispose(): void {
+    if (this.poster) {
+      this.poster.onload = this.poster.onerror = null
+      this.poster.removeAttribute('src')
+    }
+    if (this.media instanceof HTMLVideoElement) {
+      for (const event of ['loadedmetadata', 'loadeddata', 'canplay', 'seeked']) {
+        this.media.removeEventListener(event, this.onChange)
+      }
+      this.media.removeEventListener('error', this.onError)
+      disposeVideo(this.media)
+    } else {
+      this.media.onload = this.media.onerror = null
+      this.media.removeAttribute('src')
+    }
+  }
+}
+
+export class Preview {
+  private readonly context: CanvasRenderingContext2D
+  private readonly assets = new Map<string, PreviewAsset>()
+  private composition: Composition | undefined
+  private scene: Scene | undefined
+  private time = 0
+  private playing = false
+  private redrawRequest = 0
+  private paintedShot: string | undefined
+
+  constructor(canvas: HTMLCanvasElement) {
+    const context = canvas.getContext('2d', { alpha: false })
+    if (!context) throw new Error('This browser could not create a video preview canvas.')
+    this.context = context
+  }
+
+  private scheduleRedraw = (): void => {
+    if (!this.redrawRequest) {
+      this.redrawRequest = requestAnimationFrame(() => {
+        this.redrawRequest = 0
+        this.render()
+      })
+    }
+  }
+
+  draw(scene: Scene, time: number, playing: boolean): void {
+    if (this.scene !== scene) {
+      this.scene = scene
+      this.composition = new Composition(scene)
+    }
+    this.time = time
+    this.playing = playing
+    this.render()
+  }
+
+  private render(): void {
+    const frame = this.composition?.frame(this.time)
+    if (!frame) return
+    const used = new Set<string>()
+    const picture = (layer: Layer | undefined, playing: boolean): Picture | undefined => {
+      if (!layer) return undefined
+      const { clip, segment } = layer
+      const key = clip.kind === 'image' ? `image:${clip.id}` : `video:${segment.id}`
+      used.add(key)
+      let asset = this.assets.get(key)
+      if (!asset || asset.clip.url !== clip.url) {
+        asset?.dispose()
+        asset = new PreviewAsset(clip, this.scheduleRedraw)
+        this.assets.set(key, asset)
+      }
+      return asset.getPicture(layer.time, playing, speedOf(segment))
+    }
+
+    const previous = picture(frame.previous, this.playing)
+    const current = picture(frame.current, this.playing)
+    const overlays = frame.overlays.map((layer) => picture(layer, this.playing))
+    picture(frame.next, false)
+    for (const [key, asset] of this.assets) {
+      if (!used.has(key)) {
+        asset.dispose()
+        this.assets.delete(key)
+      }
+    }
+
+    if (
+      current ||
+      previous ||
+      !frame.current ||
+      !this.paintedShot ||
+      frame.overlays.length ||
+      frame.texts.length
+    ) {
+      paint(this.context, frame, current, previous, overlays)
+      this.paintedShot = (current ? frame.current : previous ? frame.previous : undefined)?.segment.id
+    }
+  }
+
+  dispose(): void {
+    this.scene = undefined
+    this.composition = undefined
+    this.paintedShot = undefined
+    cancelAnimationFrame(this.redrawRequest)
+    this.redrawRequest = 0
+    for (const asset of this.assets.values()) asset.dispose()
+    this.assets.clear()
+  }
+}

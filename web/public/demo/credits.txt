@@ -1,0 +1,32 @@
+Teton Sunrise
+MattCut demo media
+
+The four silent clips use slow camera moves over photographs from Grand
+Teton National Park, Wyoming. Each JPG is a frame from the matching MP4.
+
+1. Alpenglow
+"Morning Light on Grand Teton" by NPS/Adams, GrandTetonNPS.
+U.S. National Park Service work. Public domain in the United States.
+https://commons.wikimedia.org/wiki/File:Morning_Light_on_Grand_Teton_(40323150280).jpg
+
+2. Snake River
+"Snake River Overlook in fall" by NPS/Tobiason, GrandTetonNPS.
+U.S. National Park Service work. Public domain in the United States.
+https://commons.wikimedia.org/wiki/File:Snake_River_Overlook_in_fall_(29903369661).jpg
+
+3. Moulton Barn
+"T. A. Moulton Barn and the Teton Range in the morning, Grand Teton
+National Park" by Z3lvs. CC0 1.0 Universal Public Domain Dedication.
+https://commons.wikimedia.org/wiki/File:T._A._Moulton_Barn_and_the_Teton_Range_in_the_morning,_Grand_Teton_National_Park.jpg
+https://creativecommons.org/publicdomain/zero/1.0/
+
+4. Oxbow Bend
+"Oxbow Bend Fall" by NPS/M. Nall, GrandTetonNPS.
+U.S. National Park Service work. Public domain in the United States.
+https://commons.wikimedia.org/wiki/File:Oxbow_Bend_Fall_(54485677673).jpg
+
+Music
+"First Light" (beat.wav) is an original instrumental composed and
+synthesized locally for MattCut. It uses no third-party samples or
+recordings. The 16-second loop has eight bars of 4/4 at 120 BPM.
+The kick lands every half second, starting at 0.000 seconds.

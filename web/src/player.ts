@@ -1,0 +1,130 @@
+import { useEffect, useRef, useState } from 'react'
+import { prepareAudio, scheduleAudio } from './audio'
+import { Preview } from './render'
+import { clamp, type Project } from './project'
+
+export function usePlayer(p: Project, onError?: (error: unknown) => void) {
+  const canvas = useRef<HTMLCanvasElement>(null),
+    preview = useRef<Preview | null>(null)
+  const ctx = useRef<AudioContext | null>(null),
+    gain = useRef<GainNode | null>(null),
+    stopAudio = useRef<(() => void) | undefined>(undefined)
+  const [time, show] = useState(0),
+    [playing, setPlaying] = useState(false),
+    [mute, setMute] = useState(false)
+  const pos = useRef(0),
+    running = useRef(false),
+    pending = useRef(false),
+    muted = useRef(false),
+    raf = useRef(0),
+    version = useRef(0)
+  const scene = useRef(p)
+  useEffect(() => {
+    if (canvas.current) preview.current = new Preview(canvas.current)
+    return () => {
+      preview.current?.dispose()
+      preview.current = null
+      cancelPlayback()
+      void ctx.current?.close()
+      ctx.current = null
+      gain.current = null
+    }
+  }, [])
+  useEffect(() => {
+    scene.current = p
+    preview.current?.draw(p, pos.current, running.current)
+  }, [p])
+  function cancelPlayback() {
+    ++version.current
+    running.current = false
+    pending.current = false
+    cancelAnimationFrame(raf.current)
+    stopAudio.current?.()
+    stopAudio.current = undefined
+  }
+  function stop() {
+    cancelPlayback()
+    setPlaying(false)
+    preview.current?.draw(scene.current, pos.current, false)
+  }
+  function seek(t: number) {
+    pos.current = Math.max(0, t)
+    show(pos.current)
+    stop()
+  }
+  async function play(until = p.duration) {
+    if (!p.duration) return
+    if (running.current || pending.current) {
+      stop()
+      return
+    }
+    if (pos.current >= p.duration - 0.002) pos.current = 0
+    const session = ++version.current
+    pending.current = true
+    setPlaying(true)
+    const animate = (clock: () => number, start: number) => {
+      const offset = pos.current
+      pending.current = false
+      running.current = true
+      const frame = () => {
+        if (!running.current || session !== version.current) return
+        const project = scene.current
+        const end = Math.min(project.duration, until)
+        pos.current = clamp(offset + Math.max(0, clock() - start), 0, end)
+        show(pos.current)
+        if (pos.current >= end) {
+          stop()
+          return
+        }
+        preview.current?.draw(project, pos.current, true)
+        raf.current = requestAnimationFrame(frame)
+      }
+      frame()
+    }
+    try {
+      if (typeof AudioContext === 'undefined') {
+        muted.current = true
+        setMute(true)
+        const clock = () => performance.now() / 1000
+        animate(clock, clock())
+        return
+      }
+      if (!ctx.current || !gain.current) {
+        ctx.current = new AudioContext()
+        gain.current = ctx.current.createGain()
+        gain.current.connect(ctx.current.destination)
+      }
+      const audio = ctx.current
+      const [sources] = await Promise.all([
+        prepareAudio(p, (message) => {
+          if (session === version.current) onError?.(new Error(message))
+        }),
+        audio.resume(),
+      ])
+      if (session !== version.current) return
+      const start = audio.currentTime + 0.02
+      gain.current.gain.value = muted.current ? 0 : 1
+      stopAudio.current = scheduleAudio(
+        audio,
+        gain.current,
+        sources,
+        start,
+        pos.current,
+        Math.min(until, p.duration),
+      )
+      animate(() => audio.currentTime, start)
+    } catch (error) {
+      if (session !== version.current) return
+      stop()
+      onError?.(error)
+    }
+  }
+  function toggleMute() {
+    if (typeof AudioContext === 'undefined') return
+    muted.current = !muted.current
+    if (gain.current && ctx.current)
+      gain.current.gain.setTargetAtTime(muted.current ? 0 : 1, ctx.current.currentTime, 0.008)
+    setMute(muted.current)
+  }
+  return { canvas, play, stop, seek, time, playing, mute, toggleMute }
+}

@@ -1,0 +1,22 @@
+MattCut's bundled caption translation uses OPUS-MT language models from the
+Helsinki-NLP Research Group and ONNX conversions by Xenova. MattCut serves the
+unchanged quantized model weights in numbered parts for browser download.
+
+English to Chinese
+Original: https://huggingface.co/Helsinki-NLP/opus-mt-en-zh
+ONNX: https://huggingface.co/Xenova/opus-mt-en-zh/tree/046f55aec303cdee3e0318604406d4df20f1e8ea
+Original model license: Apache License 2.0 (../speech/apache.txt)
+
+Chinese to English
+Original: https://huggingface.co/Helsinki-NLP/opus-mt-zh-en
+ONNX: https://huggingface.co/Xenova/opus-mt-zh-en/tree/39d480d52a9ea3065a1f117adfe4dbc55de10e6f
+Original model license: Creative Commons Attribution 4.0 International
+(cc-by-4.0.txt, https://creativecommons.org/licenses/by/4.0/)
+
+Model research: Jörg Tiedemann and Santhosh Thottingal, 2020.
+OPUS-MT - Building open translation services for the World.
+https://aclanthology.org/2020.eamt-1.61/
+
+The bundled models use the Transformers.js and ONNX Runtime shared with the
+speech engine. On other supported language pairs, Chrome manages its own
+on-device Translator API language packs.

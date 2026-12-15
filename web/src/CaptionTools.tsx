@@ -1,0 +1,185 @@
+import { useRef, useState } from 'react'
+import { type TextCue, titleStyle } from './titles'
+import { ListChecks, X } from 'lucide-react'
+import { formatTxt, formatVtt } from './caption-files'
+import { downloadBlob } from './portable'
+import type { Project } from './project'
+
+export function CaptionTools({
+  p,
+  edit,
+  activeId,
+  seek,
+  time,
+}: {
+  p: Project
+  edit: (p: Project) => void
+  activeId: string
+  seek: (t: number) => void
+  time: number
+}) {
+  const dialog = useRef<HTMLDialogElement>(null)
+  const [query, find] = useState(''),
+    [replacement, replace] = useState('')
+  const [marked, mark] = useState<string[]>([])
+  const [message, say] = useState('')
+  const [translated, setTranslated] = useState(false)
+  const captions = (p.texts ?? []).filter((t) => t.kind === 'caption').sort((a, b) => a.start - b.start)
+  const active = captions.find((c) => c.id === activeId)
+  const line = (cue: TextCue) => (translated ? cue.translation?.text : cue.text)
+  const visible = captions.filter((t) => line(t)?.includes(query))
+  const ids = new Set(marked)
+  const selected = visible.filter((c) => ids.has(c.id))
+  if (!captions.length) return null
+  function update(texts: TextCue[]) {
+    edit({ ...p, texts })
+    say('Updated ' + selected.length + ' ' + (selected.length === 1 ? 'caption.' : 'captions.'))
+  }
+  function download(format: 'txt' | 'vtt') {
+    const data = format === 'txt' ? formatTxt(captions) : formatVtt(captions)
+    downloadBlob(
+      new Blob([data], { type: format === 'txt' ? 'text/plain;charset=utf-8' : 'text/vtt;charset=utf-8' }),
+      (p.name || 'MattCut') + '.' + format,
+    )
+  }
+  return (
+    <>
+      <button
+        className="soft"
+        onClick={() => {
+          seek(time)
+          find('')
+          setTranslated(false)
+          replace('')
+          mark(captions.map((c) => c.id))
+          say('')
+          dialog.current?.showModal()
+        }}
+      >
+        <ListChecks size={16} />
+        Manage captions ({captions.length})
+      </button>
+      <dialog
+        className="modal batch"
+        ref={dialog}
+        onKeyDown={(e) => e.stopPropagation()}
+        aria-label="Manage captions"
+      >
+        <header>
+          <h2>Manage captions</h2>
+          <button title="Done" onClick={() => dialog.current?.close()}>
+            <X />
+          </button>
+        </header>
+        {captions.some((c) => c.translation) && (
+          <label>
+            Search in
+            <select
+              value={translated ? 'translation' : 'original'}
+              onChange={(e) => {
+                setTranslated(e.target.value === 'translation')
+                mark(captions.map((c) => c.id))
+                say('')
+              }}
+            >
+              <option value="original">Original captions</option>
+              <option value="translation">Translations</option>
+            </select>
+          </label>
+        )}
+        <div className="batch-fields">
+          <label>
+            Find
+            <input
+              type="search"
+              value={query}
+              onChange={(e) => {
+                find(e.target.value)
+                say('')
+              }}
+            />
+          </label>
+          <label>
+            Replace with
+            <input value={replacement} onChange={(e) => replace(e.target.value)} />
+          </label>
+        </div>
+        <div className="batch-heading">
+          <span>
+            {selected.length} of {visible.length} selected
+          </span>
+          <button onClick={() => mark(visible.map((t) => t.id))}>Select all</button>
+          <button onClick={() => mark([])}>Clear</button>
+        </div>
+        <div className="batch-list">
+          {visible.map((c) => (
+            <label key={c.id}>
+              <input
+                type="checkbox"
+                checked={ids.has(c.id)}
+                onChange={() => {
+                  if (ids.has(c.id)) ids.delete(c.id)
+                  else ids.add(c.id)
+                  mark([...ids])
+                  say('')
+                }}
+              />
+              <small>{c.start.toFixed(2)}s</small>
+              <span dir="auto">
+                {c.speaker ? c.speaker + ': ' : ''}
+                {line(c)}
+              </span>
+            </label>
+          ))}
+          {!visible.length && <p>No matching captions.</p>}
+        </div>
+        <div className="batch-fields">
+          <button
+            className="primary"
+            disabled={!query || !selected.length || query === replacement}
+            onClick={() =>
+              update(
+                p.texts!.map((t) =>
+                  !selected.includes(t)
+                    ? t
+                    : translated && t.translation
+                      ? {
+                          ...t,
+                          translation: {
+                            ...t.translation,
+                            text: t.translation.text.replaceAll(query, () => replacement),
+                          },
+                        }
+                      : { ...t, text: t.text.replaceAll(query, () => replacement) },
+                ),
+              )
+            }
+          >
+            Replace selected
+          </button>
+          <button
+            className="soft"
+            disabled={!selected.length || !active}
+            onClick={() => {
+              if (active)
+                update(p.texts!.map((t) => (selected.includes(t) ? { ...t, ...titleStyle(active) } : t)))
+            }}
+          >
+            Copy active style
+          </button>
+        </div>
+        <p role="status" className="tip">
+          {message || 'Find is case-sensitive. Select a caption in the editor to copy its style here.'}
+        </p>
+        <div className="batch-fields">
+          <button className="soft" onClick={() => download('txt')}>
+            Export TXT
+          </button>
+          <button className="soft" onClick={() => download('vtt')}>
+            Export WebVTT
+          </button>
+        </div>
+      </dialog>
+    </>
+  )
+}

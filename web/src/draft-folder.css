@@ -1,0 +1,42 @@
+.draft-folder {
+  margin: 18px 0;
+}
+.draft-folder h3 {
+  margin: 0;
+  font-size: 14px;
+}
+.modal .draft-folder p {
+  margin: 5px 0 9px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.draft-folder-path {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 8px;
+  min-width: 0;
+}
+.draft-folder-path strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.draft-folder-path span {
+  flex: none;
+  margin-inline-start: auto;
+  color: var(--muted);
+  font-size: 11px;
+}
+.draft-folder-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.draft-folder-actions button {
+  min-height: 32px;
+}
+.modal .draft-folder .draft-folder-status {
+  margin: 8px 0 0;
+  overflow-wrap: anywhere;
+}

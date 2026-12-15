@@ -1,0 +1,346 @@
+import type { Analysis, Clip, CutOptions, Scene, Segment } from './model'
+import { analyzeInWorker, planCuts } from './beats'
+import type { AudioItem, Mix } from './audio'
+import { packageProject, unpackProject } from './portable'
+import { mediaForStorage, restoreMedia } from './links'
+
+export type Media = Clip & {
+  file?: File
+  offline?: boolean
+  linked?: FileSystemFileHandle
+  linkedIdentity?: { name: string; size: number; digest: string }
+}
+export type Song = { name: string; file?: File; buffer: AudioBuffer; analysis: Analysis }
+export type TimelineData = Omit<Scene, 'clips'> & {
+  audio?: AudioItem[]
+  musicMix?: Mix
+  markers?: number[]
+  trackLocked?: boolean
+  song: Song | null
+  options: CutOptions
+  emphasis: 'all' | 'strong' | 'bass' | 'sections'
+}
+export type SequenceInfo = { id: string; name: string; playhead: number }
+export type Sequence = SequenceInfo & { timeline: TimelineData }
+export type Project = TimelineData & {
+  id: string
+  name: string
+  clips: Media[]
+  activeSequence?: SequenceInfo & { index: number }
+  otherSequences?: Sequence[]
+}
+export const emptyAnalysis: Analysis = { beats: [], peaks: [], bpm: 0, accents: [], sections: [] }
+export const uid = () => crypto.randomUUID()
+export const clock = (v: number) =>
+  [Math.floor(v / 60), Math.floor(v % 60)].map((n) => String(n).padStart(2, '0')).join(':')
+export const seconds = (v: number) => Number(v.toFixed(2)) + 's'
+export const blank = (): Project => ({
+  id: uid(),
+  name: 'Untitled edit',
+  clips: [],
+  song: null,
+  segments: [],
+  beats: [],
+  duration: 0,
+  ratio: '16:9',
+  transition: 'cut',
+  zoom: false,
+  emphasis: 'all',
+  options: { every: 4, strongOnly: false, minDuration: 0.2, maxDuration: 8, seed: 0 },
+})
+export function atTime(segments: Segment[], time: number) {
+  let lo = 0,
+    hi = segments.length
+  while (lo < hi) {
+    const i = (lo + hi) >>> 1
+    if (segments[i].end <= time) lo = i + 1
+    else hi = i
+  }
+  return segments[Math.min(lo, segments.length - 1)]
+}
+export const clamp = (n: number, a: number, b: number) => Math.min(b, Math.max(a, n))
+export function recut(p: Project, keep = true): Project {
+  if (!p.clips.length || !p.song) return p
+  const { analysis } = p.song
+  const highlights =
+    p.emphasis === 'bass' ? analysis.accents : p.emphasis === 'sections' ? analysis.sections : null
+  const beats = highlights
+    ? [
+        ...highlights.map((time) => ({ time, strength: 1, manual: false })),
+        ...p.beats.filter((b) => b.manual),
+      ]
+    : p.beats
+  const opts = { ...p.options, strongOnly: p.emphasis === 'strong' }
+  const duration = p.song.buffer.duration
+  const segments = planCuts(p.clips, duration, beats, opts, keep ? p.segments : [])
+  return { ...p, duration, segments }
+}
+function ready(el: HTMLMediaElement, event: string) {
+  return new Promise<void>((ok, bad) => {
+    const timer = setTimeout(() => finish(false), 20000)
+    const success = () => finish(true),
+      fail = () => finish(false)
+    function finish(valid: boolean) {
+      clearTimeout(timer)
+      el.removeEventListener(event, success)
+      el.removeEventListener('error', fail)
+      if (valid) ok()
+      else bad(new Error('Unsupported or damaged video. Try MP4 with H.264.'))
+    }
+    el.addEventListener(event, success)
+    el.addEventListener('error', fail)
+  })
+}
+export async function loadMedia(file: File): Promise<Media> {
+  const common = { file, id: uid(), url: URL.createObjectURL(file), name: file.name }
+  const canvas = document.createElement('canvas')
+  function poster(source: CanvasImageSource, w: number, h: number) {
+    if (!w || !h) throw Error('Missing video frames.')
+    canvas.width = 400
+    canvas.height = 225
+    const scale = Math.max(400 / w, 225 / h)
+    canvas
+      .getContext('2d')!
+      .drawImage(source, (400 - w * scale) / 2, (225 - h * scale) / 2, w * scale, h * scale)
+    return canvas.toDataURL('image/jpeg', 0.85)
+  }
+  try {
+    if (file.type.startsWith('image/') || /\.(png|jpe?g|webp|avif)$/i.test(file.name)) {
+      const img = new Image()
+      img.src = common.url
+      await img.decode()
+      return {
+        ...common,
+        kind: 'image',
+        width: img.width,
+        height: img.height,
+        duration: 5,
+        thumb: poster(img, img.width, img.height),
+      }
+    }
+    const el = document.createElement('video')
+    el.preload = 'auto'
+    el.muted = true
+    el.playsInline = true
+    const wait = ready(el, 'loadeddata')
+    el.src = common.url
+    await wait
+    if (!isFinite(el.duration) || el.duration < 0.04) throw Error('Video duration is unavailable.')
+    const seek = ready(el, 'seeked')
+    el.currentTime = Math.min(0.4, el.duration / 3)
+    await seek
+    const result: Media = {
+      ...common,
+      kind: 'video',
+      width: el.videoWidth,
+      height: el.videoHeight,
+      duration: el.duration,
+      thumb: poster(el, el.videoWidth, el.videoHeight),
+    }
+    el.removeAttribute('src')
+    el.load()
+    return result
+  } catch (e) {
+    URL.revokeObjectURL(common.url)
+    throw e
+  }
+}
+async function decode(file?: File) {
+  const bytes = file ? await file.arrayBuffer() : await (await fetch('/mattcut/demo/beat.wav')).arrayBuffer()
+  const ctx = new OfflineAudioContext(2, 1, 44100)
+  const audio = await ctx.decodeAudioData(bytes)
+  if (!audio.duration) throw Error('Audio contains no samples.')
+  return audio
+}
+export async function loadSong(file?: File): Promise<Song> {
+  const buffer = await decode(file)
+  return { name: file?.name ?? 'First Light.wav', file, buffer, analysis: await analyzeInWorker(buffer) }
+}
+export async function demo() {
+  const song = typeof OfflineAudioContext === 'undefined' ? null : await loadSong()
+  const clips: Media[] = await Promise.all(
+    ['Alpenglow', 'Snake River', 'Moulton Barn', 'Oxbow Bend'].map(async (name, i) => {
+      const base = '/mattcut/demo/' + (i + 1),
+        video = document.createElement('video')
+      const wait = ready(video, 'loadedmetadata')
+      video.preload = 'metadata'
+      video.src = base + '.mp4'
+      await wait
+      return {
+        id: uid(),
+        kind: 'video' as const,
+        name: name + '.mp4',
+        duration: video.duration,
+        url: base + '.mp4',
+        thumb: base + '.jpg',
+        width: video.videoWidth,
+        height: video.videoHeight,
+      }
+    }),
+  )
+  const base = { ...blank(), name: 'Teton Sunrise', song, clips }
+  if (!song)
+    return {
+      ...base,
+      duration: 16,
+      segments: Array.from({ length: 8 }, (_, i) => ({
+        id: uid(),
+        clipId: clips[i % 4].id,
+        start: i * 2,
+        end: i * 2 + 2,
+        locked: false,
+        offset: 0,
+      })),
+    }
+  return recut({ ...base, beats: song.analysis.beats })
+}
+
+type SavedSong = Omit<Song, 'buffer'>
+type SavedSequence = Omit<Sequence, 'timeline'> & {
+  timeline: Omit<TimelineData, 'song'> & { song: SavedSong | null }
+}
+type Saved = Omit<Project, 'song' | 'otherSequences'> & {
+  song: SavedSong | null
+  otherSequences?: SavedSequence[]
+  updated: number
+}
+function saveSong(song: Song | null): SavedSong | null {
+  return song && { file: song.file, name: song.name, analysis: song.analysis }
+}
+let opening: Promise<IDBDatabase> | undefined
+function db() {
+  if (!opening)
+    opening = new Promise((ok, bad) => {
+      const req = indexedDB.open('mattcut-studio', 1)
+      req.onupgradeneeded = () => {
+        const s = req.result.createObjectStore('projects', { keyPath: 'id' })
+        s.createIndex('recent', 'updated')
+      }
+      req.onsuccess = () => ok(req.result)
+      req.onerror = () => bad(req.error)
+    })
+  return opening
+}
+// Keep only the latest pending edit per draft. Some browser profiles support
+// IndexedDB but reject Blob and File values. They can store a binary project.
+const saves = new Map<string, Promise<void>>()
+const queued = new Map<string, Project>()
+let binaryOnly = false
+export function saveProject(p: Project): Promise<void> {
+  queued.set(p.id, p)
+  const running = saves.get(p.id)
+  if (running) return running
+  const write = async () => {
+    try {
+      while (queued.has(p.id)) {
+        const next = queued.get(p.id)!
+        queued.delete(p.id)
+        try {
+          await writeProject(next)
+        } catch (e) {
+          if (!queued.has(p.id)) throw e
+        }
+      }
+    } finally {
+      saves.delete(p.id)
+    }
+  }
+  const job = write()
+  saves.set(p.id, job)
+  return job
+}
+type BinaryDraft = { id: string; name: string; updated: number; packed: ArrayBuffer }
+async function writeProject(p: Project) {
+  const base = await db()
+  const record: Saved = {
+    ...p,
+    clips: p.clips.map(mediaForStorage),
+    updated: Date.now(),
+    song: saveSong(p.song),
+    otherSequences: p.otherSequences?.map(({ timeline, ...info }) => ({
+      ...info,
+      timeline: { ...timeline, song: saveSong(timeline.song) },
+    })),
+  }
+  const put = (value: Saved | BinaryDraft) =>
+    new Promise<void>((ok, bad) => {
+      const tx = base.transaction('projects', 'readwrite')
+      tx.oncomplete = () => ok()
+      tx.onabort = () => bad(tx.error)
+      tx.objectStore('projects').put(value)
+    })
+  const hasAudioFiles = (timeline: TimelineData) => timeline.audio?.length || timeline.song?.file
+  const hasFiles =
+    p.clips.some((c) => c.file) ||
+    hasAudioFiles(p) ||
+    p.otherSequences?.some(({ timeline }) => hasAudioFiles(timeline))
+  if (!hasFiles || p.clips.some((c) => c.linked)) return put(record)
+  if (!binaryOnly) {
+    try {
+      return await put(record)
+    } catch (e) {
+      if (e instanceof DOMException && e.name === 'QuotaExceededError') throw e
+    }
+  }
+  const packed = await (await packageProject(p)).arrayBuffer()
+  await put({ id: p.id, name: p.name, updated: record.updated, packed })
+  binaryOnly = true
+}
+export async function projects() {
+  await Promise.allSettled(saves.values())
+  const base = await db()
+  return new Promise<{ id: string; name: string; updated: number }[]>((ok, bad) => {
+    const req = base.transaction('projects').objectStore('projects').index('recent').openCursor(null, 'prev')
+    const items: { id: string; name: string; updated: number }[] = []
+    req.onsuccess = () => {
+      const c = req.result
+      if (!c) return ok(items)
+      const { id, name, updated } = c.value
+      items.push({ id, name, updated })
+      c.continue()
+    }
+    req.onerror = () => bad(req.error)
+  })
+}
+export async function restore(id: string): Promise<Project> {
+  const base = await db()
+  const p = await new Promise<Saved | BinaryDraft | undefined>((ok, bad) => {
+    const req = base.transaction('projects').objectStore('projects').get(id)
+    req.onsuccess = () => ok(req.result)
+    req.onerror = () => bad(req.error)
+  })
+  if (!p) throw Error('That local project is unavailable.')
+  if ('packed' in p) {
+    return { ...(await unpackProject(new Blob([p.packed]))), id }
+  }
+  const buffers = new Map<File | undefined, Promise<AudioBuffer>>()
+  async function restoreSong(song: SavedSong | null): Promise<Song | null> {
+    if (!song) return null
+    let buffer = buffers.get(song.file)
+    if (!buffer) {
+      buffer = decode(song.file)
+      buffers.set(song.file, buffer)
+    }
+    return { ...song, buffer: await buffer }
+  }
+  const { updated, ...record } = p
+  const song = await restoreSong(record.song)
+  const otherSequences =
+    record.otherSequences &&
+    (await Promise.all(
+      record.otherSequences.map(async ({ timeline, ...info }) => ({
+        ...info,
+        timeline: { ...timeline, song: await restoreSong(timeline.song) },
+      })),
+    ))
+  return {
+    ...record,
+    song,
+    otherSequences,
+    clips: await Promise.all(
+      record.clips.map((c) =>
+        c.linked ? restoreMedia(c) : c.file ? { ...c, url: URL.createObjectURL(c.file) } : c,
+      ),
+    ),
+  }
+}

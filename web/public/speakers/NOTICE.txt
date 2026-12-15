@@ -1,0 +1,17 @@
+Speaker identification assets for MattCut
+
+CAM++ speaker embedding model by the 3D-Speaker project at Alibaba DAMO
+Academy / Tongyi Lab (Apache-2.0). The sherpa-onnx export is redistributed
+byte-for-byte in two parts. See LICENSE-CAMPPlus.txt.
+Model: https://www.modelscope.cn/models/iic/speech_campplus_sv_zh_en_16k-common_advanced
+Project: https://github.com/modelscope/3D-Speaker
+Export: https://github.com/k2-fsa/sherpa-onnx/releases/tag/speaker-recongition-models
+Mirror: https://huggingface.co/Aivo/speaker-diarization-models/tree/784e3a3f975482734862a7fc6942c7fbbff63321
+
+Silero VAD v5 by the Silero Team (MIT). See LICENSE-Silero.txt.
+Project: https://github.com/snakers4/silero-vad
+Mirror: https://huggingface.co/onnx-community/silero-vad/tree/e71cae966052b992a7eca6b17738916ce0eca4ec
+
+ONNX Runtime Web by Microsoft Corporation (MIT). See
+LICENSE-ONNXRuntime.txt and NOTICE-ONNXRuntime.txt.
+Project: https://github.com/microsoft/onnxruntime

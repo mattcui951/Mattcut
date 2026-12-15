@@ -1,0 +1,118 @@
+.audio-panel {
+  min-width: 0;
+}
+
+.audio-panel .audio-section {
+  border-top: 1px solid var(--line);
+  margin-top: 14px;
+  padding-top: 13px;
+}
+
+.audio-panel .audio-section h3 {
+  margin: 0 0 6px;
+  font-size: 13px;
+  font-weight: 620;
+}
+
+.audio-source,
+.audio-status {
+  color: var(--muted);
+  font-size: 12px;
+  margin: 0 0 8px;
+  overflow-wrap: anywhere;
+}
+
+.audio-status {
+  margin-top: 8px;
+}
+
+.audio-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.audio-section .audio-actions,
+.audio-extract {
+  margin-top: 11px;
+}
+
+.audio-panel .audio-recording {
+  color: var(--accent);
+}
+
+.audio-panel .audio-value {
+  display: block;
+  min-width: 0;
+  margin-top: 8px;
+}
+
+.audio-panel .audio-value span {
+  float: right;
+  color: var(--muted);
+}
+
+.audio-panel .audio-value input {
+  margin-top: 5px;
+}
+
+.audio-panel .audio-value input[type='range'] {
+  margin-block: 12px 5px;
+}
+
+.audio-grid,
+.audio-level {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.audio-level {
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+}
+
+.audio-panel .audio-mute {
+  width: 32px;
+  padding: 0;
+}
+
+.audio-panel .audio-mute[aria-pressed='true'] {
+  color: var(--accent);
+}
+
+.audio-clips {
+  display: grid;
+  gap: 3px;
+  max-height: 117px;
+  overflow: auto;
+  scrollbar-width: thin;
+}
+
+.audio-panel .audio-clip {
+  justify-content: flex-start;
+  min-width: 0;
+  border: 1px solid transparent;
+  text-align: left;
+}
+
+.audio-panel .audio-clip[aria-pressed='true'] {
+  border-color: var(--line);
+  background: var(--soft);
+  color: var(--mint);
+}
+
+.audio-panel .audio-clip:focus-visible {
+  outline-offset: -2px;
+}
+
+.audio-panel .audio-clip span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.audio-panel .audio-clip small {
+  margin-left: auto;
+  color: var(--muted);
+  font-size: 11px;
+}

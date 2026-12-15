@@ -1,0 +1,34 @@
+.export-panel .exportOptions {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  column-gap: 12px;
+  row-gap: 0;
+}
+
+.export-panel .exportOptions label {
+  min-width: 0;
+}
+
+.export-panel .exporttitle span {
+  overflow-wrap: anywhere;
+}
+
+.export-panel .exporttitle small {
+  flex: none;
+}
+
+.export-actions {
+  display: grid;
+  gap: 8px;
+}
+
+.export-panel .export-actions > .wide {
+  margin: 0;
+}
+
+.export-panel .export-message {
+  overflow-wrap: anywhere;
+}
+
+.export-panel .export-message[role='alert'] {
+  color: #ffb7a2;
+}

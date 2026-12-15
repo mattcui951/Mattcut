@@ -1,0 +1,111 @@
+// Scope is the editor directory only. Never intercept review, account, API,
+// portable project, imported media, or unrelated Tonalette requests.
+const root = self.registration.scope
+const prefix = 'mattcut-static-'
+const version = prefix + manifest.build
+const speech = 'mattcut-speech-3.8.1-tiny-v1'
+const localModels = 'mattcut-local-models-campplus1-silero5-opus1'
+const isModel = (path) =>
+  /^(?:speakers\/(?:campplus-v1\.onnx\.[01]|silero-v5\.onnx|ort[\w.-]+\.(?:mjs|wasm))|translation\/(?:en-zh|zh-en)-v1\/(?:onnx\/)?[\w.-]+)$/.test(
+    path,
+  )
+const files = new Set(manifest.files)
+const pathOf = (path) => new URL(path, root).href
+const requestAsset = async (path) => {
+  const res = await fetch(pathOf(path), {
+    cache: 'no-cache',
+    credentials: 'omit',
+    referrerPolicy: 'no-referrer',
+  })
+  if (res.status !== 200) throw Error('Static asset unavailable: ' + path)
+  return res
+}
+self.addEventListener('install', (event) =>
+  event.waitUntil(
+    (async () => {
+      const cache = await caches.open(version)
+      const queue = manifest.files.slice()
+      await Promise.all(
+        Array.from({ length: 4 }, async () => {
+          while (queue.length) {
+            const path = queue.shift()
+            const url = path === 'index.html' ? root : pathOf(path)
+            const res = await requestAsset(path === 'index.html' ? '' : path)
+            await cache.put(url, res)
+          }
+        }),
+      )
+      await self.skipWaiting()
+    })(),
+  ),
+)
+self.addEventListener('activate', (event) =>
+  event.waitUntil(
+    (async () => {
+      await self.clients.claim()
+      const keys = await caches.keys()
+      await Promise.all(
+        keys.filter((k) => k.startsWith(prefix) && k !== version).map((k) => caches.delete(k)),
+      )
+    })(),
+  ),
+)
+async function cachedAsset(request, path) {
+  const url = pathOf(path)
+  const cache = await caches.open(
+    isModel(path)
+      ? localModels
+      : path.startsWith('speech/') && path !== 'speech/recognize.js'
+        ? speech
+        : version,
+  )
+  let response = await cache.match(url)
+  if (!response) {
+    response = await requestAsset(path)
+    try {
+      await cache.put(url, response.clone())
+    } catch {
+      /* Storage full. Serve the online response. */
+    }
+  }
+  const range = /^bytes=(\d+)-(\d*)$/.exec(request.headers.get('Range') || '')
+  if (!range || !path.startsWith('demo/')) return response
+  const body = await response.arrayBuffer()
+  const start = Number(range[1]),
+    end = range[2] ? Math.min(Number(range[2]), body.byteLength - 1) : body.byteLength - 1
+  if (start > end)
+    return new Response(null, { status: 416, headers: { 'Content-Range': 'bytes */' + body.byteLength } })
+  return new Response(body.slice(start, end + 1), {
+    status: 206,
+    headers: {
+      'Content-Type': response.headers.get('Content-Type'),
+      'Accept-Ranges': 'bytes',
+      'Content-Range': 'bytes ' + start + '-' + end + '/' + body.byteLength,
+      'Content-Length': String(end - start + 1),
+    },
+  })
+}
+self.addEventListener('fetch', (event) => {
+  const req = event.request
+  if (req.method !== 'GET' || !req.url.startsWith(root)) return
+  const path = req.url.slice(root.length).split('?')[0]
+  if (!path && req.mode === 'navigate') {
+    event.respondWith(
+      (async () => {
+        try {
+          const live = await fetch(req)
+          if (live.ok) return live
+        } catch {}
+        return (await caches.open(version)).match(root)
+      })(),
+    )
+    return
+  }
+  if (
+    !files.has(path) &&
+    !isModel(path) &&
+    !/^speech\/(?:recognize\.js|(?:tiny-v1|runtime)\/(?:onnx\/)?[\w.-]+)$/.test(path)
+  )
+    return
+  event.respondWith(cachedAsset(req, path).catch(() => fetch(req)))
+})

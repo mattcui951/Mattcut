@@ -1,0 +1,39 @@
+# MattCut
+
+[Open the browser editor](https://tonalette.com/mattcut/) · [Editing guide and tests](web/README.md)
+
+MattCut is a local-first video editor built with React, TypeScript, Web Audio, Canvas and WebCodecs. Press Space to play the sample or open **Projects** to start an edit.
+
+- Cut, trim, arrange and retime shots across timelines with layered visuals, keyframes and transitions.
+- Mix original sound, local music and microphone recordings. Snap cuts to beats.
+- Transcribe speech, group voices and translate timed captions on the device. Edit speaker names, original text, translations and timings. Burn captions into a movie or export SRT, WebVTT and timed text.
+- Save portable projects, export MP4, MOV or WebM, and render WAV audio. Encoder support varies by browser.
+
+## Run locally
+
+Use Node.js 22.12 or later, npm and current desktop Chrome. From the repository root run
+
+```sh
+npm --prefix web ci
+npm --prefix web run dev
+```
+
+Open [localhost:5173/mattcut/](http://127.0.0.1:5173/mattcut/). The first development start or build prepares about 350 MB of pinned model and runtime files. Keep the network available for that step. The download scripts check model sizes or hashes and can resume from completed files.
+
+```sh
+npm --prefix web test
+npm --prefix web run build
+npm --prefix web run preview
+```
+
+Serve the contents of `web/dist` at `/mattcut/` over HTTPS or localhost. Use the MIME types for JavaScript modules and WebAssembly, including for .mjs and .wasm files. The production build enables offline caching. No application server, login or API key is required.
+
+## Privacy and limitations
+
+The browser requests static files and model weights on demand. Project media, voice analysis and caption text stay on the device. Extra language pairs may use the browser's on-device translator and its language packs. The editor has no cloud sync. Keep a portable backup before clearing site data.
+
+Speaker labels group similar voices within the selected audio. They can be wrong, especially when people speak over each other. Review translations before publishing.
+
+## Credits
+
+[Demo footage and music](web/public/demo/credits.txt) · [Transcription](web/public/speech/notices.txt) · [Speaker models](web/public/speakers/NOTICE.txt) · [Translation models](web/public/translation/credits.txt)

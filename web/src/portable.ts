@@ -1,0 +1,401 @@
+import type { AudioItem, Mix } from './audio'
+import {
+  blank,
+  loadMedia,
+  loadSong,
+  type Project,
+  type Media,
+  type Sequence,
+  type Song,
+  type TimelineData,
+} from './project'
+import { timed } from './editing'
+import { transitions, visualChannels } from './model'
+import { currentSequence, sequenceNameLimit, timelineData, withSequenceTime } from './sequences'
+import { titleAlignments, titleFonts, titlePositions } from './titles'
+
+const magic = 'MattCut1'
+const encoder = new TextEncoder(),
+  decoder = new TextDecoder()
+type Entry = { name: string; size: number; type: string }
+type PackedTrack = Omit<AudioItem, 'file'> & { index: number }
+type PackedTimeline = {
+  scene: Omit<TimelineData, 'song' | 'audio'>
+  song: number | null
+  audio: PackedTrack[]
+}
+type PackedSequence = Omit<Sequence, 'timeline'> & PackedTimeline
+type Data = {
+  files: Entry[]
+  clips: {
+    id: string
+    name: string
+    index: number
+    poster?: number
+    duration?: number
+    width?: number
+    height?: number
+  }[]
+  song: number | null
+  audio: PackedTrack[]
+  scene: PackedTimeline['scene'] & { name: string }
+  activeSequence?: Project['activeSequence']
+  sequences?: PackedSequence[]
+}
+function check(ok: unknown): asserts ok {
+  if (!ok) throw Error('This MattCut file is incomplete or has an unsupported format.')
+}
+const object = (value: unknown) => typeof value === 'object' && value !== null && !Array.isArray(value)
+const validSpeed = (value?: number) =>
+  value === undefined || (Number.isFinite(value) && value >= 0.1 && value <= 16)
+const validOffset = (value: number) => Number.isFinite(value) && value >= 0
+
+function validateMix(mix?: Mix) {
+  if (mix === undefined) return
+  check(object(mix) && [mix.volume, mix.fadeIn, mix.fadeOut].every((v) => v === undefined || validOffset(v)))
+  check(mix.mute === undefined || typeof mix.mute === 'boolean')
+}
+
+function validateTimeline({ scene, audio }: PackedTimeline, clips: Set<string>) {
+  check(
+    object(scene) &&
+      ['16:9', '9:16', '1:1'].includes(scene.ratio) &&
+      (scene.resolution === undefined || [720, 1080].includes(scene.resolution)) &&
+      [24, 25, 30, 60].includes(scene.fps === undefined ? 30 : scene.fps) &&
+      transitions.includes(scene.transition) &&
+      typeof scene.zoom === 'boolean' &&
+      ['all', 'strong', 'bass', 'sections'].includes(scene.emphasis) &&
+      (scene.background === undefined || typeof scene.background === 'string') &&
+      (scene.trackLocked === undefined || typeof scene.trackLocked === 'boolean'),
+  )
+  check(
+    object(scene.options) &&
+      [1, 2, 4, 8].includes(scene.options.every) &&
+      typeof scene.options.strongOnly === 'boolean' &&
+      Number.isFinite(scene.options.seed) &&
+      Number.isFinite(scene.options.minDuration) &&
+      Number.isFinite(scene.options.maxDuration) &&
+      scene.options.minDuration >= 0.04 &&
+      scene.options.maxDuration <= 3600 &&
+      scene.options.maxDuration >= scene.options.minDuration,
+  )
+  check(
+    Array.isArray(scene.segments) &&
+      (scene.overlays === undefined || Array.isArray(scene.overlays)) &&
+      (scene.texts === undefined || Array.isArray(scene.texts)) &&
+      Array.isArray(audio) &&
+      Array.isArray(scene.beats) &&
+      scene.beats.every((beat) => object(beat) && validOffset(beat.time) && Number.isFinite(beat.strength)),
+  )
+  check(scene.markers === undefined || (Array.isArray(scene.markers) && scene.markers.every(validOffset)))
+  validateMix(scene.musicMix)
+  const items = new Set<string>()
+  for (const item of [...scene.segments, ...(scene.overlays ?? []), ...(scene.texts ?? []), ...audio]) {
+    check(
+      object(item) &&
+        typeof item.id === 'string' &&
+        item.id.length > 0 &&
+        !items.has(item.id) &&
+        validOffset(item.start) &&
+        Number.isFinite(item.end) &&
+        item.end > item.start &&
+        item.end <= 86400,
+    )
+    items.add(item.id)
+  }
+  for (const cue of scene.texts ?? []) {
+    check(
+      typeof cue.text === 'string' &&
+        ['title', 'caption'].includes(cue.kind) &&
+        (cue.speaker === undefined ||
+          (typeof cue.speaker === 'string' && cue.speaker.length <= 64 && !/[\r\n]/.test(cue.speaker))) &&
+        (cue.hideSpeaker === undefined || typeof cue.hideSpeaker === 'boolean') &&
+        (cue.language === undefined || typeof cue.language === 'string') &&
+        (cue.translation === undefined ||
+          (object(cue.translation) &&
+            typeof cue.translation.text === 'string' &&
+            typeof cue.translation.source === 'string' &&
+            typeof cue.translation.language === 'string' &&
+            ['original', 'translated', 'both'].includes(cue.translation.view))) &&
+        (cue.size === undefined || (Number.isFinite(cue.size) && cue.size > 0)) &&
+        (cue.color === undefined || typeof cue.color === 'string') &&
+        (cue.backplate === undefined || typeof cue.backplate === 'boolean') &&
+        (cue.effect === undefined || ['plain', 'outline', 'shadow', 'glow'].includes(cue.effect)) &&
+        [cue.shiftX, cue.shiftY, cue.rotation, cue.opacity].every(
+          (v) => v === undefined || Number.isFinite(v),
+        ) &&
+        (cue.font === undefined || titleFonts.includes(cue.font)) &&
+        (cue.position === undefined || titlePositions.includes(cue.position)) &&
+        (cue.align === undefined || titleAlignments.includes(cue.align)),
+    )
+  }
+  for (const shot of [...scene.segments, ...(scene.overlays ?? [])]) {
+    check(
+      clips.has(shot.clipId) &&
+        validOffset(shot.offset) &&
+        validSpeed(shot.speed) &&
+        typeof shot.locked === 'boolean' &&
+        (shot.transition === undefined || transitions.includes(shot.transition)) &&
+        (shot.transitionDuration === undefined || validOffset(shot.transitionDuration)),
+    )
+    if (shot.visual !== undefined) {
+      check(object(shot.visual))
+      const { fit, filter, mirrorX, mirrorY, linkScale, ...numbers } = shot.visual
+      check(
+        (fit === undefined || ['fill', 'fit'].includes(fit)) &&
+          (filter === undefined || ['none', 'vivid', 'warm', 'mono'].includes(filter)) &&
+          [mirrorX, mirrorY, linkScale].every((value) => value === undefined || typeof value === 'boolean') &&
+          Object.values(numbers).every(Number.isFinite),
+      )
+    }
+    if (shot.visualKeyframes !== undefined) {
+      check(Array.isArray(shot.visualKeyframes))
+      let previous = -1
+      for (const key of shot.visualKeyframes) {
+        check(
+          object(key) &&
+            validOffset(key.time) &&
+            key.time > previous &&
+            key.time <= shot.end - shot.start + 1e-6 &&
+            visualChannels.some((channel) => Number.isFinite(key[channel])) &&
+            visualChannels.every((channel) => key[channel] === undefined || Number.isFinite(key[channel])),
+        )
+        previous = key.time
+      }
+    }
+    validateMix(shot.mix)
+  }
+  for (const track of audio) {
+    check(
+      typeof track.name === 'string' &&
+        validOffset(track.offset) &&
+        validSpeed(track.speed) &&
+        (track.sourceDuration === undefined || validOffset(track.sourceDuration)) &&
+        (track.loopDuration === undefined || validOffset(track.loopDuration)),
+    )
+    validateMix(track.mix)
+  }
+  let end = 0
+  for (const shot of scene.segments) {
+    check(Math.abs(shot.start - end) < 0.0001)
+    end = shot.end
+  }
+}
+export function downloadBlob(blob: Blob, name: string) {
+  const href = URL.createObjectURL(blob),
+    a = document.createElement('a')
+  a.href = href
+  a.download = name
+  a.click()
+  setTimeout(() => URL.revokeObjectURL(href), 60000)
+}
+// A length-delimited manifest and uncompressed file slices avoid base64 and copying large video buffers.
+export async function packageProject(p: Project): Promise<Blob> {
+  const { clips } = p
+  if (clips.some((c) => c.linked && !c.file))
+    throw Error('Reconnect missing files before saving a portable project.')
+  const files: File[] = []
+  const indices = new Map<File, number>()
+  const index = (file: File) => {
+    const known = indices.get(file)
+    if (known !== undefined) return known
+    const i = files.push(file) - 1
+    indices.set(file, i)
+    return i
+  }
+  const samples = new Map<string, File>()
+  async function bundled(path: string, name: string) {
+    if (path.startsWith('data:image/jpeg;base64,')) {
+      const bytes = Uint8Array.from(atob(path.split(',')[1]), (c) => c.charCodeAt(0))
+      return new File([bytes], name, { type: 'image/jpeg' })
+    }
+    check(/^\/mattcut\/demo\/(?:[1-4]\.(?:mp4|jpg)|beat\.wav)$/.test(path))
+    const cached = samples.get(path)
+    if (cached) return cached
+    const res = await fetch(path)
+    if (!res.ok) throw Error('Sample is unavailable. Reconnect to include the sample files.')
+    const blob = await res.blob()
+    const file = new File([blob], name, { type: blob.type })
+    samples.set(path, file)
+    return file
+  }
+  async function packTimeline(timeline: TimelineData): Promise<PackedTimeline> {
+    const { song, audio, ...scene } = timelineData(timeline)
+    const soundtrack = song ? index(song.file ?? (await bundled('/mattcut/demo/beat.wav', song.name))) : null
+    const tracks = (audio ?? []).map(({ file, ...item }) => ({ ...item, index: index(file) }))
+    return { scene, song: soundtrack, audio: tracks }
+  }
+  const items = []
+  for (const c of clips)
+    items.push({
+      id: c.id,
+      name: c.name,
+      index: index(c.file ?? (await bundled(c.url, c.name))),
+      poster: c.kind === 'video' ? index(await bundled(c.thumb, 'preview.jpg')) : undefined,
+      duration: c.duration,
+      width: c.width,
+      height: c.height,
+    })
+  const active = await packTimeline(p)
+  const sequences: PackedSequence[] = []
+  for (const { timeline, ...info } of p.otherSequences ?? [])
+    sequences.push({ ...info, ...(await packTimeline(timeline)) })
+  const manifest: Data = {
+    ...active,
+    scene: { ...active.scene, name: p.name },
+    clips: items,
+    activeSequence: p.activeSequence,
+    sequences: sequences.length ? sequences : undefined,
+    files: files.map(({ name, type, size }) => ({ name, type, size })),
+  }
+  const bytes = encoder.encode(JSON.stringify(manifest))
+  if (bytes.length > 16777216)
+    throw Error('Project metadata exceeds 16 MB. Shorten the timeline before packaging.')
+  const size = new DataView(new ArrayBuffer(4))
+  size.setUint32(0, bytes.length)
+  return new Blob([magic, size, bytes, ...files], { type: 'application/octet-stream' })
+}
+export async function unpackProject(file: Blob): Promise<Project> {
+  const head = await file.slice(0, 12).arrayBuffer()
+  check(head.byteLength === 12 && decoder.decode(head.slice(0, 8)) === magic)
+  const len = new DataView(head).getUint32(8)
+  check(len <= 16777216 && file.size >= len + 12)
+  let data: Data
+  try {
+    data = JSON.parse(await file.slice(12, len + 12).text())
+  } catch {
+    check(false)
+  }
+  let cursor = 12 + len
+  check(
+    object(data) &&
+      Array.isArray(data.files) &&
+      data.files.length <= 10000 &&
+      Array.isArray(data.clips) &&
+      (data.sequences === undefined || Array.isArray(data.sequences)),
+  )
+  const files = data.files.map((entry) => {
+    check(object(entry))
+    const { size, name, type } = entry
+    check(
+      Number.isSafeInteger(size) &&
+        size > 0 &&
+        size <= file.size - cursor &&
+        typeof name === 'string' &&
+        typeof type === 'string',
+    )
+    const blob = file.slice(cursor, cursor + size)
+    cursor += size
+    return new File([blob], name, { type })
+  })
+  check(cursor === file.size)
+  const source = (index: number) => {
+    check(Number.isInteger(index) && index >= 0 && index < files.length)
+    return files[index]
+  }
+  check(object(data.scene) && typeof data.scene.name === 'string')
+  const ids = new Set<string>()
+  for (const c of data.clips) {
+    check(
+      object(c) && typeof c.id === 'string' && !!c.id.length && typeof c.name === 'string' && !ids.has(c.id),
+    )
+    ids.add(c.id)
+    source(c.index)
+    if (c.poster !== undefined) source(c.poster)
+  }
+  const inactive = data.sequences ?? []
+  const sequenceIds = new Set<string>()
+  if (data.activeSequence !== undefined || inactive.length) {
+    check(object(data.activeSequence) && data.activeSequence)
+    check(
+      Number.isInteger(data.activeSequence.index) &&
+        data.activeSequence.index >= 0 &&
+        data.activeSequence.index <= inactive.length,
+    )
+    for (const sequence of [data.activeSequence, ...inactive]) {
+      check(
+        object(sequence) &&
+          typeof sequence.id === 'string' &&
+          !!sequence.id.length &&
+          !sequenceIds.has(sequence.id) &&
+          typeof sequence.name === 'string' &&
+          !!sequence.name.trim().length &&
+          sequence.name.length <= sequenceNameLimit &&
+          validOffset(sequence.playhead),
+      )
+      sequenceIds.add(sequence.id)
+    }
+  }
+  for (const sequence of [data, ...inactive]) {
+    validateTimeline(sequence, ids)
+    if (sequence.song !== null) source(sequence.song)
+    for (const track of sequence.audio) source(track.index)
+  }
+  if (
+    [data, ...inactive].some((sequence) => sequence.song !== null) &&
+    typeof OfflineAudioContext === 'undefined'
+  )
+    throw Error('Audio is unavailable. Open this project in Chrome on your Mac or PC.')
+  const songs = new Map<number, Promise<Song>>()
+  const base = { ...blank(), name: data.scene.name }
+  async function unpackTimeline({ scene, song, audio }: PackedTimeline) {
+    let soundtrack = song === null ? undefined : songs.get(song)
+    if (song !== null && !soundtrack) {
+      soundtrack = loadSong(source(song))
+      songs.set(song, soundtrack)
+    }
+    const tracks = audio.map(({ index, ...track }) => ({ ...track, file: source(index) }))
+    return timelineData(
+      timed({ ...base, ...scene, song: soundtrack ? await soundtrack : null, audio: tracks }),
+    )
+  }
+  const clips: Media[] = []
+  try {
+    for (const c of data.clips) {
+      const original = source(c.index)
+      let media: Media
+      try {
+        media = await loadMedia(original)
+      } catch (error) {
+        if (
+          c.poster === undefined ||
+          !c.duration ||
+          c.duration <= 0 ||
+          !c.width ||
+          c.width <= 0 ||
+          !c.height ||
+          c.height <= 0 ||
+          !Number.isFinite(c.duration + c.width + c.height)
+        )
+          throw error
+        const poster = await loadMedia(source(c.poster))
+        URL.revokeObjectURL(poster.url)
+        check(poster.kind === 'image')
+        media = {
+          ...poster,
+          file: original,
+          kind: 'video',
+          duration: c.duration,
+          width: c.width,
+          height: c.height,
+          offline: true,
+          url: URL.createObjectURL(original),
+        }
+      }
+      clips.push({ ...media, id: c.id, name: c.name })
+    }
+    const otherSequences: Sequence[] = []
+    for (const sequence of inactive) {
+      const { id, name, playhead } = sequence
+      const timeline = await unpackTimeline(sequence)
+      otherSequences.push({ id, name, playhead: Math.min(playhead, timeline.duration), timeline })
+    }
+    const project = { ...base, ...(await unpackTimeline(data)), clips, otherSequences }
+    if (!data.activeSequence) return project
+    const { id, name, playhead, index } = data.activeSequence
+    return withSequenceTime({ ...project, activeSequence: { id, name, playhead: 0, index } }, playhead)
+  } catch (e) {
+    clips.forEach((c) => URL.revokeObjectURL(c.url))
+    throw e
+  }
+}

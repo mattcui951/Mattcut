@@ -1,0 +1,101 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { arrange, patchShot, pasteShot, splitShot, timed, trimSource } from '../src/editing'
+import { blank, type Project } from '../src/project'
+import { unpackProject } from '../src/portable'
+import type { Segment } from '../src/model'
+import { resolveVisual } from '../src/render-composition'
+
+function example() {
+  const a: Segment = { clipId: 'v', start: 0, end: 4, offset: 0, locked: false, id: 'a', speed: 2 }
+  const b: Segment = { ...a, id: 'b', speed: 1, start: 4, end: 6 }
+  const p: Project = {
+    ...blank(),
+    duration: 6,
+    clips: [
+      { id: 'v', duration: 10, width: 1280, height: 720, kind: 'video', url: '', thumb: '', name: 'Test' },
+    ],
+    segments: [a, b],
+  }
+  return { p, a, b }
+}
+test('trim source in with speed and ripple downstream shots', () => {
+  const { p, a } = example()
+  const next = trimSource(p, a, 'in', 1.5)
+  assert.deepEqual(
+    next.segments.map((s) => [s.start, s.end, s.offset]),
+    [
+      [0, 2.5, 3],
+      [2.5, 4.5, 0],
+    ],
+  )
+  assert.equal(next.duration, 4.5)
+})
+test('split and paste preserve source sampling and give new ids', () => {
+  const { p, a, b } = example()
+  const { project, right } = splitShot(p, a, 2)
+  assert.equal(right.offset, 4)
+  assert.equal(project.duration, 6)
+  const dup = pasteShot(project, right, b, 3, false)
+  assert.equal(dup.project.duration, 8)
+  assert.equal(dup.copy.start, 6)
+  assert.notEqual(dup.copy.id, right.id)
+})
+test('independent layers keep absolute time, locked shots prevent timing shifts', () => {
+  const { p, a, b } = example()
+  const overlay = { ...a, id: 'top', start: 3, end: 8 }
+  const scene = timed({ ...p, overlays: [overlay] })
+  assert.equal(scene.duration, 8)
+  assert.equal(patchShot(scene, overlay, { end: 10 }).duration, 10)
+  b.locked = true
+  assert.throws(() => arrange(p, [b]))
+  assert.throws(() => patchShot(p, a, { end: 1 }))
+  assert.throws(() => splitShot({ ...p, trackLocked: true }, a, 1))
+})
+
+test('split and trims preserve the motion path on both sides of non-keyed cuts', () => {
+  const { p, a } = example()
+  a.visualKeyframes = [
+    { time: 0.5, x: 0, rotation: 0 },
+    { time: 1, opacity: 1 },
+    { time: 3.5, x: 0.75, rotation: 120 },
+    { time: 4, opacity: 0 },
+  ]
+  const sample = (s: Segment, time: number) => resolveVisual(s.visual, s.visualKeyframes, time)
+  const { project, right } = splitShot(p, a, 2)
+  const left = project.segments[0]
+  const trimmedIn = trimSource(p, a, 'in', 2).segments[0]
+  const trimmedOut = trimSource(p, a, 'out', 2).segments[0]
+  for (const segment of [right, trimmedIn]) {
+    for (const time of [0, 0.5, 1.5, 2])
+      assertVisualClose(sample(segment, time), sample(a, time + 2))
+  }
+  for (const segment of [left, trimmedOut]) {
+    for (const time of [0, 0.5, 1.5, 2])
+      assertVisualClose(sample(segment, time), sample(a, time))
+  }
+  assert.equal(a.visualKeyframes.length, 4)
+
+  function assertVisualClose(actual: ReturnType<typeof sample>, expected: ReturnType<typeof sample>) {
+    for (const key of ['x', 'rotation', 'opacity'] as const)
+      assert.ok(Math.abs(actual[key] - expected[key]) < 1e-10, key)
+  }
+})
+
+test('speed edits retime keyframes and moving an overlay keeps them relative', () => {
+  const { p, a } = example()
+  a.visualKeyframes = [{ time: 0, scaleY: 0.5 }, { time: 2, scaleY: 1 }, { time: 4, scaleY: 2 }]
+  const faster = patchShot(p, a, { speed: 4, end: 2 }).segments[0]
+  assert.deepEqual(faster.visualKeyframes, [
+    { time: 0, scaleY: 0.5 },
+    { time: 1, scaleY: 1 },
+    { time: 2, scaleY: 2 },
+  ])
+  const overlay = { ...a, id: 'overlay' }
+  const moved = patchShot({ ...p, overlays: [overlay] }, overlay, { start: 3, end: 7 }).overlays![0]
+  assert.deepEqual(moved.visualKeyframes, a.visualKeyframes)
+})
+test('truncated portable projects cannot overwrite a draft', async () => {
+  await assert.rejects(unpackProject(new Blob(['MattCut1'])))
+  await assert.rejects(unpackProject(new Blob(['other file contents'])))
+})
