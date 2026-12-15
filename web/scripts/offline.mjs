@@ -5,6 +5,7 @@ process.chdir(fileURLToPath(new URL('../', import.meta.url)))
 const files = [
   'index.html',
   'mark.svg',
+  'speech/recognize.js',
   'speakers/identify.js',
   'speakers/diarization.js',
   'translation/translate.js',
@@ -14,7 +15,7 @@ const files = [
 ]
 const code = await readFile('scripts/offline-worker.js', 'utf8')
 const hash = createHash('sha256').update(code)
-for (const file of [...files, 'speech/recognize.js']) hash.update(await readFile('dist/' + file))
+for (const file of files) hash.update(await readFile('dist/' + file))
 const manifest = {
   files,
   build: hash.digest('hex').slice(0, 16),

@@ -10,10 +10,13 @@ const isModel = (path) =>
     path,
   )
 const files = new Set(manifest.files)
+// A hosting policy can change without changing the worker's ETag. Fetch fresh
+// headers when installing these entry points, while reusing cached model data.
+const workerScripts = new Set(['speech/recognize.js', 'speakers/identify.js', 'translation/translate.js'])
 const pathOf = (path) => new URL(path, root).href
 const requestAsset = async (path) => {
   const res = await fetch(pathOf(path), {
-    cache: 'no-cache',
+    cache: workerScripts.has(path) ? 'reload' : 'no-cache',
     credentials: 'omit',
     referrerPolicy: 'no-referrer',
   })

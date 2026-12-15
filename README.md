@@ -12,7 +12,7 @@ MattCut is a local-first video editor built with React, TypeScript, Web Audio, C
 
 ## Run locally
 
-Use Node.js 22.12 or later, npm and current desktop Chrome. From the repository root run
+Use Node.js 22.12 or later, npm and current desktop Chrome or Safari. From the repository root run
 
 ```sh
 npm --prefix web ci
@@ -27,7 +27,7 @@ npm --prefix web run build
 npm --prefix web run preview
 ```
 
-Serve the contents of `web/dist` at `/mattcut/` over HTTPS or localhost. Use the MIME types for JavaScript modules and WebAssembly, including for .mjs and .wasm files. The production build enables offline caching. No application server, login or API key is required.
+Serve the contents of `web/dist` at `/mattcut/` over HTTPS or localhost. Use the MIME types for JavaScript modules and WebAssembly, including for .mjs and .wasm files. If you set a Content Security Policy, follow the [Safari worker hosting instructions](web/README.md#hosting-the-caption-workers). The production build enables offline caching. No application server, login or API key is required.
 
 ## Privacy and limitations
 

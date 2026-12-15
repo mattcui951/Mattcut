@@ -16,13 +16,33 @@ const types = {
 }
 async function test() {
   let servedOld = false
+  const workers = ['speech/recognize.js', 'speakers/identify.js', 'translation/translate.js']
+  let oldPolicy = true
   const server = createServer((req, res) => {
     const url = new URL(req.url, 'http://localhost')
     const path = url.pathname.slice('/mattcut/'.length) || 'index.html'
     if (!url.pathname.startsWith('/mattcut/') || !/^[\w./-]+$/.test(path) || path.includes('..'))
       return res.writeHead(404).end()
     try {
+      if (path === 'before-update') {
+        res.writeHead(200, { 'content-type': 'text/html' })
+        return res.end('<title>Previous release</title>')
+      }
       let bytes = readFileSync(resolve(dist, path))
+      if (workers.includes(path)) {
+        // Same worker bytes, new hosting policy. A 304 can preserve the old header.
+        if (req.headers['if-none-match'] === '"unchanged"') {
+          res.writeHead(304)
+          return res.end()
+        }
+        res.writeHead(200, {
+          'content-type': types['.js'],
+          etag: '"unchanged"',
+          'cache-control': 'no-cache',
+          'content-security-policy': oldPolicy ? "worker-src 'none'" : "worker-src 'self'",
+        })
+        return res.end(bytes)
+      }
       if (path === 'index.html' && req.headers['sec-fetch-mode'] !== 'navigate') {
         bytes = Buffer.from(
           bytes.toString().replace(/\/assets\/index-[\w-]+\.js/, '/assets/index-priorbuild.js'),
@@ -42,7 +62,20 @@ async function test() {
   const browser = await chromium.launch({ channel: 'chrome' })
   try {
     const page = await browser.newPage()
-    await page.goto('http://127.0.0.1:' + server.address().port + '/mattcut/')
+    const base = 'http://127.0.0.1:' + server.address().port + '/mattcut/'
+    const policies = () =>
+      page.evaluate(
+        (paths) =>
+          Promise.all(paths.map(async (path) => (await fetch(path)).headers.get('content-security-policy'))),
+        workers,
+      )
+    await page.goto(base + 'before-update')
+    assert.deepEqual(
+      await policies(),
+      workers.map(() => "worker-src 'none'"),
+    )
+    oldPolicy = false
+    await page.goto(base)
     await page.locator('.filmstrip').first().waitFor()
     await page.evaluate(() => navigator.serviceWorker.ready.then(() => true))
     assert.equal(servedOld, true)
@@ -51,7 +84,13 @@ async function test() {
     const script = await page.locator('script[type="module"]').first().getAttribute('src')
     assert.doesNotMatch(script, /priorbuild/)
     await page.locator('.filmstrip').first().waitFor({ timeout: 8000 })
-    console.log('Offline reload kept the installed build during a mixed release')
+    assert.deepEqual(
+      await policies(),
+      workers.map(() => "worker-src 'self'"),
+    )
+    console.log(
+      'Offline reload kept the installed build and refreshed worker policies during a mixed release',
+    )
   } finally {
     await browser.close()
     server.close()
