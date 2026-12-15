@@ -1,0 +1,166 @@
+const {
+  app, BrowserWindow, desktopCapturer, dialog, Menu, protocol, session, shell,
+} = require('electron')
+const path = require('node:path')
+const { appURL, scheme, matchesAppOrigin, isAppPage, canRequest, createAssetHandler } = require('./protocol.cjs')
+const { createUpdateChecker, updateInterval } = require('./updates.cjs')
+
+app.enableSandbox()
+protocol.registerSchemesAsPrivileged([{
+  scheme,
+  privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, stream: true },
+}])
+
+let mainWindow
+let updateTimer
+const mac = process.platform === 'darwin'
+const supportsLoopback = process.platform === 'win32' || (mac && parseInt(process.getSystemVersion(), 10) >= 13)
+const developerMode = !app.isPackaged
+const securePreferences = { sandbox: true, contextIsolation: true, nodeIntegration: false, devTools: developerMode }
+const allowedPermissions = new Set([
+  'clipboard-sanitized-write', 'display-capture', 'fileSystem', 'fullscreen', 'media', 'persistent-storage',
+])
+const credits = new Set([
+  'demo/credits.txt', 'speech/notices.txt', 'speakers/NOTICE.txt', 'translation/credits.txt',
+].map((file) => appURL + file))
+
+function allowedPermission(contents, permission, origin) {
+  return contents === mainWindow?.webContents && matchesAppOrigin(origin) && allowedPermissions.has(permission)
+}
+
+function configureSession(ses) {
+  ses.webRequest.onBeforeRequest(({ url }, callback) => callback({ cancel: !canRequest(url) }))
+  ses.setPermissionCheckHandler((contents, permission, origin, { isMainFrame }) =>
+    isMainFrame && allowedPermission(contents, permission, origin))
+  ses.setPermissionRequestHandler((contents, permission, callback, details) =>
+    callback(details.isMainFrame && allowedPermission(contents, permission, details.requestingUrl)))
+
+  ses.setDisplayMediaRequestHandler((request, callback) => {
+    const window = mainWindow
+    if (!window || !request.userGesture || !matchesAppOrigin(request.securityOrigin) ||
+        request.frame !== window.webContents.mainFrame) {
+      callback(null)
+      return
+    }
+    chooseDisplay(window, request).then(callback, () => callback(null))
+  }, { useSystemPicker: mac })
+}
+
+async function chooseDisplay(window, request) {
+  const sources = await desktopCapturer.getSources({
+    types: ['screen', 'window'], thumbnailSize: { width: 0, height: 0 },
+  })
+  const screens = sources.filter(({ id }) => id.startsWith('screen:'))
+  const windows = sources.filter(({ id }) => id.startsWith('window:'))
+  if (window.isDestroyed() || !sources.length) return null
+  return new Promise((resolve) => {
+    let selected = null
+    const menu = Menu.buildFromTemplate([
+      { label: 'Choose a display or window to record', enabled: false },
+      ...[['Displays', screens], ['Windows', windows]].filter(([, entries]) => entries.length)
+        .map(([label, entries]) => ({
+          label,
+          submenu: entries.map((source) => ({
+            label: source.name.replaceAll('&', '&&').slice(0, 180),
+            click: () => { selected = source },
+          })),
+        })),
+      { type: 'separator' },
+      { label: 'Cancel' },
+    ])
+    menu.popup({
+      window,
+      callback: () => resolve(selected && {
+        video: selected,
+        ...(request.audioRequested && supportsLoopback ? { audio: 'loopback' } : {}),
+      }),
+    })
+  })
+}
+
+function protectNavigation(contents, isAllowed) {
+  contents.on('will-frame-navigate', (event) => {
+    if (!event.isMainFrame || !isAllowed(event.url)) event.preventDefault()
+  })
+  contents.on('will-redirect', (event) => {
+    if (!isAllowed(event.url)) event.preventDefault()
+  })
+}
+
+function createWindow() {
+  mainWindow = new BrowserWindow({
+    title: 'MattCut',
+    width: 1440,
+    height: 940,
+    minWidth: 700,
+    minHeight: 520,
+    backgroundColor: '#17191c',
+    webPreferences: securePreferences,
+  })
+  const contents = mainWindow.webContents
+  contents.setWindowOpenHandler(({ url }) => credits.has(url) ? {
+    action: 'allow',
+    overrideBrowserWindowOptions: {
+      title: 'MattCut Credits', width: 720, height: 520, webPreferences: securePreferences,
+    },
+  } : { action: 'deny' })
+  contents.on('did-create-window', (window, { url }) => {
+    window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
+    protectNavigation(window.webContents, (target) => target === url)
+  })
+  protectNavigation(contents, isAppPage)
+  mainWindow.on('closed', () => { mainWindow = undefined })
+  return mainWindow.loadURL(appURL)
+}
+
+function configureUpdates() {
+  const updates = createUpdateChecker({
+    version: app.getVersion(),
+    getWindow: () => mainWindow,
+    showMessageBox: dialog.showMessageBox,
+    openExternal: shell.openExternal,
+  })
+  const check = (manual = false) => {
+    void updates.check(manual).catch((error) => console.error('MattCut update dialog failed:', error.message))
+  }
+  Menu.setApplicationMenu(Menu.buildFromTemplate([
+    ...(mac ? [{ role: 'appMenu' }] : []),
+    { role: 'editMenu' },
+    { role: 'windowMenu' },
+    { role: 'help', submenu: [{ label: 'Check for Updates…', click: () => check(true) }] },
+  ]))
+  check()
+  updateTimer = setInterval(check, updateInterval)
+}
+
+async function start() {
+  const root = developerMode ? path.join(__dirname, '../web/dist') : path.join(process.resourcesPath, 'web-dist')
+  const ses = session.defaultSession
+  ses.protocol.handle(scheme, await createAssetHandler(root))
+  configureSession(ses)
+  await createWindow()
+  configureUpdates()
+  app.on('activate', () => {
+    if (!mainWindow) void createWindow().catch(reportStartupError)
+  })
+}
+
+function reportStartupError(error) {
+  dialog.showErrorBox('MattCut could not open', error.message)
+  app.quit()
+}
+
+if (app.requestSingleInstanceLock()) {
+  app.on('second-instance', () => {
+    if (!mainWindow) return
+    if (mainWindow.isMinimized()) mainWindow.restore()
+    mainWindow.focus()
+  })
+  app.on('window-all-closed', () => {
+    if (!mac) app.quit()
+  })
+  app.on('before-quit', () => clearInterval(updateTimer))
+  void app.whenReady().then(start).catch(reportStartupError)
+} else {
+  app.quit()
+}

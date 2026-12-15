@@ -3,6 +3,9 @@
 const root = self.registration.scope
 const prefix = 'mattcut-static-'
 const version = prefix + manifest.build
+self.addEventListener('message', (event) => {
+  if (event.data === 'mattcut:entry' && manifest.entry) event.ports[0]?.postMessage(manifest.entry)
+})
 const speech = 'mattcut-speech-3.8.1-tiny-v1'
 const localModels = 'mattcut-local-models-campplus1-silero5-opus1'
 const isModel = (path) =>
@@ -114,7 +117,7 @@ self.addEventListener('fetch', (event) => {
   if (
     !files.has(path) &&
     !isModel(path) &&
-    !/^speech\/(?:recognize\.js|(?:tiny-v1|runtime)\/(?:onnx\/)?[\w.-]+)$/.test(path)
+    !/^speech\/(?:recognize\.js|(?:tiny-v1|base-v1|runtime)\/(?:onnx\/)?[\w.-]+)$/.test(path)
   )
     return
   event.respondWith(cachedAsset(req, path).catch(() => fetch(req)))

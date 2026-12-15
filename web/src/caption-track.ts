@@ -1,5 +1,25 @@
 import type { CaptionView, TextCue } from './titles'
 
+// The active cue with the furthest end covers all intersections that are
+// still possible. Track both sides so a later correction can target either.
+export function captionReview(cues: TextCue[]) {
+  const overlaps = new Set<string>(),
+    fillers = new Set<string>(),
+    stale = new Set<string>()
+  let longest: TextCue | undefined
+  for (const cue of cues.filter((c) => c.kind === 'caption').sort((a, b) => a.start - b.start)) {
+    if (longest && cue.start < longest.end) {
+      overlaps.add(cue.id)
+      overlaps.add(longest.id)
+    }
+    if (!longest || cue.end > longest.end) longest = cue
+    if (/(?:^|[^\p{L}\p{N}])(?:uh+|um+|erm+|hmm+|uhm+)(?=$|[^\p{L}\p{N}])/iu.test(cue.text))
+      fillers.add(cue.id)
+    if (cue.translation && cue.translation.source !== cue.text) stale.add(cue.id)
+  }
+  return { overlaps, fillers, stale }
+}
+
 export function labelSpeakers(cues: TextCue[], groups: number[]) {
   if (groups.length !== cues.length || !groups.some((n) => n > 0))
     throw Error('No distinct speech found. Check the audio source and cue times.')

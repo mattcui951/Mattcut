@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
 import { Captions, X, Users, Languages } from 'lucide-react'
-import { mono, recognize, speechSources, type Progress } from './speech'
+import { mono, recognize, speechSources, type Progress, type SpeechModel } from './speech'
 import type { Project } from './project'
 import type { TextCue, CaptionView } from './titles'
 import './captions.css'
+import { overlapSources, recognizeOverlap } from './overlap'
 import { identifySpeakers } from './speakers'
 import { canTranslate, translateCaptions, translationLanguages } from './translation'
 import { labelSpeakers, translatedCues } from './caption-track'
@@ -14,6 +15,7 @@ const languages =
     .split(' ')
     .sort((a, b) => (labels.of(a) ?? a).localeCompare(labels.of(b) ?? b))
 
+const desktop = location.protocol === 'mattcut:'
 const actions = {
   generate: ['Auto captions', 'Generate captions'],
   speakers: ['Identify speakers', 'Identify speakers'],
@@ -43,10 +45,14 @@ export function AutoCaptions({ p, seek, time, apply }: Props) {
   const [error, warn] = useState('')
   const [cached, ready] = useState(false)
   const [count, setCount] = useState(-1)
+  const [quality, setQuality] = useState<SpeechModel>('base')
+  const [layout, setLayout] = useState<'single' | 'stereo' | 'tracks'>('single')
+  const [selectedTracks, setSelectedTracks] = useState<string[]>([])
+  const separate = overlapSources(p)
   const [partial, setPartial] = useState<TextCue[]>([])
   const [visible, opened] = useState(false)
   const generating = task === 'generate'
-  const tagging = task === 'speakers' || (generating && count !== -1)
+  const tagging = task === 'speakers' || (generating && layout === 'single' && count !== -1)
   const translating = task === 'translate' || (generating && !!target)
   const paired =
     (language === 'en' && target === 'zh') ||
@@ -84,6 +90,8 @@ export function AutoCaptions({ p, seek, time, apply }: Props) {
     seek(time)
     setTask(mode)
     pick(sources[0]?.id ?? '')
+    setLayout('single')
+    setSelectedTracks(separate.map((s) => s.id))
     warn('')
     overwrite(false)
     setPartial([])
@@ -102,27 +110,39 @@ export function AutoCaptions({ p, seek, time, apply }: Props) {
     setCount(mode === 'speakers' ? 0 : -1)
     opened(true)
     dialog.current?.showModal()
-    if (mode !== 'generate') return
-    ready(false)
+  }
+
+  useEffect(() => {
+    if (!visible || !generating) return
+    let alive = true
+    ready(desktop)
     if ('caches' in window && navigator.serviceWorker?.controller) {
       const assets = [
         'runtime/transformers.min.js',
         'runtime/ort-wasm-simd-threaded.jsep.mjs',
         'runtime/ort-wasm-simd-threaded.jsep.wasm',
         ...['config', 'generation_config', 'preprocessor_config', 'tokenizer', 'tokenizer_config'].map(
-          (k) => 'tiny-v1/' + k + '.json',
+          (k) => quality + '-v1/' + k + '.json',
         ),
         ...[
           'encoder_model_quantized.onnx',
           'decoder_model_merged_quantized.onnx.0',
           'decoder_model_merged_quantized.onnx.1',
-        ].map((k) => 'tiny-v1/onnx/' + k),
+          ...(quality === 'base'
+            ? ['decoder_model_merged_quantized.onnx.2', 'decoder_model_merged_quantized.onnx.3']
+            : []),
+        ].map((k) => quality + '-v1/onnx/' + k),
       ]
       void Promise.all(assets.map((path) => caches.match('/mattcut/speech/' + path).then(Boolean)))
-        .then((found) => ready(found.every(Boolean)))
+        .then((found) => {
+          if (alive) ready(found.every(Boolean))
+        })
         .catch(() => {})
     }
-  }
+    return () => {
+      alive = false
+    }
+  }, [generating, quality, visible])
 
   function finish(cues: TextCue[]) {
     apply(cues, replace, task)
@@ -140,6 +160,7 @@ export function AutoCaptions({ p, seek, time, apply }: Props) {
       if (
         (task !== 'translate' || paired) &&
         import.meta.env.PROD &&
+        !desktop &&
         'serviceWorker' in navigator &&
         !navigator.serviceWorker.controller
       ) {
@@ -150,7 +171,21 @@ export function AutoCaptions({ p, seek, time, apply }: Props) {
         signal.throwIfAborted()
       }
       if (generating) {
-        cues = (await recognize(p, source, language, signal, show)).map((c) => ({
+        const transcribe = (project: Project, id: string, onProgress: (status: Progress) => void) =>
+          recognize(project, id, language, signal, onProgress, quality)
+        const created =
+          layout === 'single'
+            ? await transcribe(p, source, show)
+            : await recognizeOverlap(
+                p,
+                layout === 'tracks'
+                  ? { mode: 'tracks', sources: selectedTracks }
+                  : { mode: 'stereo', source },
+                signal,
+                show,
+                transcribe,
+              )
+        cues = created.map((c) => ({
           ...c,
           language: language || undefined,
         }))
@@ -225,23 +260,90 @@ export function AutoCaptions({ p, seek, time, apply }: Props) {
         {sources.length || task === 'translate' ? (
           <>
             <fieldset disabled={!!progress} className="caption-options">
-              {task !== 'translate' && (
+              {generating && (
+                <>
+                  <div className="batch-fields">
+                    <label>
+                      Caption model
+                      <select value={quality} onChange={(e) => setQuality(e.target.value as SpeechModel)}>
+                        <option value="base">Accurate · Base</option>
+                        <option value="tiny">Fast · Tiny</option>
+                      </select>
+                    </label>
+                    <label>
+                      Speaker recording
+                      <select
+                        value={layout}
+                        onChange={(e) => {
+                          const next = e.target.value as typeof layout
+                          if (next === 'stereo' && source === 'mix') pick(sources[0].id)
+                          setLayout(next)
+                        }}
+                      >
+                        <option value="single">Mixed audio</option>
+                        <option value="tracks" disabled={separate.length < 2}>
+                          Separate tracks
+                        </option>
+                        <option value="stereo">Split stereo</option>
+                      </select>
+                    </label>
+                  </div>
+                  {layout === 'tracks' && (
+                    <>
+                      <p className="tip">
+                        Select one track per speaker. Each voice keeps its own timing, even when people talk
+                        over each other.
+                      </p>
+                      <div className="speaker-tracks">
+                        {separate.map((track) => (
+                          <label key={track.id}>
+                            <input
+                              type="checkbox"
+                              checked={selectedTracks.includes(track.id)}
+                              onChange={(e) =>
+                                setSelectedTracks(
+                                  e.target.checked
+                                    ? [...selectedTracks, track.id]
+                                    : selectedTracks.filter((v) => v !== track.id),
+                                )
+                              }
+                            />
+                            <span>{track.label}</span>
+                          </label>
+                        ))}
+                      </div>
+                      {selectedTracks.length < 2 && <p className="tip">Select at least two tracks.</p>}
+                    </>
+                  )}
+                  {layout === 'stereo' && (
+                    <p className="tip">
+                      Use when one microphone is on the left and the other is on the right. Each channel gets
+                      its own speaker label.
+                    </p>
+                  )}
+                </>
+              )}
+              {task !== 'translate' && layout !== 'tracks' && (
                 <>
                   <label>
                     Audio source
                     <select value={source} onChange={(e) => pick(e.target.value)}>
-                      {sources.map((s) => (
-                        <option key={s.id} value={s.id}>
-                          {s.label}
-                        </option>
-                      ))}
+                      {sources
+                        .filter((s) => layout !== 'stereo' || s.id !== 'mix')
+                        .map((s) => (
+                          <option key={s.id} value={s.id}>
+                            {s.label}
+                          </option>
+                        ))}
                     </select>
                   </label>
-                  <p className="tip">
-                    {source === 'mix'
-                      ? 'Uses the audible mix, including music and fades.'
-                      : 'Listens to this source alone, even when muted.'}
-                  </p>
+                  {layout === 'single' && (
+                    <p className="tip">
+                      {source === 'mix'
+                        ? 'Uses the audible mix, including music and fades.'
+                        : 'Listens to this source alone, even when muted.'}
+                    </p>
+                  )}
                 </>
               )}
               {task !== 'speakers' && (
@@ -302,7 +404,9 @@ export function AutoCaptions({ p, seek, time, apply }: Props) {
                       ? 'Replaces previous translations. Originals and timing stay editable. '
                       : ''}
                     {paired
-                      ? 'First use downloads about 120 MB per direction plus any missing runtime files.'
+                      ? desktop
+                        ? 'English and Chinese translation models are included.'
+                        : 'First use downloads about 120 MB per direction plus any missing runtime files.'
                       : 'Chrome may need to download a local language pack.'}
                   </p>
                   {available === false && (
@@ -313,7 +417,7 @@ export function AutoCaptions({ p, seek, time, apply }: Props) {
                   )}
                 </>
               )}
-              {task !== 'translate' && (
+              {task !== 'translate' && layout === 'single' && (
                 <label>
                   Speaker identification
                   <select value={count} onChange={(e) => setCount(Number(e.target.value))}>
@@ -329,8 +433,9 @@ export function AutoCaptions({ p, seek, time, apply }: Props) {
               )}
               {tagging && (
                 <p className="tip">
-                  {!generating ? 'Replaces speaker labels. ' : ''}Groups similar voices by caption. Short or
-                  overlapping voices may need corrections. First use downloads about 42 MB.
+                  {!generating ? 'Replaces speaker labels. ' : ''}Groups similar voices by caption. For
+                  overlapping voices, choose separate tracks or split stereo if available. Mixed speech may
+                  lose words. {!desktop && 'First use downloads about 42 MB.'}
                 </p>
               )}
               {generating && existing > 0 && (
@@ -350,8 +455,12 @@ export function AutoCaptions({ p, seek, time, apply }: Props) {
               Audio and text stay on this device.{' '}
               {generating
                 ? cached
-                  ? 'Speech recognition is cached.'
-                  : 'Speech recognition downloads about 66 MB on first use.'
+                  ? desktop
+                    ? 'Speech models are included.'
+                    : 'Speech recognition is cached.'
+                  : quality === 'base'
+                    ? 'Base downloads about 80 MB plus runtime files on first use.'
+                    : 'Tiny downloads about 66 MB including runtime files on first use.'
                 : ''}
             </p>
             {error && (
@@ -376,7 +485,10 @@ export function AutoCaptions({ p, seek, time, apply }: Props) {
                 )}
                 <button
                   className="primary wide"
-                  disabled={translating && available !== true}
+                  disabled={
+                    (translating && available !== true) ||
+                    (generating && layout === 'tracks' && selectedTracks.length < 2)
+                  }
                   onClick={generate}
                 >
                   {actions[task][1]}

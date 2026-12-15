@@ -1,4 +1,5 @@
-import { useRef, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
+import { captionReview } from './caption-track'
 import { type TextCue, titleStyle } from './titles'
 import { ListChecks, X } from 'lucide-react'
 import { formatTxt, formatVtt } from './caption-files'
@@ -24,10 +25,17 @@ export function CaptionTools({
   const [marked, mark] = useState<string[]>([])
   const [message, say] = useState('')
   const [translated, setTranslated] = useState(false)
-  const captions = (p.texts ?? []).filter((t) => t.kind === 'caption').sort((a, b) => a.start - b.start)
+  const captions = useMemo(
+    () => (p.texts ?? []).filter((t) => t.kind === 'caption').sort((a, b) => a.start - b.start),
+    [p.texts],
+  )
+  const review = useMemo(() => captionReview(captions), [captions])
+  const [filter, setFilter] = useState<'all' | keyof typeof review>('all')
   const active = captions.find((c) => c.id === activeId)
   const line = (cue: TextCue) => (translated ? cue.translation?.text : cue.text)
-  const visible = captions.filter((t) => line(t)?.includes(query))
+  const visible = captions.filter(
+    (t) => (filter === 'all' || review[filter].has(t.id)) && line(t)?.includes(query),
+  )
   const ids = new Set(marked)
   const selected = visible.filter((c) => ids.has(c.id))
   if (!captions.length) return null
@@ -49,6 +57,7 @@ export function CaptionTools({
         onClick={() => {
           seek(time)
           find('')
+          setFilter('all')
           setTranslated(false)
           replace('')
           mark(captions.map((c) => c.id))
@@ -71,6 +80,32 @@ export function CaptionTools({
             <X />
           </button>
         </header>
+        <label>
+          Review captions
+          <select
+            value={filter}
+            onChange={(e) => {
+              setFilter(e.target.value as typeof filter)
+              say('')
+              mark(captions.map((c) => c.id))
+            }}
+          >
+            <option value="all">All captions ({captions.length})</option>
+            <option value="overlaps">Overlapping times ({review.overlaps.size})</option>
+            <option value="fillers">Possible English fillers ({review.fillers.size})</option>
+            <option value="stale">Changed originals ({review.stale.size})</option>
+          </select>
+        </label>
+        {filter === 'overlaps' && (
+          <p className="tip">
+            These captions share time on screen. Check the timing before changing intentional overlaps.
+          </p>
+        )}
+        {filter === 'fillers' && (
+          <p className="tip">
+            Matches transcribed sounds like “um” and “uh”. No words or audio have been removed.
+          </p>
+        )}
         {captions.some((c) => c.translation) && (
           <label>
             Search in
@@ -171,6 +206,7 @@ export function CaptionTools({
         <p role="status" className="tip">
           {message || 'Find is case-sensitive. Select a caption in the editor to copy its style here.'}
         </p>
+        <p className="tip">SRT, TXT and WebVTT export in UTF-8.</p>
         <div className="batch-fields">
           <button className="soft" onClick={() => download('txt')}>
             Export TXT

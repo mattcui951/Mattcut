@@ -5,6 +5,10 @@ const rate = 16000
 type Interval = { from: number; to: number; start: number; end: number }
 type Result = { window: Interval; chunks: Array<{ text: string; timestamp: [number, number | null] }> }
 export type Progress = { label: string; fraction: number }
+export type SpeechModel = 'tiny' | 'base'
+export class NoSpeechError extends Error {
+  override name = 'NoSpeechError'
+}
 export function speechSources(p: Project) {
   const sources = []
   const used = new Set([...p.segments, ...(p.overlays ?? [])].map((s) => s.clipId))
@@ -33,14 +37,15 @@ export function solo(p: Project, source: string): Project {
   }
 }
 export async function mono(p: Project, source: string, signal: AbortSignal) {
+  signal.throwIfAborted()
   const clips = await prepareAudio(solo(p, source))
   signal.throwIfAborted()
-  if (!clips.length) throw Error('No readable audio on this source. Choose another track.')
+  if (!clips.length) throw new NoSpeechError('No readable audio on this source. Choose another track.')
   const duration = Math.min(
     p.duration,
     clips.reduce((end, c) => Math.max(end, c.end), 0),
   )
-  if (!duration) throw Error('Add some speech to the timeline first.')
+  if (!duration) throw new NoSpeechError('Add some speech to the timeline first.')
   const ctx = new OfflineAudioContext(1, Math.ceil(duration * rate), rate)
   scheduleAudio(ctx, ctx.destination, clips, 0, 0, duration)
   const result = await ctx.startRendering()
@@ -103,7 +108,7 @@ function phrases(text: string) {
 export function toCaptions(results: Result[], duration: number): TextCue[] {
   const captions: TextCue[] = []
   const ms = (t: number) => Math.round(1000 * t) / 1000
-  for (const { window: w, chunks } of results) {
+  for (const [index, { window: w, chunks }] of results.entries()) {
     for (const [i, chunk] of chunks.entries()) {
       const pieces = phrases(chunk.text)
       const offset = w.from / rate
@@ -112,11 +117,20 @@ export function toCaptions(results: Result[], duration: number): TextCue[] {
         offset + (chunk.timestamp[0] ?? 0),
         captions.at(-1)?.end ?? 0,
       )
-      const end = Math.min(
-        duration,
-        w.end / rate + 0.14,
-        offset + (chunk.timestamp[1] ?? chunks[i + 1]?.timestamp[0] ?? (w.to - w.from) / rate),
-      )
+      const voiceEnd = w.end / rate
+      let modelEnd = offset + (chunk.timestamp[1] ?? chunks[i + 1]?.timestamp[0] ?? (w.to - w.from) / rate)
+      const tail = voiceEnd - modelEnd
+      // A nearby acoustic boundary can preserve the last syllables of an isolated utterance.
+      if (
+        chunks.length === 1 &&
+        results[index + 1]?.window.start !== w.end &&
+        modelEnd - start >= 0.04 &&
+        tail > 0.14 &&
+        tail <= 0.5
+      ) {
+        modelEnd = voiceEnd
+      }
+      const end = Math.min(duration, voiceEnd + 0.14, modelEnd)
       if (!pieces.length || end - start < 0.04) continue
       const total = pieces.reduce((n, s) => n + s.length, 0)
       let cursor = start
@@ -136,6 +150,7 @@ export async function recognize(
   language: string,
   signal: AbortSignal,
   progress: (s: Progress) => void,
+  model: SpeechModel = 'tiny',
 ) {
   if (typeof OfflineAudioContext === 'undefined' || typeof WebAssembly === 'undefined')
     throw Error('Use current Chrome on Mac or Windows for on-device captions.')
@@ -143,11 +158,13 @@ export async function recognize(
   const samples = await mono(p, source, signal)
   signal.throwIfAborted()
   const windows = speechWindows(samples)
-  if (!windows.length) throw Error('No speech detected. Check the selected track and its timing.')
+  if (!windows.length) throw new NoSpeechError('No speech detected. Check the selected track and its timing.')
   const worker = new Worker('/mattcut/speech/recognize.js', { type: 'module' })
+  let onAbort: (() => void) | undefined
   try {
     const results = await new Promise<Result[]>((resolve, reject) => {
-      signal.addEventListener('abort', () => reject(signal.reason), { once: true })
+      onAbort = () => reject(signal.reason)
+      signal.addEventListener('abort', onAbort, { once: true })
       worker.onerror = () => reject(Error('Speech engine unavailable. Reconnect to load it, or try Chrome.'))
       worker.onmessage = ({ data }) => {
         if (data.type === 'progress') progress(data)
@@ -155,12 +172,13 @@ export async function recognize(
         if (data.type === 'error')
           reject(Error('Cannot start local transcription. Check the model download and available memory.'))
       }
-      worker.postMessage({ samples, windows, language }, [samples.buffer])
+      worker.postMessage({ samples, windows, language, model }, [samples.buffer])
     })
     const cues = toCaptions(results, p.duration)
-    if (!cues.length) throw Error('No speech recognized. Try another audio source or language.')
+    if (!cues.length) throw new NoSpeechError('No speech recognized. Try another audio source or language.')
     return cues
   } finally {
+    if (onAbort) signal.removeEventListener('abort', onAbort)
     worker.terminate()
   }
 }

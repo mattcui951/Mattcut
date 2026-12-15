@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { captionText, formatSrt, type TextCue } from '../src/titles'
 import { formatTxt, formatVtt } from '../src/caption-files'
-import { labelSpeakers, renameSpeaker, translatedCues } from '../src/caption-track'
+import { captionReview, labelSpeakers, renameSpeaker, translatedCues } from '../src/caption-track'
 
 const cue: TextCue = { kind: 'caption', id: 'a', text: 'Hello', start: 0.31, end: 2.05 }
 test('one label per cue and one rename across a speaker, with silent cues left unassigned', () => {
@@ -35,4 +35,18 @@ test('incomplete translations do not replace usable cues or change titles', () =
   assert.equal(result[2].translation?.source, 'Hello')
   assert.throws(() => translatedCues(original, [], 'en', 'fr', 'translated'))
   assert.throws(() => translatedCues(original, ['A', 'B'], 'en', 'fr', 'both'))
+})
+
+
+test('review finds nested overlaps, fillers and outdated translations without flagging adjacent lines', () => {
+  const [original] = translatedCues([cue], ['Bonjour'], 'en', 'fr', 'both')
+  const review = captionReview([
+    { ...cue, id: 'next', text: 'summer', start: 4, end: 6 },
+    { ...original, text: 'Um, hello', end: 4 },
+    { ...cue, id: 'b', start: 1, end: 2 },
+    { ...cue, id: 'c', start: 3, end: 3.5 },
+  ])
+  assert.deepEqual([...review.overlaps].sort(), ['a', 'b', 'c'])
+  assert.deepEqual([...review.fillers], ['a'])
+  assert.deepEqual([...review.stale], ['a'])
 })

@@ -5,6 +5,7 @@ import './styles.css'
 import { lazy, Suspense } from 'react'
 import App from './App'
 import './studio.css'
+import { monitorUpdates } from './updates'
 const BrowserCheck = lazy(() => import('./BrowserCheck'))
 createRoot(document.getElementById('root')!).render(
   new URLSearchParams(location.search).get('check') === '1' ? (
@@ -15,8 +16,4 @@ createRoot(document.getElementById('root')!).render(
     <App />
   ),
 )
-if (import.meta.env.PROD && 'serviceWorker' in navigator) {
-  void navigator.serviceWorker
-    .register('/mattcut/offline.js', { scope: '/mattcut/', updateViaCache: 'none' })
-    .catch(() => {})
-}
+monitorUpdates()

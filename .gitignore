@@ -1,5 +1,17 @@
-# This repository contains only the standalone browser editor.
+# Only publish the local editor and its desktop packaging sources.
 /*
+!/desktop/
+/desktop/node_modules/
+/desktop/dist/
+/desktop/out/
+/desktop/release/
+/desktop/.cache/
+/desktop/.audit/
+/desktop/build-temp/
+*.pfx
+*.p12
+*.dmg
+*.exe
 !/.gitignore
 !/.gitattributes
 !/README.md

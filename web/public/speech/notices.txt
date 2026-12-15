@@ -3,7 +3,12 @@ MattCut local caption engine
 Whisper tiny multilingual, ONNX quantized build by Xenova
 https://huggingface.co/Xenova/whisper-tiny/tree/5332fcc35e32a33b86612b9a57a89be7906102b1
 Original model by OpenAI at https://huggingface.co/openai/whisper-tiny
-The model files and Transformers.js 3.8.1 by Hugging Face are distributed under Apache License 2.0. See apache.txt in this directory. For static hosting, the quantized decoder was divided into two binary parts. The worker reassembles those parts before inference. No training or weight changes are involved.
+
+Whisper base multilingual, ONNX quantized build by Xenova
+https://huggingface.co/Xenova/whisper-base/tree/64da57285918e20ea79ea5c88eed7197933abaa8
+Original model by OpenAI at https://huggingface.co/openai/whisper-base
+
+The model files and Transformers.js 3.8.1 by Hugging Face are distributed under Apache License 2.0. See apache.txt in this directory. For static hosting, the quantized decoders were divided into binary parts. The worker reassembles those parts before inference. No training or weight changes are involved.
 
 ONNX Runtime Web
 Copyright (c) Microsoft Corporation. All rights reserved.

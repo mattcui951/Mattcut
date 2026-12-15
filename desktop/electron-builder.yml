@@ -1,0 +1,39 @@
+appId: com.mattcui.mattcut
+productName: MattCut
+directories:
+  buildResources: out
+  output: dist
+files:
+  - main.cjs
+  - protocol.cjs
+  - updates.cjs
+extraResources:
+  - from: ../web/dist
+    to: web-dist
+    filter:
+      - "**/*"
+electronFuses:
+  runAsNode: false
+  enableNodeOptionsEnvironmentVariable: false
+  enableEmbeddedAsarIntegrityValidation: true
+  onlyLoadAppFromAsar: true
+  grantFileProtocolExtraPrivileges: false
+win:
+  artifactName: "${productName}-${version}-Windows-${arch}.${ext}"
+  icon: out/icon.png
+nsis:
+  createDesktopShortcut: true
+mac:
+  artifactName: "${productName}-${version}-Mac-${arch}.${ext}"
+  category: public.app-category.video
+  icon: out/icon.png
+  forceCodeSigning: true
+  entitlements: entitlements.mac.plist
+  entitlementsInherit: entitlements.mac.plist
+  notarize: false
+  extendInfo:
+    NSCameraUsageDescription: MattCut uses your camera when you choose to record video.
+    NSMicrophoneUsageDescription: MattCut uses your microphone when you choose to record audio.
+    NSAudioCaptureUsageDescription: MattCut uses system audio when you choose to include it in a screen recording.
+dmg:
+  sign: false

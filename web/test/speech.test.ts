@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { blank } from '../src/project'
-import { solo, speechWindows, toCaptions } from '../src/speech'
+import { mono, NoSpeechError, solo, speechWindows, toCaptions } from '../src/speech'
 test('silence is skipped and the pause between phrases is preserved', () => {
   const samples = new Float32Array(16_000 * 6)
   assert.equal(speechWindows(samples).length, 0)
@@ -32,6 +32,24 @@ test('continuous audio is windowed without gaps and text cues never overlap', ()
   )
   assert.equal(cues.length, 6)
   assert.ok(cues.every((c, i) => c.end > c.start && (i === 0 || c.start >= cues[i - 1].end)))
+})
+test('a lone caption covers a nearby audible tail without stretching distant or multi-chunk captions', () => {
+  const window = { from: 0, to: 35_200, start: 0, end: 32_000 }
+  const single = { text: 'Please bring your ticket.', timestamp: [0, 1.65] as [number, number] }
+  const early = { ...single, timestamp: [0, 1] as [number, number] }
+  const later = { text: 'Thank you.', timestamp: [1.7, 1.9] as [number, number] }
+  assert.equal(toCaptions([{ window, chunks: [single] }], 2.2)[0].end, 2)
+  assert.equal(toCaptions([{ window, chunks: [single] }], 1.9)[0].end, 1.9)
+  assert.equal(toCaptions([{ window, chunks: [early] }], 2.2)[0].end, 1)
+  assert.equal(toCaptions([{ window, chunks: [single, later] }], 2.2)[0].end, 1.65)
+  const adjacent = { from: 28_800, to: 48_000, start: window.end, end: 48_000 }
+  assert.equal(toCaptions([{ window, chunks: [single] }, { window: adjacent, chunks: [] }], 3)[0].end, 1.65)
+})
+test('unavailable audio has a distinct error and cancellation keeps its reason', async () => {
+  const signal = new AbortController().signal
+  await assert.rejects(mono(blank(), 'mix', signal), NoSpeechError)
+  const reason = new DOMException('Canceled', 'AbortError')
+  await assert.rejects(mono(blank(), 'mix', AbortSignal.abort(reason)), (error) => error === reason)
 })
 test('source isolation uses matching camera and audio, retaining speed and offsets', () => {
   const a = {

@@ -1,4 +1,5 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { isDesktop, releasePage, subscribeUpdates, updateReady } from './updates'
 import {
   ArrowUpRight,
   Check,
@@ -77,6 +78,7 @@ function offset(clip: Media, t: number) {
 }
 
 export default function App() {
+  const newVersion = useSyncExternalStore(subscribeUpdates, updateReady)
   const [p, set] = useState<Project>(blank),
     [ready, init] = useState(false),
     [id, select] = useState(''),
@@ -714,6 +716,33 @@ export default function App() {
           {saved}
         </div>
         <div className="grow" />
+        {newVersion ? (
+          <button
+            className="update-ready"
+            aria-label="Update ready"
+            title="Open update details"
+            onClick={() => {
+              stop()
+              open('help')
+            }}
+          >
+            <Download size={15} />
+            <span>Update ready</span>
+          </button>
+        ) : (
+          !isDesktop && (
+            <a
+              className="download-desktop"
+              aria-label="Download MattCut for Mac or Windows"
+              title="Download MattCut for Mac or Windows"
+              href={releasePage}
+              rel="noopener noreferrer"
+              target="_blank"
+            >
+              <Download size={16} />
+            </a>
+          )
+        )}
         <button className="project-access" onClick={openProjects} title="Open, save or duplicate a project">
           <FolderOpen size={16} />
           Projects
@@ -1103,6 +1132,27 @@ export default function App() {
             )}
             {modal === 'help' && (
               <>
+                {!isDesktop && (
+                  <div className="editor-distribution">
+                    {newVersion && (
+                      <div className="version-ready" role="status">
+                        <strong>A new version is ready.</strong>
+                        <button
+                          className="soft"
+                          disabled={saved !== 'Saved locally' || !!busy}
+                          onClick={() => window.location.reload()}
+                        >
+                          Reload editor
+                        </button>
+                        {saved !== 'Saved locally' && <small>Save your project before reloading.</small>}
+                      </div>
+                    )}
+                    <a href={releasePage} rel="noopener noreferrer" target="_blank">
+                      <Download size={15} /> Get MattCut for Mac or Windows <ArrowUpRight size={14} />
+                    </a>
+                    <small>Checks for updates every 30 minutes. Your open edit stays in place.</small>
+                  </div>
+                )}
                 <p>
                   Import footage, select a shot and open <b>Clip</b> to trim or transform it. Use the layers
                   button on a thumbnail to add picture-in-picture. Mix sound in <b>Audio</b> and add titles or
@@ -1138,9 +1188,11 @@ export default function App() {
                     </div>
                   ))}
                 </div>
-                <a target="_blank" rel="noopener" href="/mattcut/?check=1">
-                  Browser check <ArrowUpRight size={14} />
-                </a>
+                {!isDesktop && (
+                  <a target="_blank" rel="noopener" href="/mattcut/?check=1">
+                    Browser check <ArrowUpRight size={14} />
+                  </a>
+                )}
                 <a target="_blank" rel="noopener" href="/mattcut/demo/credits.txt">
                   Sample credits <ArrowUpRight size={14} />
                 </a>

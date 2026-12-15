@@ -161,7 +161,7 @@ export function TitlePanel({ p, time, edit, activeId, select, seek, report }: Pr
           <button
             type="button"
             disabled={!captions.length}
-            title="Export SRT"
+            title="Export SRT (UTF-8)"
             aria-label="Export SRT"
             onClick={downloadSrt}
           >
