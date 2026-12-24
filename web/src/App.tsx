@@ -33,7 +33,7 @@ import { ExportPanel } from './ExportPanel'
 import { LinkedMedia } from './LinkedMedia'
 import { Capture } from './Capture'
 import { useDraftFolder } from './DraftFolder'
-import { timed, assertEditable, patchShot, pasteShot, stepLayer } from './editing'
+import { followMain, timed, assertEditable, patchShot, pasteShot, stepLayer } from './editing'
 import { downloadBlob, newerVersion, packageProject, unpackProject } from './portable'
 import { Timeline } from './Timeline'
 import { adjacentMarker, markerNear } from './markers'
@@ -42,6 +42,7 @@ import { templateSlots } from './templates'
 import { currentSequence, withSequenceTime, usesClipInOtherSequence } from './sequences'
 import { canSplit, nudgeItems, splitItems, stepItems, swapShots, trimTo, underPlayhead } from './items'
 import type { Trim } from './TrimButtons'
+import type { EditMain } from './dragging'
 import { Inspector, Library } from './Panels'
 import {
   atTime,
@@ -180,6 +181,12 @@ export default function App() {
     if (gesture.current === 'start') gesture.current = 'moving'
     future.current = []
     set(n)
+    return true
+  }
+  const editMain: EditMain = (n, t, own, trimmed) => {
+    const { project, removed } = followMain(p, n, own, trimmed)
+    if (!edit(project, t)) return false
+    if (removed) say(`Removed ${removed} linked ${removed === 1 ? 'item' : 'items'}.`)
     return true
   }
   function history(undo: boolean) {
@@ -418,7 +425,7 @@ export default function App() {
       safe(() => {
         const next = patchShot(p, selected, patch)
         const v = [...next.segments, ...(next.overlays ?? [])].find((s) => s.id === selected.id)!
-        edit(next, clamp(time, v.start, v.end - 0.001))
+        editMain(next, clamp(time, v.start, v.end - 0.001))
       })
   }
   const lock = (ids = targets) => edit(toggleItems(p, ids, 'locked'))
@@ -439,12 +446,17 @@ export default function App() {
     if (!item) return
     // The playhead stays on what is left of the item.
     const back = edge === 'start' && (ripple || (p.magnet && !item.track))
-    safe(() => edit(trimTo(p, item, edge, time, ripple), back ? item.start : edge === 'end' ? time - 0.001 : time))
+    safe(() =>
+      editMain(
+        trimTo(p, item, edge, time, ripple), back ? item.start : edge === 'end' ? time - 0.001 : time,
+        [item.id], edge === 'start' ? item.id : undefined,
+      ),
+    )
   }
   function remove(ids = targets) {
     if (!ids.length) return
     safe(() => {
-      if (edit(removeItems(p, ids))) setIds([])
+      if (editMain(removeItems(p, ids), time, ids)) setIds([])
     })
   }
   function removeSource(clipId: string) {
@@ -455,7 +467,7 @@ export default function App() {
     safe(() => {
       const used = [...p.segments, ...(p.overlays ?? [])].filter((s) => s.clipId === clipId).map(({ id }) => id)
       const next = removeItems(p, used)
-      if (edit({ ...next, clips: p.clips.filter((c) => c.id !== clipId) })) setIds([])
+      if (editMain({ ...next, clips: p.clips.filter((c) => c.id !== clipId) }, time, used)) setIds([])
     })
   }
   function copy(cut = false) {
@@ -472,7 +484,7 @@ export default function App() {
     }
     safe(() => {
       const { project, copy } = pasteShot(p, value.shot, selected, time, value.overlay)
-      if (!edit(project, copy.start)) return
+      if (!editMain(project, copy.start)) return
       setIds([copy.id])
       setTool('Clip')
     })
@@ -524,7 +536,7 @@ export default function App() {
     safe(() => {
       assertEditable(p)
       const next = swapShots(p, Math.min(i, i + n))
-      edit(next, next.segments[i + n].start)
+      editMain(next, next.segments[i + n].start)
     })
   }
   /** Moves the selection by some frames. */
@@ -533,7 +545,8 @@ export default function App() {
     if (!targets.length) return
     // While the key is held, only the first step goes into the history.
     if (!e.repeat) gesture.current = 'start'
-    safe(() => edit(nudgeItems(p, targets, (direction * (e.shiftKey ? (p.frameStep ?? 5) : 1)) / fps)) && setIds(targets))
+    const dt = (direction * (e.shiftKey ? (p.frameStep ?? 5) : 1)) / fps
+    safe(() => editMain(nudgeItems(p, targets, dt), time, targets) && setIds(targets))
   }
 
   function relink(id: string, file: File) {
@@ -701,7 +714,7 @@ export default function App() {
       if (e.altKey && (k === 'arrowup' || k === 'arrowdown')) {
         e.preventDefault()
         if (e.shiftKey) {
-          if (targets.length) safe(() => edit(stepItems(p, targets, k === 'arrowup' ? 1 : -1)) && setIds(targets))
+          if (targets.length) safe(() => editMain(stepItems(p, targets, k === 'arrowup' ? 1 : -1), time, targets) && setIds(targets))
           return
         }
         const target = adjacentMarker(
@@ -1088,6 +1101,7 @@ export default function App() {
           seek,
           jump,
           edit,
+          editMain,
           move,
           beat,
           replace,

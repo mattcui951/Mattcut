@@ -25,11 +25,12 @@ import { Sequences } from './SequenceSwitcher'
 import { MarkerMenu, type MarkerMenuHandle } from './MarkerMenu'
 import { defaultMarkerColor } from './markers'
 import { arrange } from './editing'
+import { LinkMenu } from './LinkMenu'
 import { mainLocked, tolerance, trackRows } from './tracks'
 import { TimelineItem } from './TimelineItem'
 import type { Command } from './ItemMenu'
 import { followAndScroll, followPointer } from './gesture'
-import { useDragging } from './dragging'
+import { useDragging, type EditMain } from './dragging'
 import { snapPoints, snapTo } from './items'
 import { withCommand } from './popover'
 import { allItems, selectBox, selectRange, toggleSelected, wholeGroups, type AnyItem } from './selection'
@@ -47,6 +48,7 @@ const isCut = (shots: AnyItem[], i: number, locked: boolean) => {
 type Props = {
   report: (s: string) => void
   edit: (p: Project, t?: number) => boolean
+  editMain: EditMain
   p: Project
   time: number
   /** The shot to edit: the primary item, or the shot under the playhead. */
@@ -73,6 +75,7 @@ type Props = {
 export function Timeline({
   report,
   edit,
+  editMain,
   p,
   time,
   selected,
@@ -97,7 +100,7 @@ export function Timeline({
     [snap, setSnap] = useState(true)
   const scroller = useRef<HTMLDivElement>(null),
     ruler = useRef<HTMLDivElement>(null)
-  const { preview, guides, dragItem, dragEdge, dragCut } = useDragging({ p, time, snap, chosen, choose, pick, edit, report, scroller, sheet: ruler })
+  const { preview, guides, dragItem, dragEdge, dragCut } = useDragging({ p, time, snap, chosen, choose, pick, edit, editMain, report, scroller, sheet: ruler })
   const { tracks, segments, overlays, texts, audio } = preview ?? p
   const markerMenu = useRef<MarkerMenuHandle>(null)
   const len = p.duration || 16
@@ -270,7 +273,8 @@ export function Timeline({
   function toggleMagnet() {
     try {
       const next = { ...p, magnet: !p.magnet }
-      edit(p.magnet ? next : arrange(next, p.segments))
+      if (p.magnet) edit(next)
+      else editMain(arrange(next, p.segments))
     } catch (error) {
       report((error as Error).message)
     }
@@ -364,6 +368,7 @@ export function Timeline({
         >
           <FoldHorizontal />
         </button>
+        <LinkMenu follow={p.follow} change={(follow) => edit({ ...p, follow })} />
         <button
           title="Snap to cuts, beats and markers"
           aria-label="Snap"

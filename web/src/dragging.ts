@@ -1,11 +1,14 @@
 import { useRef, useState, type PointerEvent, type RefObject } from 'react'
 import { followAndScroll } from './gesture'
-import { moveCut, moveItems, nearestCut, placeItems, sharedKind, shortest, snapPoints, snapTo, trimEdge, type Target } from './items'
+import { followMain, shortest } from './editing'
+import { moveCut, moveItems, nearestCut, placeItems, sharedKind, snapPoints, snapTo, trimEdge, type Target } from './items'
 import { clamp, type Project } from './project'
 import { allItems, isShot, wholeGroups, type AnyItem } from './selection'
 import { isLocked } from './tracks'
 import type { TrackKind } from './model'
 
+/** An edit that changes shots of the main track. Linked items follow, except the ones that were moved themselves. */
+export type EditMain = (p: Project, time?: number, own?: string[], trimmed?: string) => boolean
 type Options = {
   p: Project
   time: number
@@ -14,6 +17,7 @@ type Options = {
   choose: (ids: string[]) => void
   pick: (item: AnyItem, time: number) => void
   edit: (p: Project, time?: number) => boolean
+  editMain: EditMain
   report: (message: string) => void
   scroller: RefObject<HTMLDivElement | null>
   /** The element that holds all rows. Its width is the whole timeline. */
@@ -59,9 +63,9 @@ export function useDragging(options: Options) {
     const { left, top, width } = sheet.current!.getBoundingClientRect()
     return { x: e.clientX - left, y: e.clientY - top, scale: length / width }
   }
-  const commit = (make: (p: Project) => Project, at?: number) => {
+  const attempt = (change: () => boolean) => {
     try {
-      return latest.current.edit(make(latest.current.p), at)
+      return change()
     } catch (error) {
       latest.current.report((error as Error).message)
       return false
@@ -112,6 +116,8 @@ export function useDragging(options: Options) {
         show({ snap: at, insert: inserts ? nearestCut(p.segments, cut).time : undefined, track: refused ? undefined : goal?.line })
       },
       end(moved, up) {
+        // Measure before the items go back, or the browser has to lay everything out one more time.
+        const result = moved && up && !fixed && plan(up)
         for (const el of elements) {
           delete el.dataset.dragged
           el.style.transform = ''
@@ -120,9 +126,9 @@ export function useDragging(options: Options) {
         show({})
         if (!up) return
         if (!moved) latest.current.pick(item, point(up).x * point(up).scale)
-        else if (!fixed) {
-          const { dt, placement, cut } = plan(up)
-          commit((now) => moveItems(now, ids, { dt, placement, cut }))
+        else if (result) {
+          const { dt, placement, cut } = result
+          attempt(() => latest.current.editMain(moveItems(latest.current.p, ids, { dt, placement, cut }), undefined, ids))
         }
       },
     })
@@ -165,14 +171,16 @@ export function useDragging(options: Options) {
       const own = allItems(now).find(({ id }) => id === item.id)
       return own ? trimEdge(now, own, edge, t) : now
     }
-    dragTime(e, item[edge], snap ? snapPoints(p, [item.id], time) : [], 8, change,
-      (t) => commit((now) => change(now, t)), (t) => latest.current.pick(item, t))
+    const own = [item.id], trimmed = edge === 'start' ? item.id : undefined
+    dragTime(e, item[edge], snap ? snapPoints(p, [item.id], time) : [], 8, (now, t) => followMain(now, change(now, t), own, trimmed).project,
+      (t) => attempt(() => latest.current.editMain(change(latest.current.p, t), undefined, own, trimmed)), (t) => latest.current.pick(item, t))
   }
 
   function dragCut(e: PointerEvent<HTMLElement>, index: number) {
     const [left, right] = p.segments.slice(index, index + 2)
     dragTime(e, right.start, snap ? snapPoints(p, [left.id, right.id], time) : [], 12, (now, t) => moveCut(now, index, t), (t) => {
-      if (commit((now) => moveCut(now, index, t), clamp(t, left.start + shortest, right.end - shortest))) latest.current.choose([right.id])
+      const at = clamp(t, left.start + shortest, right.end - shortest)
+      if (attempt(() => latest.current.edit(moveCut(latest.current.p, index, t), at))) latest.current.choose([right.id])
     })
   }
   return { preview, guides, dragItem, dragEdge, dragCut }

@@ -1,9 +1,28 @@
-import { useState } from 'react'
+import { memo, useState } from 'react'
 import { captionTemplates, type CaptionTemplateId } from './caption-templates'
 import { drawTitles } from './titles'
 
 const templates = Object.entries(captionTemplates) as [CaptionTemplateId, (typeof captionTemplates)[CaptionTemplateId]][]
 const categories = [...new Set(templates.map(([, template]) => template.category))]
+
+/** Drawn once, because text on a canvas makes the browser lay out the page. */
+const Sample = memo(function Sample({ id }: { id: CaptionTemplateId }) {
+  return (
+    <canvas
+      width={160}
+      height={90}
+      aria-hidden="true"
+      ref={(canvas) => {
+        const ctx = canvas?.getContext('2d')
+        if (!ctx) return
+        const { style } = captionTemplates[id]
+        drawTitles(ctx, [{
+          ...style, id, kind: 'caption', start: 0, end: 1, text: 'Caption', position: 'middle', size: style.size * 3,
+        }], 0)
+      }}
+    />
+  )
+})
 
 export function CaptionTemplates({
   value,
@@ -43,21 +62,7 @@ export function CaptionTemplates({
       <div className="caption-template-grid">
         {matching.map(([id, template]) => (
           <button key={id} type="button" aria-pressed={value === id} onClick={() => choose(id)}>
-            <canvas
-              width={160}
-              height={90}
-              aria-hidden="true"
-              ref={(canvas) => {
-                const ctx = canvas?.getContext('2d')
-                if (!ctx || !canvas) return
-                ctx.clearRect(0, 0, canvas.width, canvas.height)
-                drawTitles(ctx, [{
-                  ...template.style,
-                  id, kind: 'caption', start: 0, end: 1, text: 'Caption', position: 'middle',
-                  size: template.style.size * 3,
-                }], 0)
-              }}
-            />
+            <Sample id={id} />
             <span>{template.name}</span>
           </button>
         ))}

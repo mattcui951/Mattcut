@@ -1,11 +1,9 @@
 import type { Segment, Track, TrackKind } from './model'
 import { clamp, uid, type Project } from './project'
-import { arrange, assertEditable, retimeVisualKeyframes, timed, trimSource } from './editing'
-import { speedOf } from './render-composition'
-import { allItems, isAudio, isShot, isText, updateItems, type AnyItem } from './selection'
+import { arrange, assertEditable, shortest, timed, trimSource, withEnds, withoutFade } from './editing'
+import { allItems, isAudio, isShot, updateItems, type AnyItem } from './selection'
 import { isLocked, meets, newTrack, tolerance } from './tracks'
 
-export const shortest = 0.06
 const noRoom = 'There is no room on the main track.'
 const trackOf = (item: AnyItem) => item.track ?? 'main'
 const byStart = (a: AnyItem, b: AnyItem) => a.start - b.start
@@ -183,23 +181,7 @@ export function nudgeItems(p: Project, ids: string[], dt: number): Project {
   return Math.abs(dt) < 1e-6 ? p : timed(updateItems(p, ids, (item) => shifted(item, dt)))
 }
 
-/** Video repeats past the ends of its source. A picture has no position. */
-const sourceOffset = (p: Project, s: Segment, time: number) => {
-  const clip = p.clips.find(({ id }) => id === s.clipId)!
-  return clip.kind === 'image' ? 0 : ((time % clip.duration) + clip.duration) % clip.duration
-}
-/** The item with other ends. What it shows or plays at a time stays the same. */
-export function withEnds<T extends AnyItem>(p: Project, item: T, start: number, end: number): T {
-  const by = start - item.start
-  if (isShot(item))
-    return {
-      ...item, start, end, visualKeyframes: retimeVisualKeyframes(item, start, end),
-      offset: by ? sourceOffset(p, item, item.offset + by * speedOf(item)) : item.offset,
-    }
-  if (!isAudio(item)) return { ...item, start, end }
-  const offset = item.offset + by * (item.speed ?? 1), loop = item.loopDuration
-  return { ...item, start, end, offset: loop ? ((offset % loop) + loop) % loop : Math.max(0, offset) }
-}
+
 
 /** Sets one end of an item. It stops at its neighbour and at the ends of its sound. */
 export function trimEdge(p: Project, item: AnyItem, edge: 'start' | 'end', time: number): Project {
@@ -235,10 +217,8 @@ export const underPlayhead = (p: Project, time: number) =>
 export function splitItem<T extends AnyItem>(p: Project, item: T, time: number): { project: Project; right: T } {
   if (isShot(item)) assertEditable(p, item)
   if (!canSplit(item, time)) throw Error('Place the playhead inside the shot.')
-  const steady = (part: T, fade: 'fadeIn' | 'fadeOut'): T =>
-    isText(part) || !part.mix?.[fade] ? part : { ...part, mix: { ...part.mix, [fade]: 0 } }
-  const left = steady(withEnds(p, item, item.start, time), 'fadeOut')
-  const right = steady({ ...withEnds(p, item, time, item.end), id: uid(), ...(isShot(item) && { transition: 'cut' }) }, 'fadeIn')
+  const left = withoutFade(withEnds(p, item, item.start, time), 'fadeOut')
+  const right = withoutFade({ ...withEnds(p, item, time, item.end), id: uid(), ...(isShot(item) && { transition: 'cut' }) }, 'fadeIn')
   const cut = <A extends AnyItem>(list: A[]) =>
     list.some(({ id }) => id === item.id) ? list.flatMap((other) => (other.id === item.id ? ([left, right] as AnyItem[] as A[]) : [other])) : list
   return {

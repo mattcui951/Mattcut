@@ -1,7 +1,10 @@
-import { clamp, uid, type Project } from './project'
+import { atTime, clamp, uid, type Project } from './project'
 import { visualChannels, type Segment, type VisualKeyframe } from './model'
 import { sampleVisualChannel, speedOf } from './render-composition'
-import { mainLocked, meets, newTrack, tolerance } from './tracks'
+import { allItems, isAudio, isShot, isText, type AnyItem } from './selection'
+import { isLocked, mainLocked, meets, newTrack, tolerance } from './tracks'
+
+export const shortest = 0.06
 
 export function retimeVisualKeyframes(
   segment: Segment,
@@ -44,6 +47,64 @@ export function retimeVisualKeyframes(
       at(end)[channel] = sampleVisualChannel(track, channel, end)
   }
   return [...resized.values()].sort((a, b) => a.time - b.time)
+}
+
+/** Video repeats past the ends of its source. A picture has no position. */
+function sourceOffset(p: Project, s: Segment, time: number) {
+  const clip = p.clips.find(({ id }) => id === s.clipId)!
+  return clip.kind === 'image' ? 0 : ((time % clip.duration) + clip.duration) % clip.duration
+}
+/** The item with other ends. What it shows or plays at a time stays the same. */
+export function withEnds<T extends AnyItem>(p: Project, item: T, start: number, end: number): T {
+  const by = start - item.start
+  if (isShot(item))
+    return {
+      ...item, start, end, visualKeyframes: retimeVisualKeyframes(item, start, end),
+      offset: by ? sourceOffset(p, item, item.offset + by * speedOf(item)) : item.offset,
+    }
+  if (!isAudio(item)) return { ...item, start, end }
+  const offset = item.offset + by * (item.speed ?? 1), loop = item.loopDuration
+  return { ...item, start, end, offset: loop ? ((offset % loop) + loop) % loop : Math.max(0, offset) }
+}
+/** A cut in the middle of an item must not make a dip in its sound. */
+export const withoutFade = <T extends AnyItem>(item: T, fade: 'fadeIn' | 'fadeOut'): T =>
+  isText(item) || !item.mix?.[fade] ? item : { ...item, mix: { ...item.mix, [fade]: 0 } }
+
+/**
+ * Keeps linked items in place relative to the picture of the main shot they start in, after a command changed the shots.
+ * `own` are the items that the command itself moved. `trimmed` is a shot that lost or gained time at its start.
+ */
+export function followMain(previous: Project, next: Project, own: string[] = [], trimmed?: string): { project: Project; removed: number } {
+  if (previous.segments === next.segments) return { project: next, removed: 0 }
+  const now = new Map([...(next.overlays ?? []), ...next.segments].map((s) => [s.id, s]))
+  const before = new Set(allItems(previous).map(({ id }) => id)), skip = new Set(own)
+  let removed = 0
+  const follow = (item: AnyItem): AnyItem | undefined => {
+    if (!before.has(item.id) || skip.has(item.id) || isLocked(previous, item)) return item
+    const from = item.start + tolerance
+    const shot = atTime(previous.segments, from)
+    if (!shot || shot.end <= from) return item
+    const after = now.get(shot.id)
+    if (after === shot) return item
+    const length = shot.end - shot.start
+    const cut = after && shot.id === trimmed ? length - (after.end - after.start) : 0
+    const rate = after ? speedOf(after) / speedOf(shot) : 1
+    let kept = item
+    if (cut > 0 && item.start < shot.start + cut - tolerance) kept = withoutFade(withEnds(next, item, shot.start + cut, item.end), 'fadeIn')
+    const place = (kept.start - shot.start - cut) / rate
+    if (!after || kept.end - kept.start < shortest || place >= after.end - after.start - tolerance) {
+      removed++
+      return
+    }
+    const by = after.start + place - kept.start
+    return Math.abs(by) < 1e-9 ? kept : { ...kept, start: kept.start + by, end: kept.end + by }
+  }
+  const update = <T extends AnyItem>(items: T[] | undefined, on: boolean) => {
+    const changed = on ? items?.flatMap((item) => (follow(item) as T | undefined) ?? []) : items
+    return changed?.length === items?.length && changed?.every((item, i) => item === items![i]) ? items : changed
+  }
+  const overlays = update(next.overlays, next.follow.overlay), texts = update(next.texts, next.follow.text), audio = update(next.audio, next.follow.audio)
+  return { project: timed({ ...next, overlays, texts, audio }), removed }
 }
 
 export function timed(p: Project): Project {

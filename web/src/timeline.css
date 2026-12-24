@@ -19,6 +19,10 @@
   grid-template-rows: var(--rows);
   gap: var(--row-gap);
 }
+/* An item dragged past the end must not make the timeline longer. */
+.sequence {
+  overflow-x: clip;
+}
 .tracklabels {
   min-height: 0;
   overflow: hidden;
@@ -79,6 +83,9 @@
 .lane {
   min-width: 0;
 }
+.item {
+  contain: layout style;
+}
 .filmstrip,
 .item {
   position: absolute;
@@ -99,6 +106,11 @@
   color: inherit;
   font-weight: inherit;
   border-radius: 4px;
+}
+/* Skips the contents of items out of view, which saves time with 1,000 of them. */
+.filmstrip > button,
+.item > button {
+  content-visibility: auto;
 }
 .filmstrip > button:focus-visible,
 .item > button:focus-visible {
@@ -264,6 +276,25 @@
 .item-menu kbd {
   color: var(--muted);
   font: 11px var(--mono);
+}
+.link-menu {
+  --marker-menu-width: 214px;
+  padding: 12px;
+}
+.link-menu b {
+  font-size: 12px;
+}
+.link-menu label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 30px;
+  font-size: 12px;
+  cursor: pointer;
+}
+.link-menu:popover-open {
+  display: grid;
+  gap: 2px;
 }
 .selection {
   flex: none;

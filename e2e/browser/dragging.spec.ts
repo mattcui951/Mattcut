@@ -262,6 +262,18 @@ test('[DRG-11] the timeline scrolls while a drag is near its edge', async ({ stu
   await expect.poll(async () => every(await s.draft()).find(({ id }) => id === 'Long title')!.start).toBeGreaterThan(1.8)
 })
 
+test('[DRG-14] waiting at the right edge with everything in view does not scroll or move the item on', async ({ studio: s, page }, info) => {
+  await start(s, info)
+  await grab(s, 'o-late', 3.8)
+  const spot = () => s.item('o-late').boundingBox().then((box) => box!.x)
+  const before = await spot()
+  await page.waitForTimeout(500)
+  expect(await spot()).toBe(before)
+  expect(await page.locator('.scroll').evaluate((el) => el.scrollLeft)).toBe(0)
+  await page.mouse.up()
+  await s.expectDraft(place('o-late'), 'o1 8.8 10.8')
+})
+
 test('[DRG-12] by touch a tap selects, and only a selected item moves and shows its edges', async ({ browser, baseURL }, info) => {
   const context = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, baseURL, serviceWorkers: 'block' })
   const s = new Studio(await context.newPage()), { page } = s
