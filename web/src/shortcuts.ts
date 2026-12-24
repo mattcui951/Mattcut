@@ -46,6 +46,7 @@ const groups = {
     { id: 'splitAll', label: 'Split all tracks', keys: ['ctrl+shift+b'] },
     { id: 'freeze', label: 'Freeze frame', keys: ['shift+f'], once: true },
     { id: 'scenes', label: 'Split at scene changes', keys: [], once: true },
+    { id: 'sync', label: 'Sync by sound', keys: [], once: true },
     { id: 'trimStart', label: 'Trim start', keys: ['['] },
     { id: 'trimEnd', label: 'Trim end', keys: [']'] },
     { id: 'rippleStart', label: 'Ripple trim start', keys: ['q'] },

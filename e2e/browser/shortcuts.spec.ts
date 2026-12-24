@@ -8,6 +8,10 @@ const prepare: Record<string, (s: Studio) => Promise<unknown>> = {
   pause: (s) => s.page.getByTitle(/^Play( |$)/).click(),
   select: (s) => s.page.getByRole('button', { name: 'Blade', exact: true }).click(),
   group: (s) => s.item('o-top').click({ modifiers: ['Control'], position: { x: 40, y: 8 } }),
+  sync: async (s) => {
+    await s.item('m1').click({ position: { x: 25, y: 9 } })
+    await s.item('s1').click({ modifiers: ['Control'], position: { x: 25, y: 8 } })
+  },
   ungroup: async (s) => {
     await prepare.group(s)
     await s.page.getByTitle(/^Group/).click()

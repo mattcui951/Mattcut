@@ -2,7 +2,7 @@ import { readFileSync, writeFileSync } from 'node:fs'
 import type { TestInfo } from '@playwright/test'
 import { expect, fixture, type Draft, type Studio } from './studio'
 
-const types: Record<string, string> = { mp4: 'video/mp4', png: 'image/png', wav: 'audio/wav' }
+const types: Record<string, string> = { mp4: 'video/mp4', png: 'image/png', wav: 'audio/wav', webm: 'video/webm' }
 
 /** A .mattcut file from a manifest and fixtures. The manifest refers to a file by its position. */
 export function pack(manifest: Draft, names: string[]) {

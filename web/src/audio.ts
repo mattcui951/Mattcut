@@ -73,7 +73,8 @@ async function demuxAudio(file: File, cameraDuration?: number): Promise<AudioBuf
     const track = await input.getPrimaryAudioTrack()
     if (!track) return null
     const firstTimestamp = await track.getFirstTimestamp()
-    const origin = cameraDuration == null ? firstTimestamp : Math.min(0, await input.getFirstTimestamp())
+    // Players begin at 0. What a codec needs before that is not heard. A file of sound alone begins with its sound.
+    const origin = cameraDuration == null ? Math.max(0, firstTimestamp) : 0
 
     try {
       if (await track.canDecode()) {
@@ -112,7 +113,7 @@ async function demuxAudio(file: File, cameraDuration?: number): Promise<AudioBuf
       await output.finalize()
       if (!target.buffer?.byteLength) throw Error('The audio track is empty.')
       const decoded = await nativeDecode(target.buffer)
-      return alignCamera(decoded, cameraDuration, Math.max(0, firstTimestamp - origin))
+      return alignCamera(decoded, cameraDuration, firstTimestamp - origin)
     } finally {
       if (output.state !== 'finalized') await output.cancel().catch(() => undefined)
     }
@@ -122,7 +123,7 @@ async function demuxAudio(file: File, cameraDuration?: number): Promise<AudioBuf
 }
 
 function alignCamera(buffer: AudioBuffer, duration?: number, delay = 0) {
-  const offset = Math.round(delay * buffer.sampleRate)
+  const offset = Math.round(delay * buffer.sampleRate), skipped = Math.max(0, -offset)
   const length = Math.max(offset + buffer.length, Math.ceil((duration ?? 0) * buffer.sampleRate))
   if (!offset && length === buffer.length) return buffer
   const result = new AudioBuffer({
@@ -131,7 +132,7 @@ function alignCamera(buffer: AudioBuffer, duration?: number, delay = 0) {
     sampleRate: buffer.sampleRate,
   })
   for (let channel = 0; channel < buffer.numberOfChannels; channel++) {
-    result.copyToChannel(buffer.getChannelData(channel), channel, offset)
+    result.copyToChannel(buffer.getChannelData(channel).subarray(skipped), channel, Math.max(0, offset))
   }
   return result
 }

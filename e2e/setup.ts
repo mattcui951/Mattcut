@@ -6,7 +6,7 @@ import { fixtures, oldApp, root, results } from './paths'
 const ffmpeg = (...args: string[]) => execFileSync('ffmpeg', ['-v', 'error', '-y', ...args], { cwd: fixtures })
 
 // Change this name when the fixtures change, so that they are made again.
-const done = 'done-4'
+const done = 'done-5'
 
 // A 3 second clip with sound: red left half, blue right half and a white bar that moves with time.
 const clip = [
@@ -79,6 +79,11 @@ export default function setup() {
   // Mediabunny reads the file, but no browser decodes this codec.
   ffmpeg('-i', 'clip.mp4', '-c:v', 'mpeg2video', '-c:a', 'copy', 'mpeg2.mp4')
 
+  recordings()
+  // A short burst exactly one second in, to see where the sound of a coded video ends up.
+  ffmpeg('-f', 'lavfi', '-i', 'color=red:s=320x180:r=30:d=2', '-f', 'lavfi', '-i', "aevalsrc='if(between(t,1,1.02),0.9*sin(2*PI*1000*t),0)':d=2:s=44100",
+    '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '192k', 'burst.mp4')
+
   writeFileSync(join(fixtures, 'corrupt.mp4'), Buffer.from('this is not a video '.repeat(400)))
   writeFileSync(join(fixtures, 'notes.xyz'), 'unsupported')
   writeFileSync(join(fixtures, 'folder', 'notes.xyz'), 'unsupported')
@@ -93,6 +98,45 @@ export default function setup() {
     'Dialogue: 0,0:00:00.50,0:00:01.50,Default,,0,0,0,,{\\b1}Ass line\n')
   if (process.platform === 'win32') speech()
   writeFileSync(join(fixtures, done), '')
+}
+
+/** Recordings of one made-up scene with their own start, volume, noise 10 dB below the sound, rate and codec. */
+function recordings() {
+  const rate = 48000
+  const random = (seed: number) => () => {
+    seed = (seed + 0x6d2b79f5) | 0
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed)
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
+    return ((t ^ (t >>> 14)) >>> 0) / 2147483648 - 1
+  }
+  // Bursts of noise with pauses between them, much like speech.
+  const scene = (seed: number) => {
+    const next = random(seed), out = new Float32Array(45 * rate)
+    for (let at = 0; at < out.length;) {
+      const length = Math.round((0.08 + 0.2 * Math.abs(next())) * rate), loud = 0.05 + 0.4 * Math.abs(next()), color = 0.05 + 0.3 * Math.abs(next())
+      let low = 0
+      for (let i = 0; i < length && at + i < out.length; i++) {
+        low += color * (next() - low)
+        out[at + i] = loud * Math.sin((Math.PI * i) / length) * low
+      }
+      at += length + Math.round(0.12 * Math.abs(next()) * rate)
+    }
+    return out
+  }
+  const record = (sound: Float32Array, name: string, from: number, to: number, volume: number, seed: number, ...codec: string[]) => {
+    const part = sound.subarray(Math.round(from * rate), Math.round(to * rate)), next = random(seed)
+    const noise = Math.sqrt((3 * part.reduce((sum, one) => sum + one * one, 0)) / part.length / 10)
+    const raw = Float32Array.from(part, (one) => volume * 2 * (one + noise * next()))
+    writeFileSync(join(fixtures, 'take.raw'), Buffer.from(raw.buffer))
+    const picture = name.endsWith('.wav') ? [] : ['-f', 'lavfi', '-i', `testsrc2=s=320x180:r=30:d=${to - from}`, '-pix_fmt', 'yuv420p']
+    ffmpeg('-f', 'f32le', '-ar', String(rate), '-ac', '1', '-i', 'take.raw', ...picture, ...codec, name)
+  }
+  const all = scene(1)
+  record(all, 'camera one.mp4', 5, 35, 1, 2, '-c:v', 'libx264', '-c:a', 'aac', '-b:a', '128k', '-ar', '44100')
+  record(all, 'camera two.webm', 12.345, 40, 0.2, 3, '-c:v', 'libvpx-vp9', '-deadline', 'realtime', '-cpu-used', '8', '-c:a', 'libopus', '-b:a', '96k')
+  record(all, 'recorder.wav', 1.789, 30, 0.6, 4, '-ar', '22050')
+  record(scene(99), 'unrelated.wav', 0, 25, 0.8, 5, '-ar', '44100')
+  rmSync(join(fixtures, 'take.raw'))
 }
 
 // Offline Windows voices, as in web/test/speech-fixtures.ps1. Caption tests skip without them.

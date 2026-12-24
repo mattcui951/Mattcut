@@ -39,6 +39,8 @@ import { copyItems, duplicateItems, pasteAttributes, pasteItems, sharedGroups, t
 import { AttributesDialog } from './AttributesDialog'
 import { ScenesDialog } from './ScenesDialog'
 import { splitAtScenes } from './scenes'
+import { placeSynced, sounding, syncing, type Sounding } from './sync'
+import { SyncDialog } from './SyncDialog'
 import { downloadBlob, newerVersion, packageProject, unpackProject } from './portable'
 import { Timeline } from './Timeline'
 import { adjacentMarker, markerNear } from './markers'
@@ -633,6 +635,18 @@ export default function App() {
   const clipOf = (shot: Segment) => p.clips.find(({ id }) => id === shot.clipId)!
   /** One selected video on any track, else the main shot under the playhead. */
   const sceneShot = chosen.length === 1 && primary && isShot(primary) && clipOf(primary)?.kind === 'video' ? primary : videoUnder(p, undefined, time)
+  const [compared, compare] = useState<Sounding[]>()
+  function placeCompared(lags: Map<string, number>) {
+    const [reference, ...others] = compared!, name = (item: Sounding) => (isShot(item) ? clipOf(item).name : item.name)
+    const { project, outside } = placeSynced(p, reference, lags)
+    if (!edit(project)) return
+    const synced = lags.size - outside.length
+    say([
+      ...(synced ? [`Synced ${synced} ${synced === 1 ? 'item' : 'items'}.`] : []),
+      ...others.filter(({ id }) => !lags.has(id)).map((item) => `No matching sound was found for "${name(item)}".`),
+      ...others.filter(({ id }) => outside.includes(id)).map((item) => `"${name(item)}" would end before the start of the timeline.`),
+    ].join(' '))
+  }
   const commands = {
     split: { label: 'Split', keys: keyOf('split'), off: !some.some((item) => canSplit(item, time)) || some.some((item) => isLocked(p, item) && canSplit(item, time)), run: split },
     splitAll: {
@@ -646,6 +660,15 @@ export default function App() {
         if (clipOf(sceneShot!).offline) say(offlineMedia)
         else setScenes(sceneShot)
       },
+    },
+    sync: {
+      label: 'Sync by sound', keys: keyOf('sync'), off: blocked || sounding(p, some).length < 2,
+      run: () => safe(() => {
+        const list = syncing(p, some)
+        stop()
+        if (list.some((item) => isShot(item) && !clipOf(item).file)) say(offlineMedia)
+        else compare(list)
+      }),
     },
     cut: { label: 'Cut', keys: keyOf('cut'), off: blocked, run: () => copy(true) },
     copy: { label: 'Copy', keys: keyOf('copy'), off: !some.length, run: () => copy() },
@@ -806,6 +829,7 @@ export default function App() {
     splitAll: () => commands.splitAll.run(),
     freeze: () => perform(commands.freeze),
     scenes: () => perform(commands.scenes),
+    sync: () => perform(commands.sync),
     trimStart: () => trim('start'),
     trimEnd: () => trim('end'),
     rippleStart: () => trim('start', true),
@@ -1053,7 +1077,7 @@ export default function App() {
             count={chosen.length}
             commands={[
               commands.group, commands.ungroup, commands.disable, commands.lock, commands.duplicate, commands.remove,
-              commands.copyAttributes, commands.pasteAttributes,
+              commands.copyAttributes, commands.pasteAttributes, commands.sync,
             ]}
           />
         )
@@ -1240,7 +1264,7 @@ export default function App() {
           <ItemMenu
             ref={itemMenu}
             groups={[
-              [commands.split, commands.splitAll, commands.freeze, commands.scenes],
+              [commands.split, commands.splitAll, commands.freeze, commands.scenes, commands.sync],
               [commands.cut, commands.copy, commands.paste, commands.duplicate, commands.copyAttributes, commands.pasteAttributes],
               [commands.group, commands.ungroup, commands.disable, commands.lock],
               [commands.all, commands.before, commands.after],
@@ -1258,6 +1282,7 @@ export default function App() {
           close={() => setScenes(undefined)}
         />
       )}
+      {compared && <SyncDialog items={compared} clips={p.clips} done={placeCompared} close={() => compare(undefined)} />}
       {offered && attributes && (
         <AttributesDialog
           groups={offered}
