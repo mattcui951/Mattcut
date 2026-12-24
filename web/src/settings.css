@@ -69,3 +69,33 @@
 .modal .settings .ask {
   margin-top: 14px;
 }
+.settings .check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 28px;
+  margin: 0;
+  font-size: 12px;
+}
+.settings .check input {
+  accent-color: var(--accent);
+  flex: none;
+  width: auto;
+  height: auto;
+  margin: 0;
+}
+.settings fieldset {
+  margin: 6px 0 12px;
+  padding: 0;
+  border: 0;
+}
+.settings legend {
+  padding: 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+.settings .fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+  gap: 0 12px;
+}

@@ -4,7 +4,7 @@ import { Link2 } from 'lucide-react'
 import type { Follow } from './model'
 import { besideAnchor } from './popover'
 
-const types: [keyof Follow, string][] = [['text', 'Titles and captions'], ['audio', 'Sound'], ['overlay', 'Overlays']]
+export const followTypes: [keyof Follow, string][] = [['text', 'Titles and captions'], ['audio', 'Sound'], ['overlay', 'Overlays']]
 
 /** Chooses which items move with the shots of the main track. */
 export function LinkMenu({ follow, change }: { follow: Follow; change: (follow: Follow) => void }) {
@@ -26,7 +26,7 @@ export function LinkMenu({ follow, change }: { follow: Follow; change: (follow: 
       {createPortal(
         <div id={id} popover="auto" className="marker-menu link-menu" role="dialog" aria-labelledby={id + '-title'} style={position}>
           <b id={id + '-title'}>Move with the main track</b>
-          {types.map(([key, label]) => (
+          {followTypes.map(([key, label]) => (
             <label key={key}>
               <input type="checkbox" checked={follow[key]} onChange={(e) => change({ ...follow, [key]: e.target.checked })} />
               {label}

@@ -65,6 +65,9 @@ import {
 } from './project'
 import { allKeysOf, commandAt, currentShortcuts, hint, keyOf, shortcuts, useShortcuts, type CommandId } from './shortcuts'
 import { Settings } from './Settings'
+import { NewProjectSettings } from './NewProjectSettings'
+import { NumberSetting } from './NumberSetting'
+import { frameRates, jumpLimits, newProject, ratios, stillLimits } from './new-project'
 import { LayoutMenu, useLayout } from './LayoutMenu'
 import { isMac } from './popover'
 import { usePlayer } from './player'
@@ -260,7 +263,7 @@ export default function App() {
       try {
         project(last ? await restore(last.id) : await demo())
       } catch (e) {
-        project(blank())
+        project(newProject())
         say(
           e instanceof Error && e.message === newerVersion
             ? newerVersion
@@ -843,7 +846,7 @@ export default function App() {
           value={p.ratio}
           onChange={(e) => edit({ ...p, ratio: e.target.value as Project['ratio'] })}
         >
-          {['16:9', '9:16', '1:1'].map((r) => (
+          {ratios.map((r) => (
             <option key={r}>{r}</option>
           ))}
         </select>
@@ -1235,7 +1238,7 @@ export default function App() {
                   <label>
                     Timeline frame rate
                     <select value={fps} onChange={(e) => edit({ ...p, fps: Number(e.target.value) })}>
-                      {[24, 25, 30, 60].map((rate) => (
+                      {frameRates.map((rate) => (
                         <option key={rate} value={rate}>
                           {rate} fps
                         </option>
@@ -1244,49 +1247,11 @@ export default function App() {
                   </label>
                 </div>
                 <div className="filetools timeline-prefs">
-                  <label>
-                    Still duration (s)
-                    <input
-                      type="number"
-                      min="0.1"
-                      max="600"
-                      step="0.1"
-                      key={p.id + 'still'}
-                      defaultValue={p.stillSeconds ?? 5}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter') e.currentTarget.blur()
-                      }}
-                      onBlur={(e) => {
-                        const value = e.currentTarget.valueAsNumber
-                        if (!Number.isFinite(value) || value < 0.1 || value > 600)
-                          e.currentTarget.value = String(p.stillSeconds ?? 5)
-                        else if (value !== (p.stillSeconds ?? 5)) edit({ ...p, stillSeconds: value })
-                      }}
-                    />
-                  </label>
-                  <label>
-                    Frame jump
-                    <input
-                      type="number"
-                      min="1"
-                      max="120"
-                      step="1"
-                      key={p.id + 'jump'}
-                      defaultValue={p.frameStep ?? 5}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter') e.currentTarget.blur()
-                      }}
-                      onBlur={(e) => {
-                        const value = e.currentTarget.valueAsNumber
-                        if (!Number.isInteger(value) || value < 1 || value > 120)
-                          e.currentTarget.value = String(p.frameStep ?? 5)
-                        else if (value !== (p.frameStep ?? 5)) edit({ ...p, frameStep: value })
-                      }}
-                    />
-                  </label>
+                  <NumberSetting label="Still duration (s)" value={p.stillSeconds ?? 5} limits={stillLimits} change={(stillSeconds) => edit({ ...p, stillSeconds })} />
+                  <NumberSetting label="Frame jump" value={p.frameStep ?? 5} limits={jumpLimits} change={(frameStep) => edit({ ...p, frameStep })} />
                 </div>
                 <div className="filetools">
-                  <button className="primary" onClick={() => project(blank())}>
+                  <button className="primary" onClick={() => project(newProject())}>
                     <Plus />
                     New project
                   </button>
@@ -1342,7 +1307,11 @@ export default function App() {
                 )}
               </>
             )}
-            {modal === 'settings' && <Settings />}
+            {modal === 'settings' && (
+              <Settings>
+                <NewProjectSettings open={p} />
+              </Settings>
+            )}
             {modal === 'help' && (
               <>
                 {!isDesktop && (
