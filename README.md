@@ -2,7 +2,7 @@
 
 [Open the browser editor](https://tonalette.com/mattcut/) · [Check this browser](https://tonalette.com/mattcut/?check=1) · [Editing guide and tests](web/README.md)
 
-MattCut is a local-first video editor built with React, TypeScript, Web Audio, Canvas and WebCodecs. Press Space to play the sample or open **Projects** to start an edit.
+MattCut is a local-first video editor built with React, TypeScript, Web Audio, WebGL 2 and WebCodecs. Press Space to play the sample or open **Projects** to start an edit.
 
 The hosted editor and browser check require the site password. Local development builds and the downloadable Windows and Mac apps work without a password. Video processing, caption generation and rendering run on the device.
 
@@ -11,7 +11,7 @@ The hosted editor and browser check require the site password. Local development
 - Mix original sound, local music and microphone recordings. Snap cuts to beats.
 - Search color filters with clip previews, blend them with manual adjustments, and customize caption templates, outlines, shadows and spacing.
 - Transcribe speech, group voices and translate timed captions on the device. Edit speaker names, original text, translations and timings. Burn captions into a movie or export SRT, WebVTT and timed text.
-- Save portable projects, export MP4, MOV or WebM, and render WAV audio. Encoder support varies by browser.
+- Save portable projects, export MP4, MOV or WebM from 480p to 4K, and render WAV audio. Encoder support varies by browser and computer.
 
 ## Desktop downloads
 

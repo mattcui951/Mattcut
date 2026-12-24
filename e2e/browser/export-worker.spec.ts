@@ -144,7 +144,7 @@ for (const [what, code] of [
     expect(r > 200 && g < 60 && b < 60).toBe(true)
   })
 
-test('a lost graphics context ends the export with an explanation', async ({ studio: s, page }) => {
+test('[STATE-12] a lost graphics context ends the export with an explanation', async ({ studio: s, page }) => {
   await patchWorker(page, 'const get = OffscreenCanvas.prototype.getContext; OffscreenCanvas.prototype.getContext = function (type, ...rest) { const gl = get.call(this, type, ...rest); if (type === "webgl2" && !self.found) { self.found = true; setTimeout(() => gl.getExtension("WEBGL_lose_context").loseContext(), 400) } return gl }')
   await s.start('long.mp4')
   await begin(s)

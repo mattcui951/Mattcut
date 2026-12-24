@@ -144,7 +144,7 @@ for (const [what, code] of [
   ['too little space is noticed before the export starts', 'StorageManager.prototype.estimate = async () => ({ quota: 1_000_000, usage: 900_000 })'],
   ['a disk that fills up ends the export', 'FileSystemSyncAccessHandle.prototype.write = () => { throw new DOMException("full", "QuotaExceededError") }'],
 ])
-  test(what, async ({ studio: s, page }) => {
+  test('[STATE-11] ' + what, async ({ studio: s, page }) => {
     await patchWorker(page, code)
     await s.start('clip.mp4')
     await s.click('Export')
@@ -155,7 +155,7 @@ for (const [what, code] of [
     await expect.poll(() => privateExports(page)).toEqual([])
   })
 
-test('the space message gives gigabytes for a long export', async ({ studio: s, page }) => {
+test('[STATE-11] the space message gives gigabytes for a long export', async ({ studio: s, page }) => {
   await patchWorker(page, 'StorageManager.prototype.estimate = async () => ({ quota: 0, usage: 0 })')
   await s.start('clip.mp4')
   await page.getByLabel('Length (s)').fill('120')
