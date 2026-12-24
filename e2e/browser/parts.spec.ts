@@ -246,14 +246,22 @@ test('[PRT-08] compounds, transitions, overlays and texts look the same in a par
     compounds: [{ id: 'nest', duration: 2, scene: { duration: 2, segments: [shot('n1', 'clip', 0, 1), shot('n2', 'quad', 1, 2)] } }],
   }, 'numbers.mp4'))
   const places = [[0.06, 0.7], [0.3, 0.45], [0.8, 0.2], [0.9, 0.9]] as const, times = [1, 2.05, 3.5, 4.5]
+  // Every picture of half a second, because two playbacks are never read at the same moment of a dissolve.
   const looks = async () => {
-    const all: RGB[][] = []
+    const all: RGB[][][] = []
     for (const time of times) {
       await page.keyboard.press('Home')
       await page.keyboard.press('p')
-      await until(s, time)
-      await page.waitForTimeout(100)
-      all.push(await Promise.all(places.map(([x, y]) => s.pixel(x, y))))
+      await until(s, time - 0.15)
+      all.push(await s.canvas.evaluate(async (canvas: HTMLCanvasElement, places) => {
+        const copy = new OffscreenCanvas(canvas.width, canvas.height).getContext('2d', { willReadFrequently: true })!, seen: RGB[][] = []
+        for (const end = performance.now() + 500; performance.now() < end; ) {
+          await new Promise(requestAnimationFrame)
+          copy.drawImage(canvas, 0, 0)
+          seen.push(places.map(([x, y]) => Array.from(copy.getImageData(Math.round(canvas.width * x), Math.round(canvas.height * y), 1, 1).data.slice(0, 3)) as RGB))
+        }
+        return seen
+      }, places))
       await page.keyboard.press('k')
     }
     return all
@@ -261,6 +269,12 @@ test('[PRT-08] compounds, transitions, overlays and texts look the same in a par
   const live = await looks()
   await renderAll(s, 1)
   const rendered = await looks()
-  for (const [i, colors] of live.entries()) for (const [n, color] of colors.entries())
-    expect(Math.max(...color.map((value, c) => Math.abs(value - rendered[i][n][c]))), `${times[i]}s at ${places[n]}: ${color} and ${rendered[i][n]}`).toBeLessThanOrEqual(14)
+  const apart = (a: RGB[], b: RGB[]) => Math.max(...a.flatMap((color, n) => color.map((value, c) => Math.abs(value - b[n][c]))))
+  // The live preview draws more steps of a dissolve than a part has pictures, so a part is compared with what lies between two of them.
+  const between = (a: RGB[], b: RGB[], share: number) => a.map((color, n) => color.map((value, c) => value + (b[n][c] - value) * share) as RGB)
+  for (const [i, pictures] of rendered.entries()) {
+    const picture = pictures[Math.floor(pictures.length / 3)]
+    const nearest = Math.min(...live[i].flatMap((one, k) => [0, 0.25, 0.5, 0.75].map((share) => apart(picture, between(one, live[i][k + 1] ?? one, share)))))
+    expect(nearest, `${times[i]}s: ${picture.join(' / ')}`).toBeLessThanOrEqual(14)
+  }
 })
