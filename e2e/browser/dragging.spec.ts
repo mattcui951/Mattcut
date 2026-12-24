@@ -142,6 +142,8 @@ test('[DRG-05] shots leave the main track with their look and overlays go into i
   await s.edits(shots, () => drop(s, 'm3', 2), ['m1 0 3', 'm2 3 6', 'm3 8 12'])
   // Occupied time of the main track gives an overlay track right above it.
   await s.edits((d) => [shots(d), place('m3')(d), place('o-low')(d)], () => drop(s, 'm3', -4), [['m1 0 3', 'm2 3 6'], 'o1 4 8', 'o2 0.5 2.5'])
+  // The main track lay near the lower edge, where a drag scrolls on until the release.
+  await page.locator('.scroll').evaluate((el) => { el.scrollTop = el.scrollHeight })
   await s.edits((d) => [shots(d), place('o-late')(d)], () => drop(s, 'o-late', 3, 'main'), [['m1 0 3', 'm2 3 6', 'o-late 8 10'], 'main 8 10'])
 })
 
