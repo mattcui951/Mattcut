@@ -21,14 +21,15 @@ export function followPointer(down: PointerEvent<HTMLElement>, slack: number, { 
   const own = (run: (e: globalThis.PointerEvent) => void) => (e: globalThis.PointerEvent) => {
     if (e.pointerId === down.pointerId) run(e)
   }
-  el.addEventListener('pointermove', own((e) => {
+  // On the window, because a quick first movement can already leave a narrow handle.
+  window.addEventListener('pointermove', own((e) => {
     if (!moved && Math.hypot(e.clientX - down.clientX, e.clientY - down.clientY) < slack) return
     if (!moved) el.setPointerCapture(down.pointerId)
     moved = true
     move(e)
-  }), { signal })
-  el.addEventListener('pointerup', own(finish), { signal })
-  el.addEventListener('pointercancel', own(() => finish()), { signal })
+  }), { signal, capture: true })
+  window.addEventListener('pointerup', own(finish), { signal, capture: true })
+  window.addEventListener('pointercancel', own(() => finish()), { signal, capture: true })
   window.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape') return
     e.stopPropagation()

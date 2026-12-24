@@ -70,6 +70,7 @@ import { NumberSetting } from './NumberSetting'
 import { frameRates, jumpLimits, newProject, ratios, stillLimits } from './new-project'
 import { LayoutMenu, useLayout } from './LayoutMenu'
 import { isMac } from './popover'
+import { useGuides } from './guides'
 import { usePlayer } from './player'
 import { usePreviewZoom, zoomChoices, zoomLabel } from './preview-zoom'
 import { useStoredChoice } from './choice'
@@ -813,6 +814,12 @@ export default function App() {
     window.addEventListener('keydown', key)
     return () => window.removeEventListener('keydown', key)
   })
+  const guides = useGuides({
+    p, edit, visible, playing, area: view.area, full: view.full,
+    startKeys: () => {
+      gesture.current = 'start'
+    },
+  })
   const zoomKeys = [
     ['in', keyOf('zoomIn')],
     ['out', keyOf('zoomOut')],
@@ -874,8 +881,10 @@ export default function App() {
             <option key={r}>{r}</option>
           ))}
         </select>
+        {guides.control}
       </header>
-      <div className="preview">
+      <div className="preview" data-rulers={guides.rulers ? '' : undefined}>
+        {guides.rulers}
         <div
           className="preview-area"
           ref={view.area}
@@ -897,6 +906,7 @@ export default function App() {
                 style={{ aspectRatio: rw + '/' + rh }}
                 hidden={!visible}
               />
+              {guides.lines}
               {tool === 'Clip' &&
                 !playing &&
                 selected &&

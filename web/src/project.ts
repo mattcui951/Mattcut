@@ -1,4 +1,4 @@
-import type { Analysis, Clip, CutOptions, Follow, Scene, Segment, Track } from './model'
+import type { Analysis, Clip, CutOptions, Follow, Guide, Scene, Segment, Track } from './model'
 import { analyzeInWorker, planCuts } from './beats'
 import type { AudioItem, Mix } from './audio'
 import { formatVersion, newerVersion, packageProject, unpackProject } from './portable'
@@ -19,6 +19,7 @@ export type TimelineData = Omit<Scene, 'clips'> & {
   markerDetails?: { time: number; name: string; color: string }[]
   stillSeconds?: number
   frameStep?: number
+  guides?: Guide[]
   tracks: Track[]
   /** The main track closes its gaps. */
   magnet: boolean

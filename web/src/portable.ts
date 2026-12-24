@@ -159,6 +159,11 @@ function validateTimeline({ scene, audio }: PackedTimeline, clips: Set<string>, 
     scene.stillSeconds === undefined ||
       (Number.isFinite(scene.stillSeconds) && scene.stillSeconds >= 0.1 && scene.stillSeconds <= 600),
   )
+  if (scene.guides !== undefined) {
+    check(Array.isArray(scene.guides) && scene.guides.length <= 50 && new Set(scene.guides.map((one) => one?.id)).size === scene.guides.length)
+    for (const one of scene.guides)
+      check(object(one) && typeof one.id === 'string' && one.id && ['x', 'y'].includes(one.axis) && validOffset(one.at) && one.at <= 1)
+  }
   const fill = scene.canvasFill
   if (fill !== undefined) {
     check(

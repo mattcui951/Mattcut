@@ -88,6 +88,8 @@ export type TrackKind = (typeof trackKinds)[number]
 export type Track = { id: string; kind: TrackKind; hidden?: boolean; muted?: boolean; locked?: boolean }
 /** Which items move with the shots of the main track. */
 export type Follow = { text: boolean; audio: boolean; overlay: boolean }
+/** A line over the preview, at a share of the canvas width (x) or height (y). */
+export type Guide = { id: string; axis: 'x' | 'y'; at: number }
 /** What an item on any track can have. Shots on the main track have no `track`. */
 export type TrackItem = { track?: string; group?: string; disabled?: boolean; locked?: boolean }
 export type Segment = TrackItem & {

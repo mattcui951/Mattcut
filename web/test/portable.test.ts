@@ -165,3 +165,15 @@ test('every version 3 rule rejects a file that breaks it', async (t) => {
   for (const [name, patch, sound] of broken)
     await assert.rejects(trackedFile(patch, sound).then(unpackProject), /unsupported format/, name)
 })
+
+test('guides are kept, and damaged ones are refused', async () => {
+  const guides = [{ id: 'a', axis: 'x' as const, at: 0.25 }, { id: 'b', axis: 'y' as const, at: 1 }]
+  const packed = await packageProject({ ...blank(), guides })
+  assert.deepEqual((await unpackProject(packed)).guides, guides)
+  assert.equal((await unpackProject(await packageProject(blank()))).guides, undefined)
+  const manifest = await manifestOf(packed)
+  const [one] = guides
+  for (const bad of [null, {}, [null], [{ ...one, id: '' }], [one, one], [{ ...one, axis: 'z' }], [{ ...one, at: 1.01 }], [{ ...one, at: -0.1 }], [{ ...one, at: 'x' }],
+    Array.from({ length: 51 }, (_, i) => ({ ...one, id: String(i) }))])
+    await assert.rejects(unpackProject(projectBlob({ ...manifest, scene: { ...manifest.scene, guides: bad } })), /unsupported format/, JSON.stringify(bad))
+})

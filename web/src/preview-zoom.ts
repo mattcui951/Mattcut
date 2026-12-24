@@ -88,8 +88,12 @@ export function usePreviewZoom(projectId: string) {
       down.current.set(e.pointerId, { x: e.clientX, y: e.clientY })
       begin()
       // The handles keep one finger for themselves. A second finger takes it away from them.
-      if (down.current.size > 1) for (const id of down.current.keys()) e.currentTarget.setPointerCapture(id)
-      else if (touch && (e.target as Element).closest('.visual-placement')) start.current = undefined
+      if (down.current.size > 1)
+        for (const id of down.current.keys()) {
+          window.dispatchEvent(new PointerEvent('pointercancel', { pointerId: id }))
+          e.currentTarget.setPointerCapture(id)
+        }
+      else if (touch && (e.target as Element).closest('.visual-placement, .canvas-guide')) start.current = undefined
     },
     onPointerMove(e: PointerEvent<HTMLElement>) {
       if (!down.current.has(e.pointerId)) return
