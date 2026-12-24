@@ -47,6 +47,7 @@ const states: Record<string, (s: Studio) => Promise<unknown>> = {
   'Timeline layout': (s) => layout(s, 'Timeline'),
   'Tall preview layout': (s) => layout(s, 'Tall preview'),
   'Settings dialog': (s) => s.click('Settings'),
+  'Scene split dialog': async (s) => { await s.tool('Clip'); await s.page.locator('.right').getByTitle('Split at scene changes').click() },
   'Export dialog': (s) => s.click('Export'),
   'Record media dialog': (s) => s.click('Record media'),
   'Auto captions dialog': async (s) => { await s.tool('Text'); await s.click('Auto captions') },

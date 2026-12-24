@@ -17,6 +17,7 @@ import {
   Play,
   Plus,
   RefreshCw,
+  ScanLine,
   Shuffle,
   Snowflake,
   Trash2,
@@ -36,7 +37,7 @@ import type { Command } from './ItemMenu'
 import { isLocked, mainLocked, tolerance } from './tracks'
 import { keyOf } from './shortcuts'
 
-const toolIcons: Record<string, typeof Copy> = { 'Freeze frame': Snowflake }
+const toolIcons: Record<string, typeof Copy> = { 'Freeze frame': Snowflake, 'Split at scene changes': ScanLine }
 
 function TransitionOptions() {
   return (

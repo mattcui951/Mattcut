@@ -26,7 +26,8 @@ export const tone = (id: string, start: number, end: number, more: Draft = {}) =
 export const small = (x: number, y: number, more: Draft = {}) => ({ visual: { fit: 'fit', scale: 0.2, x, y, ...more } })
 
 /** A project in the current format. Each item names its track, and tracks are listed from bottom to top. */
-export function project({ audio = [], sequences, ...scene }: Draft) {
+export function project({ audio = [], sequences, ...scene }: Draft, video = sources[0]) {
+  const names = [video, ...sources.slice(1)]
   const base = {
     name: 'Layers', ratio: '16:9', transition: 'cut', zoom: false, emphasis: 'all', beats: [], duration: 0, magnet: true,
     follow: { text: false, audio: false, overlay: false }, segments: [], overlays: [], texts: [],
@@ -34,9 +35,9 @@ export function project({ audio = [], sequences, ...scene }: Draft) {
   }
   return pack({
     formatVersion: 3, scene: { ...base, ...scene, tracks: [{ id: 'main', kind: 'main' }, ...(scene.tracks ?? [])] }, song: null, audio,
-    clips: ['clip', 'quad', 'brown'].map((id, index) => ({ id, index, name: sources[index] })),
+    clips: ['clip', 'quad', 'brown'].map((id, index) => ({ id, index, name: names[index] })),
     ...(sequences && { sequences, activeSequence: { id: 'main', name: 'Timeline 1', playhead: 0, index: 0 } }),
-  }, sources)
+  }, names)
 }
 /** Two tracks of every kind, with room to move things around in. */
 export const layers = (more: Draft = {}) => project({

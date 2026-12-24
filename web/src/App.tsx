@@ -37,6 +37,8 @@ import { useDraftFolder } from './DraftFolder'
 import { followMain, timed, assertEditable, patchShot, stepLayer } from './editing'
 import { copyItems, duplicateItems, pasteAttributes, pasteItems, sharedGroups, type AttributeGroup, type Copied } from './clipboard'
 import { AttributesDialog } from './AttributesDialog'
+import { ScenesDialog } from './ScenesDialog'
+import { splitAtScenes } from './scenes'
 import { downloadBlob, newerVersion, packageProject, unpackProject } from './portable'
 import { Timeline } from './Timeline'
 import { adjacentMarker, markerNear } from './markers'
@@ -613,7 +615,7 @@ export default function App() {
   function freezeFrame() {
     const shot = videoUnder(p, primary && isShot(primary) ? primary : undefined, time)
     if (!shot) return say('Move the playhead over a video shot to freeze a frame.')
-    const clip = p.clips.find(({ id }) => id === shot.clipId)!
+    const clip = clipOf(shot)
     if (clip.offline) return say(offlineMedia)
     safe(() => {
       // Finds a lock before the reading starts.
@@ -627,12 +629,24 @@ export default function App() {
       })
     })
   }
+  const [scenes, setScenes] = useState<Segment>()
+  const clipOf = (shot: Segment) => p.clips.find(({ id }) => id === shot.clipId)!
+  /** One selected video on any track, else the main shot under the playhead. */
+  const sceneShot = chosen.length === 1 && primary && isShot(primary) && clipOf(primary)?.kind === 'video' ? primary : videoUnder(p, undefined, time)
   const commands = {
     split: { label: 'Split', keys: keyOf('split'), off: !some.some((item) => canSplit(item, time)) || some.some((item) => isLocked(p, item) && canSplit(item, time)), run: split },
     splitAll: {
       label: 'Split all tracks', keys: keyOf('splitAll'), off: !underPlayhead(p, time).length, run: () => cut(time),
     },
     freeze: { label: 'Freeze frame', keys: keyOf('freeze'), off: !items.size, run: freezeFrame },
+    scenes: {
+      label: 'Split at scene changes', keys: keyOf('scenes'), off: !sceneShot || isLocked(p, sceneShot),
+      run: () => {
+        stop()
+        if (clipOf(sceneShot!).offline) say(offlineMedia)
+        else setScenes(sceneShot)
+      },
+    },
     cut: { label: 'Cut', keys: keyOf('cut'), off: blocked, run: () => copy(true) },
     copy: { label: 'Copy', keys: keyOf('copy'), off: !some.length, run: () => copy() },
     paste: { label: 'Paste', keys: keyOf('paste'), off: !clipboard, run: () => paste() },
@@ -791,6 +805,7 @@ export default function App() {
     split,
     splitAll: () => commands.splitAll.run(),
     freeze: () => perform(commands.freeze),
+    scenes: () => perform(commands.scenes),
     trimStart: () => trim('start'),
     trimEnd: () => trim('end'),
     rippleStart: () => trim('start', true),
@@ -1025,7 +1040,7 @@ export default function App() {
         isLayer,
         trim,
         move,
-        tools: [commands.freeze],
+        tools: [commands.freeze, commands.scenes],
       }}
       lock={() => selected && lock([selected.id])}
       select={select}
@@ -1225,7 +1240,7 @@ export default function App() {
           <ItemMenu
             ref={itemMenu}
             groups={[
-              [commands.split, commands.splitAll, commands.freeze],
+              [commands.split, commands.splitAll, commands.freeze, commands.scenes],
               [commands.cut, commands.copy, commands.paste, commands.duplicate, commands.copyAttributes, commands.pasteAttributes],
               [commands.group, commands.ungroup, commands.disable, commands.lock],
               [commands.all, commands.before, commands.after],
@@ -1235,6 +1250,14 @@ export default function App() {
           />
         }
       />
+      {scenes && (
+        <ScenesDialog
+          clip={clipOf(scenes)}
+          shot={scenes}
+          split={(cuts) => safe(() => edit(splitAtScenes(p, scenes, cuts)) && setIds([scenes.id]))}
+          close={() => setScenes(undefined)}
+        />
+      )}
       {offered && attributes && (
         <AttributesDialog
           groups={offered}

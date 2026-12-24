@@ -6,7 +6,7 @@ import { fixtures, oldApp, root, results } from './paths'
 const ffmpeg = (...args: string[]) => execFileSync('ffmpeg', ['-v', 'error', '-y', ...args], { cwd: fixtures })
 
 // Change this name when the fixtures change, so that they are made again.
-const done = 'done-3'
+const done = 'done-4'
 
 // A 3 second clip with sound: red left half, blue right half and a white bar that moves with time.
 const clip = [
@@ -64,6 +64,20 @@ export default function setup() {
   ffmpeg('-f', 'lavfi', '-i', 'aevalsrc=0.9*sin(2*PI*70*t)*exp(-18*mod(t\\,0.5)):d=8:s=44100', '-ac', '2', 'beats.wav')
   ffmpeg('-f', 'lavfi', '-i', 'sine=frequency=660:duration=2:sample_rate=48000', 'tone.wav')
   ffmpeg('-f', 'lavfi', '-i', 'sine=frequency=330:duration=2:sample_rate=48000', 'other tone.wav')
+
+  // Six hard cuts at the frames 45, 105, 145, 195, 240 and 300. A fast pan fills 195 to 240, a camera flash starts at 270
+  // and a cross-fade runs from 330 to 345.
+  const demo = (n: number) => ['-i', join(root, `web/public/demo/${n}.mp4`)]
+  const scene = (input: number, frames: number, more = '') => `[${input}:v]scale=640:360,${more}trim=end_frame=${frames},setpts=PTS-STARTPTS,settb=1/30,fps=30`
+  ffmpeg(...demo(1), ...demo(2), ...demo(3), ...demo(4), ...demo(1), ...demo(2), ...demo(3), ...demo(4), '-filter_complex', [
+    scene(0, 45) + '[a]', scene(1, 60) + '[b]', scene(2, 40) + '[c]', scene(3, 50) + '[d]',
+    '[4:v]scale=2560:1440,crop=640:360:x=n*40:y=500,trim=end_frame=45,setpts=PTS-STARTPTS,settb=1/30,fps=30[e]',
+    scene(5, 60, [[30, 0.95], [31, 0.7], [32, 0.35]].map(([n, by]) => `drawbox=color=white@${by}:t=fill:enable='eq(n,${n})',`).join('')) + '[f]',
+    scene(6, 45) + '[g]', scene(7, 45) + '[h]', '[g][h]xfade=transition=fade:duration=0.5:offset=1[i]',
+    '[a][b][c][d][e][f][i]concat=n=7:v=1:a=0,format=yuv420p[v]',
+  ].join(';'), '-map', '[v]', '-r', '30', '-c:v', 'libx264', 'scenes.mp4')
+  // Mediabunny reads the file, but no browser decodes this codec.
+  ffmpeg('-i', 'clip.mp4', '-c:v', 'mpeg2video', '-c:a', 'copy', 'mpeg2.mp4')
 
   writeFileSync(join(fixtures, 'corrupt.mp4'), Buffer.from('this is not a video '.repeat(400)))
   writeFileSync(join(fixtures, 'notes.xyz'), 'unsupported')
