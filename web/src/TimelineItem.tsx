@@ -1,15 +1,10 @@
 import { memo } from 'react'
 import { LockKeyhole } from 'lucide-react'
-import type { AudioItem } from './audio'
-import type { Media } from './project'
-import { seconds } from './project'
+import { seconds, type Media } from './project'
 import type { Segment } from './model'
-import { captionText, type TextCue } from './titles'
+import { isAudio, isText, type AnyItem } from './selection'
+import { captionText } from './titles'
 import { Waveform } from './Waveform'
-
-export type AnyItem = Segment | TextCue | AudioItem
-export const isText = (item: AnyItem): item is TextCue => 'kind' in item
-export const isAudio = (item: AnyItem): item is AudioItem => 'file' in item
 
 type Props = {
   item: AnyItem

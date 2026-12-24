@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { isDesktop, privateSite, releasePage, signOut, subscribeUpdates, updateReady } from './updates'
 import {
   ArrowUpRight,
@@ -60,7 +60,14 @@ import {
 } from './project'
 import { usePlayer } from './player'
 import { useStoredChoice } from './choice'
-import { mainLocked, protect, settle } from './tracks'
+import { ItemMenu, type Command, type ItemMenuHandle } from './ItemMenu'
+import { isMac } from './popover'
+import {
+  allItems, groupItems, isShot, isText, removeItems, selectAll, toggleItems, ungroupItems, wholeGroups, type AnyItem,
+} from './selection'
+import { SelectionBar } from './SelectionBar'
+import { canHide, canMute } from './TrackLabel'
+import { isLocked, mainLocked, patchTrack, protect, settle } from './tracks'
 import { previewDimensions, previewQualities, type PreviewQuality } from './render'
 
 import { exportDimensions, resolutions, type Resolution, type Segment } from './model'
@@ -83,12 +90,13 @@ export default function App() {
   const newVersion = useSyncExternalStore(subscribeUpdates, updateReady)
   const [p, set] = useState<Project>(blank),
     [ready, init] = useState(false),
-    [id, select] = useState(''),
-    [tool, setTool] = useState('Clip'),
-    [activeId, active] = useState('')
+    // Selected items in the order they were selected. The last one is the primary item, which the panels edit.
+    [ids, setIds] = useState<string[]>([]),
+    [tool, setTool] = useState('Clip')
   const draftFolder = useDraftFolder(p, ready)
   const clipboard = useRef<{ shot: Segment; overlay: boolean } | null>(null)
-  const cursors = useRef(new WeakMap<Project, { time: number; id: string }>())
+  const itemMenu = useRef<ItemMenuHandle>(null)
+  const cursors = useRef(new WeakMap<Project, { time: number; ids: string[] }>())
   const gesture = useRef<'idle' | 'start' | 'moving'>('idle')
   const openFile = useRef<HTMLInputElement>(null)
 
@@ -104,9 +112,14 @@ export default function App() {
     abort = useRef<AbortController | null>(null)
   const [quality, setQuality] = useStoredChoice<PreviewQuality>('mattcut-preview-quality', previewQualities, 'auto')
   const { canvas, play, reverse, stop, seek, time, playing, mute, toggleMute, problem } = usePlayer(p, quality, error)
-  const selected =
-    p.overlays?.find((s) => s.id === id) ?? p.segments.find((s) => s.id === id) ?? atTime(p.segments, time)
-  const isLayer = !!selected && !!p.overlays?.includes(selected)
+  const items = useMemo(() => new Map(allItems(p).map((item) => [item.id, item])), [p.segments, p.overlays, p.texts, p.audio])
+  const chosen = useMemo(() => ids.filter((id) => items.has(id)), [ids, items])
+  const primary = items.get(chosen.at(-1) ?? '')
+  // With nothing else selected the shot under the playhead is the one to edit.
+  const selected = primary && isShot(primary) ? primary : atTime(p.segments, time)
+  const activeId = primary && !isShot(primary) ? primary.id : ''
+  const targets = chosen.length ? chosen : selected ? [selected.id] : []
+  const isLayer = !!selected?.track
   const selectedClip = p.clips.find((c) => c.id === selected?.clipId)
   const visible = !!(p.segments.length || p.overlays?.length || p.texts?.length)
   const fps = p.fps ?? 30
@@ -119,22 +132,24 @@ export default function App() {
   }
   function switchTool(next: string) {
     setTool(next)
-    active('')
+    if (activeId) setIds([])
   }
-  function pickLane(kind: string, id: string, t: number) {
-    seek(t)
-    if (kind === 'Clip') {
-      select(id)
-      active('')
-    } else {
-      active(id)
-      select('')
-    }
-    setTool(kind)
+  function showPanel(item: AnyItem | undefined) {
+    if (!item) return
+    if (!isShot(item)) setTool(isText(item) ? 'Text' : 'Audio')
+    else if (item.track || tool === 'Text' || activeId) setTool('Clip')
   }
+  /** Selects items together with their groups, and shows the panel of the last one. */
+  function choose(next: string[]) {
+    setIds(wholeGroups(p, next))
+    showPanel(items.get(next.at(-1) ?? ''))
+  }
+  const select = (id: string) => choose(id ? [id] : [])
+  /** Moves the playhead. A single shot of the main track gives way to the one at the new time. */
   const jump = (t: number) => {
     const next = clamp(t, 0, p.duration)
-    select(atTime(p.segments, next)?.id ?? '')
+    if (chosen.length === 1 && primary && isShot(primary) && !primary.track)
+      setIds([atTime(p.segments, next)?.id ?? ''])
     seek(next)
   }
   // Drafts that were saved at least once since the page was opened.
@@ -146,8 +161,8 @@ export default function App() {
     if (n === p) return true
     if (currentSequence(n).id !== currentSequence(p).id) {
       gesture.current = 'idle'
-      select('')
-      switchTool('Clip')
+      setIds([])
+      setTool('Clip')
     } else {
       try {
         protect(p, n)
@@ -160,7 +175,7 @@ export default function App() {
     n = timed(n)
     seek(Math.min(t, n.duration))
     if (gesture.current !== 'moving') {
-      cursors.current.set(p, { time, id })
+      cursors.current.set(p, { time, ids })
       past.current = [...past.current.slice(-39), p]
     }
     if (gesture.current === 'start') gesture.current = 'moving'
@@ -175,23 +190,25 @@ export default function App() {
     if (!next) return
     if (currentSequence(next).id !== currentSequence(p).id) {
       gesture.current = 'idle'
-      switchTool('Clip')
+      setTool('Clip')
     }
-    cursors.current.set(p, { time, id })
+    cursors.current.set(p, { time, ids })
     dest.current.push(p)
     const cursor = cursors.current.get(next)
     seek(Math.min(cursor?.time ?? time, next.duration))
     // Renaming is not an edit, so undo and redo keep the current name.
     set({ ...next, name: p.name })
-    select(cursor?.id ?? '')
+    const chosen = cursor?.ids ?? []
+    setIds(chosen)
+    showPanel(allItems(next).find((item) => item.id === chosen.at(-1)))
   }
   function project(n: Project) {
     seek(currentSequence(n).playhead)
     past.current = []
     future.current = []
     set(n)
-    select('')
-    switchTool('Clip')
+    setIds([])
+    setTool('Clip')
     clipboard.current = null
 
     say(
@@ -309,8 +326,8 @@ export default function App() {
       : p
     const next = { ...base, clips: [...base.clips, ...items] }
     if (!edit(mainLocked(p) ? next : append(next, items))) return
-    switchTool('Clip')
-    select('')
+    setTool('Clip')
+    setIds([])
   }
   async function add(files: File[]) {
     if (busy || modal) return
@@ -377,9 +394,8 @@ export default function App() {
       if (sample) next = { ...next, segments: [], overlays: [], duration: 0 }
       if (!mainLocked(p)) next = append(next, loaded)
       if (!edit(next, loaded.length ? 0 : time)) return
-      select('')
-      switchTool(cues.length ? 'Text' : replaced ? 'Beat Cut' : 'Clip')
-      if (cues.length) active(cues[0].id)
+      setIds(cues.length ? [cues[0].id] : [])
+      setTool(cues.length ? 'Text' : replaced ? 'Beat Cut' : 'Clip')
       const notices = [
         bad.length ? 'Skipped ' + bad.join(', ') : '',
         music.length > 1 ? 'Only the first song was used. Add more tracks from Audio.' : '',
@@ -402,9 +418,7 @@ export default function App() {
         edit(next, clamp(time, v.start, v.end - 0.001))
       })
   }
-  function lock() {
-    if (selected) change({ locked: !selected.locked })
-  }
+  const lock = (ids = targets) => edit(toggleItems(p, ids, 'locked'))
   function split() {
     const s = isLayer ? selected : atTime(p.segments, time)
     if (s)
@@ -419,20 +433,21 @@ export default function App() {
         edit(trimSource(p, selected, edge, time), edge === 'in' && !isLayer ? selected.start : time - 0.001),
       )
   }
-  function remove(clipId?: string) {
-    if (clipId && usesClipInOtherSequence(p, clipId)) {
+  function remove(ids = targets) {
+    if (!ids.length) return
+    safe(() => {
+      if (edit(removeItems(p, ids))) setIds([])
+    })
+  }
+  function removeSource(clipId: string) {
+    if (usesClipInOtherSequence(p, clipId)) {
       say('This source is still in use on another timeline.')
       return
     }
-    const matches = (s: Segment) => (clipId ? s.clipId === clipId : s === selected)
     safe(() => {
-      for (const s of [...p.segments, ...(p.overlays ?? [])]) if (matches(s)) assertEditable(p, s)
-      const clips = clipId ? p.clips.filter((c) => c.id !== clipId) : p.clips
-      const next = arrange(
-        { ...p, clips, overlays: p.overlays?.filter((s) => !matches(s)) },
-        p.segments.filter((s) => !matches(s)),
-      )
-      if (edit(next)) select('')
+      const used = [...p.segments, ...(p.overlays ?? [])].filter((s) => s.clipId === clipId).map(({ id }) => id)
+      const next = removeItems(p, used)
+      if (edit({ ...next, clips: p.clips.filter((c) => c.id !== clipId) })) setIds([])
     })
   }
   function copy(cut = false) {
@@ -450,8 +465,8 @@ export default function App() {
     safe(() => {
       const { project, copy } = pasteShot(p, value.shot, selected, time, value.overlay)
       if (!edit(project, copy.start)) return
-      select(copy.id)
-      switchTool('Clip')
+      setIds([copy.id])
+      setTool('Clip')
     })
   }
   function insert(clipId: string) {
@@ -460,8 +475,8 @@ export default function App() {
       const next = append(p, [p.clips.find((c) => c.id === clipId)!])
       const added = next.segments.at(-1)!
       if (!edit(next, added.start)) return
-      select(added.id)
-      switchTool('Clip')
+      setIds([added.id])
+      setTool('Clip')
     })
   }
   function overlay(clipId: string) {
@@ -478,8 +493,8 @@ export default function App() {
       locked: false,
     }
     if (!edit({ ...p, overlays: [...(p.overlays ?? []), item] }, start)) return
-    select(item.id)
-    switchTool('Clip')
+    setIds([item.id])
+    setTool('Clip')
     tab('preview')
   }
   function replace(target: string, clipId: string) {
@@ -546,16 +561,49 @@ export default function App() {
       set(next)
     } else edit(next)
   }
-  function discard() {
-    if (tool === 'Text' && p.texts?.some((x) => x.id === activeId)) {
-      if (edit({ ...p, texts: p.texts.filter((x) => x.id !== activeId) })) active('')
-      return
-    }
-    if (tool === 'Audio' && p.audio?.some((x) => x.id === activeId)) {
-      if (edit({ ...p, audio: p.audio.filter((x) => x.id !== activeId) })) active('')
-      return
-    }
-    remove()
+  const some = targets.map((id) => items.get(id)!)
+  const blocked = !some.length || some.some((item) => isLocked(p, item))
+  const ownTrack = p.tracks.find(({ id }) => some.length && id === (some.at(-1)!.track ?? 'main'))
+  const flip = (key: 'hidden' | 'muted' | 'locked') => () => edit(patchTrack(p, ownTrack!.id, { [key]: !ownTrack![key] }))
+  const ctrl = isMac ? '⌘' : 'Ctrl+'
+  const commands = {
+    split: { label: 'Split', keys: 'B', off: !canSplit(), run: split },
+    cut: { label: 'Cut', keys: ctrl + 'X', off: blocked, run: () => copy(true) },
+    copy: { label: 'Copy', keys: ctrl + 'C', off: !some.length, run: () => copy() },
+    paste: { label: 'Paste', keys: ctrl + 'V', run: () => paste() },
+    duplicate: { label: 'Duplicate', keys: ctrl + 'D', off: !some.length, run: () => paste(true) },
+    group: {
+      label: 'Group', keys: ctrl + 'G',
+      off: blocked || some.length < 2 || (!!some[0].group && some.every(({ group }) => group === some[0].group)),
+      run: () => edit(groupItems(p, targets)),
+    },
+    ungroup: {
+      label: 'Ungroup', keys: (isMac ? '⇧⌘' : 'Ctrl+Shift+') + 'G', off: blocked || !some.some(({ group }) => group),
+      run: () => edit(ungroupItems(p, targets)),
+    },
+    disable: {
+      label: some.length && some.every(({ disabled }) => disabled) ? 'Enable' : 'Disable', keys: 'V', off: blocked,
+      run: () => edit(toggleItems(p, targets, 'disabled')),
+    },
+    lock: { label: some.length && some.every(({ locked }) => locked) ? 'Unlock' : 'Lock', keys: 'L', off: !some.length, run: () => lock() },
+    all: { label: 'Select all', keys: ctrl + 'A', off: !items.size, run: () => choose(selectAll(p)) },
+    before: { label: 'Select everything before the playhead', off: !items.size, run: () => choose(selectAll(p, 'before', time)) },
+    after: { label: 'Select everything after the playhead', off: !items.size, run: () => choose(selectAll(p, 'after', time)) },
+    hide: { label: ownTrack?.hidden ? 'Show track' : 'Hide track', off: !ownTrack || !canHide(ownTrack), run: flip('hidden') },
+    mute: { label: ownTrack?.muted ? 'Unmute track' : 'Mute track', off: !ownTrack || !canMute(ownTrack), run: flip('muted') },
+    lockTrack: { label: ownTrack?.locked ? 'Unlock track' : 'Lock track', off: !ownTrack, run: flip('locked') },
+    remove: { label: 'Delete', keys: 'Delete', off: blocked, run: () => remove() },
+  } satisfies Record<string, Command>
+  const perform = ({ off, run }: Command) => {
+    if (!off) run()
+  }
+  function openMenu(anchor: Pick<DOMRect, 'left' | 'top' | 'bottom'>, id?: string) {
+    if (id && !chosen.includes(id)) select(id)
+    itemMenu.current?.open(anchor)
+  }
+  function canSplit() {
+    const s = isLayer ? selected : atTime(p.segments, time)
+    return !activeId && !!s && !isLocked(p, s) && time - s.start >= 0.06 && s.end - time >= 0.06
   }
   function beat() {
     if (!p.song || time >= p.duration) return
@@ -580,7 +628,7 @@ export default function App() {
     }
     const n = recut({ ...p, options: { ...p.options, seed: p.options.seed + 1 } })
     if (!edit(n, 0)) return
-    select('')
+    setIds([])
     tab('preview')
     say(n.segments.length + ' shots · ' + n.beats.length + ' beat markers')
   }
@@ -627,7 +675,8 @@ export default function App() {
         cut: () => copy(true),
         copy: () => copy(),
         paste: () => paste(),
-        delete: discard,
+        delete: () => remove(),
+        selectAll: () => choose(selectAll(p)),
       }
       const action = actions[(e as CustomEvent<string>).detail]
       if (!action) return
@@ -661,7 +710,24 @@ export default function App() {
         if (target !== undefined) jump(target)
         return
       }
+      if (k === 'contextmenu' || (k === 'f10' && e.shiftKey)) {
+        const target = e.target as HTMLElement
+        if (target.closest('.flag')) return
+        e.preventDefault()
+        const focused = target.closest<HTMLElement>('[data-item]')
+        const anchor = focused ?? document.querySelector(`[data-item="${CSS.escape(targets.at(-1) ?? '')}"]`) ?? document.querySelector('.timeline')!
+        openMenu(anchor.getBoundingClientRect(), focused?.dataset.item)
+        return
+      }
       if (e.ctrlKey || e.metaKey) {
+        if (k === 'a' || k === 'g') {
+          e.preventDefault()
+          // The command itself reports a locked item.
+          if (k === 'a') perform(commands.all)
+          else if (e.shiftKey) commands.ungroup.run()
+          else if (some.length > 1) commands.group.run()
+          return
+        }
         if (['x', 'c', 'v', 'd', 's'].includes(k)) {
           e.preventDefault()
           if (k === 's') void saveCopy()
@@ -704,8 +770,9 @@ export default function App() {
       if (k === '[') trim('in')
       if (k === ']') trim('out')
       if (k === 'b') split()
-      if (k === 'l') lock()
-      if (k === 'delete' || k === 'backspace') discard()
+      if (k === 'l' && !e.repeat) perform(commands.lock)
+      if (k === 'v' && !e.repeat && some.length) commands.disable.run()
+      if (k === 'delete' || k === 'backspace') remove()
     }
     window.addEventListener('keydown', key)
     return () => window.removeEventListener('keydown', key)
@@ -843,7 +910,9 @@ export default function App() {
                 edit={edit}
                 report={say}
                 frame={(id, t) => {
-                  pickLane('Clip', id, t)
+                  seek(t)
+                  setIds([id])
+                  setTool('Clip')
                   tab('beat')
                 }}
               />
@@ -853,7 +922,7 @@ export default function App() {
           insert={insert}
           overlay={overlay}
           relink={relink}
-          remove={(id) => remove(id)}
+          remove={removeSource}
           removeSong={() => edit({ ...p, song: null, beats: [], duration: p.segments.at(-1)?.end ?? 0 })}
         />
         <section className="viewer">
@@ -967,7 +1036,6 @@ export default function App() {
             edit,
             selected,
             generate,
-            lock,
             tool,
             switchTool,
             time,
@@ -978,10 +1046,19 @@ export default function App() {
             trim,
             move,
           }}
-          select={active}
+          lock={() => selected && lock([selected.id])}
+          select={select}
           report={say}
-          remove={() => remove()}
+          remove={() => selected && remove([selected.id])}
           duplicate={() => paste(true)}
+          selection={
+            chosen.length > 1 && (
+              <SelectionBar
+                count={chosen.length}
+                commands={[commands.group, commands.ungroup, commands.disable, commands.lock, commands.duplicate, commands.remove]}
+              />
+            )
+          }
         />
         {msg && (
           <div className="notice" role="status">
@@ -1000,20 +1077,33 @@ export default function App() {
           time,
           playing,
           selected,
+          chosen,
+          choose,
           seek,
-          select,
-          split,
+          jump,
           edit,
-          pickLane,
-          activeId,
-          tool,
-          lock,
           move,
           beat,
           resize,
           replace,
+          openMenu,
         }}
-        remove={discard}
+        split={commands.split}
+        lock={commands.lock}
+        remove={commands.remove}
+        menu={
+          <ItemMenu
+            ref={itemMenu}
+            groups={[
+              [commands.split],
+              [commands.cut, commands.copy, commands.paste, commands.duplicate],
+              [commands.group, commands.ungroup, commands.disable, commands.lock],
+              [commands.all, commands.before, commands.after],
+              [commands.hide, commands.mute, commands.lockTrack],
+              [commands.remove],
+            ]}
+          />
+        }
       />
       <footer>
         <span>

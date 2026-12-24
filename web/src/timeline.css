@@ -122,6 +122,15 @@
 .item.selected {
   z-index: 2;
 }
+/* A finger scrolls the timeline, and moves only an item that is already selected. */
+.filmstrip,
+.lane .item > button {
+  touch-action: auto;
+}
+.item.selected > button,
+.filmstrip.selected {
+  touch-action: none;
+}
 .faded {
   opacity: 0.4;
 }
@@ -141,5 +150,54 @@
   .tracklabels > div > span,
   .tracklabels > div > button {
     display: none;
+  }
+}
+.selectbox {
+  position: absolute;
+  z-index: 4;
+  border: 1px solid var(--accent);
+  background: #ff916d26;
+  pointer-events: none;
+}
+.item-menu {
+  --marker-menu-width: min(290px, calc(100vw - 16px));
+  padding: 5px;
+}
+.item-menu [role='group'] + [role='group'] {
+  margin-top: 4px;
+  padding-top: 4px;
+  border-top: 1px solid var(--line);
+}
+.item-menu button {
+  width: 100%;
+  min-height: 27px;
+  justify-content: space-between;
+  font-size: 12px;
+}
+.item-menu button:focus-visible {
+  outline-offset: -2px;
+}
+.item-menu kbd {
+  color: var(--muted);
+  font: 11px var(--mono);
+}
+.selection {
+  flex: none;
+  padding: 11px 15px;
+  border-bottom: 1px solid var(--line);
+}
+.selection > div {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(96px, 1fr));
+  gap: 6px;
+  margin-top: 9px;
+}
+.selection button {
+  min-height: 28px;
+  font-size: 11.5px;
+}
+@media (max-width: 620px) {
+  .item-menu button {
+    min-height: 40px;
   }
 }

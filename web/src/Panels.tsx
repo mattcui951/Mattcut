@@ -248,6 +248,8 @@ export function Library({
   )
 }
 type EditorProps = {
+  /** Shown above the panel while several items are selected. */
+  selection: React.ReactNode
   p: Project
   selected?: Segment
   edit: (p: Project) => boolean
@@ -305,6 +307,7 @@ function TimeField({
   )
 }
 export function Inspector({
+  selection,
   p,
   selected,
   edit,
@@ -355,6 +358,7 @@ export function Inspector({
           </button>
         ))}
       </header>
+      {selection}
       {tool === 'Text' ? (
         <div className="inspector" key="text">
           <TitlePanel {...{ p, time, edit, activeId, select, seek, report }} />
@@ -382,7 +386,6 @@ export function Inspector({
                   <Copy />
                 </button>
                 <button
-                  disabled={mainLocked(p) && !isLayer}
                   title={selected.locked ? 'Unlock shot' : 'Lock shot'}
                   onClick={lock}
                 >

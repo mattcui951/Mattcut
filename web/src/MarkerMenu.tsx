@@ -10,6 +10,7 @@ import {
 import { createPortal } from 'react-dom'
 import { Bookmark, ChevronLeft, ChevronRight } from 'lucide-react'
 import { adjacentMarker, defaultMarkerColor, markerNear, markerPalette } from './markers'
+import { besideAnchor } from './popover'
 import { seconds, type Project } from './project'
 import './markers.css'
 
@@ -42,14 +43,7 @@ export function MarkerMenu({ p, time, times, edit, jump, report, ref }: Props) {
   }
 
   function prepare(source: HTMLElement, markerTime: number) {
-    const bounds = source.getBoundingClientRect()
-    const above = bounds.top >= window.innerHeight - bounds.bottom
-    setPosition({
-      '--marker-anchor-x': bounds.left + 'px',
-      '--marker-room': Math.max(40, (above ? bounds.top : window.innerHeight - bounds.bottom) - 14) + 'px',
-      top: above ? 'auto' : bounds.bottom + 6,
-      bottom: above ? window.innerHeight - bounds.top + 6 : 'auto',
-    } as CSSProperties)
+    setPosition(besideAnchor(source.getBoundingClientRect()))
     opening.current = source
     const detail = p.markerDetails?.find((item) => item.time === markerTime)
     setDraft({ time: markerTime, name: detail?.name ?? '', color: detail?.color ?? defaultMarkerColor })

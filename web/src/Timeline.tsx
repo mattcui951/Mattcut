@@ -1,4 +1,4 @@
-import { Fragment, useRef, useState, useEffect, useLayoutEffect, useMemo, type CSSProperties, type PointerEvent, type RefObject, type UIEvent } from 'react'
+import { Fragment, useRef, useState, useEffect, useLayoutEffect, useMemo, type CSSProperties, type PointerEvent, type ReactNode, type RefObject, type UIEvent } from 'react'
 import {
   Scissors,
   Bookmark,
@@ -24,7 +24,11 @@ import { MarkerMenu, type MarkerMenuHandle } from './MarkerMenu'
 import { defaultMarkerColor } from './markers'
 import { arrange } from './editing'
 import { isLocked, mainLocked, tolerance, trackRows } from './tracks'
-import { isAudio, isText, TimelineItem, type AnyItem } from './TimelineItem'
+import { TimelineItem } from './TimelineItem'
+import type { Command } from './ItemMenu'
+import { followPointer } from './gesture'
+import { withCommand } from './popover'
+import { allItems, selectBox, selectRange, toggleSelected, wholeGroups, type AnyItem } from './selection'
 import { TrackLabel } from './TrackLabel'
 import './timeline.css'
 
@@ -34,18 +38,20 @@ const byStart = (a: AnyItem, b: AnyItem) => a.start - b.start
 type Props = {
   report: (s: string) => void
   edit: (p: Project, t?: number) => boolean
-  pickLane: (kind: string, id: string, t: number) => void
-  tool: string
-  activeId: string
   p: Project
   time: number
+  /** The shot to edit: the primary item, or the shot under the playhead. */
   selected?: Segment
+  chosen: string[]
+  choose: (ids: string[]) => void
   playing: boolean
   seek: (t: number) => void
-  select: (id: string) => void
-  split: () => void
-  lock: () => void
-  remove: () => void
+  jump: (t: number) => void
+  split: Command
+  lock: Command
+  remove: Command
+  menu: ReactNode
+  openMenu: (anchor: Pick<DOMRect, 'left' | 'top' | 'bottom'>, id?: string) => void
   move: (n: 1 | -1) => void
   beat: () => void
   resize: (i: number, t: number) => void
@@ -54,18 +60,19 @@ type Props = {
 export function Timeline({
   report,
   edit,
-  pickLane,
-  tool,
-  activeId,
   p,
   time,
   selected,
+  chosen,
+  choose,
   playing,
   seek,
-  select,
+  jump,
   split,
   lock,
   remove,
+  menu,
+  openMenu,
   move,
   beat,
   resize,
@@ -91,9 +98,11 @@ export function Timeline({
   )
   const tick =
     [0.25, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 1800].find((n) => len / n / zoom < 18) ?? 3600
-  const overlay = selected && p.overlays?.includes(selected)
-  const active = overlay ? selected : atTime(p.segments, time)
-  const locked = !overlay && mainLocked(p)
+  const picked = useMemo(() => new Set(chosen), [chosen])
+  const current = selected?.track ? selected : atTime(p.segments, time)
+  // Moving a shot along the main track works on one shot at a time.
+  const single = selected && !selected.track && (chosen.length ? chosen.length === 1 && chosen[0] === selected.id : true) ? selected : undefined
+  const allLocked = lock.label === 'Unlock'
   const rows = useMemo(() => {
     const items = new Map<string, AnyItem[]>([['main', p.segments]])
     for (const item of [...(p.overlays ?? []), ...(p.texts ?? []), ...(p.audio ?? [])] as AnyItem[]) {
@@ -117,9 +126,6 @@ export function Timeline({
     el.scrollTop = Math.min(sound.offsetTop + sound.offsetHeight - el.clientHeight, film.offsetTop - ruler.current!.offsetTop - 40)
   }, [])
   const [dragged, dragTo] = useState<{ id: string; start: number } | null>(null)
-  const aux =
-    (tool === 'Audio' && p.audio?.some((s) => s.id === activeId)) ||
-    (tool === 'Text' && p.texts?.some((s) => s.id === activeId))
   const wave = useMemo(() => {
     const peaks = p.song?.analysis.peaks ?? []
     if (!peaks.length) return ''
@@ -136,7 +142,8 @@ export function Timeline({
     const x = (el.scrollWidth * time) / len
     if (x > el.scrollLeft + el.clientWidth || x < el.scrollLeft) el.scrollLeft = Math.max(0, x - 50)
   }, [playing, time, len])
-  const segmentIndex = p.segments.findIndex((s) => s.id === selected?.id)
+  const segmentIndex = p.segments.findIndex((s) => s === single)
+  const [box, setBox] = useState<{ left: number; top: number; width: number; height: number } | null>(null)
   function jumpToMarker(t: number) {
     seek(t)
     const el = scroller.current
@@ -150,17 +157,12 @@ export function Timeline({
   }
   function scrub(e: PointerEvent<HTMLElement>) {
     if (e.button !== 0 || !p.duration) return
-    const x = pointerTime(e.clientX)
-    const seg = atTime(p.segments, x)
-    if (seg) select(seg.id)
-    seek(x)
+    jump(pointerTime(e.clientX))
     const target = e.currentTarget
     target.setPointerCapture(e.pointerId)
     target.onpointermove = (m) => {
       if (target.hasPointerCapture(m.pointerId)) {
-        const t = pointerTime(m.clientX)
-        select(atTime(p.segments, t)?.id ?? '')
-        seek(t)
+        jump(pointerTime(m.clientX))
       }
     }
     target.onlostpointercapture = () => {
@@ -194,6 +196,37 @@ export function Timeline({
       setPending(null)
     }
   }
+  /** Selects everything a rectangle touches. A click on an empty place clears the selection and moves the playhead. */
+  function drawBox(e: PointerEvent<HTMLElement>) {
+    const add = withCommand(e), touch = e.pointerType === 'touch'
+    const bounds = () => ruler.current!.getBoundingClientRect()
+    const from = { x: e.clientX - bounds().left, y: e.clientY - bounds().top }
+    let rect = { left: 0, top: 0, width: 0, height: 0 }
+    followPointer(e, 4, {
+      move(m) {
+        const { left, top } = bounds()
+        const x = m.clientX - left, y = m.clientY - top
+        rect = { left: Math.min(x, from.x), top: Math.min(y, from.y), width: Math.abs(x - from.x), height: Math.abs(y - from.y) }
+        if (!touch) setBox(rect)
+      },
+      end(moved, up) {
+        setBox(null)
+        if (!up || (moved && touch)) return
+        if (!moved) {
+          if (add) return
+          choose([])
+          seek(pointerTime(up.clientX))
+          return
+        }
+        const tracks = [...ruler.current!.querySelectorAll<HTMLElement>('[data-track]')]
+          .filter((row) => row.offsetTop < rect.top + rect.height && row.offsetTop + row.offsetHeight > rect.top)
+          .map((row) => row.dataset.track!)
+        const perPixel = len / ruler.current!.clientWidth
+        const touched = wholeGroups(p, selectBox(p, tracks, rect.left * perPixel, (rect.left + rect.width) * perPixel))
+        choose(add ? [...chosen.filter((id) => !touched.includes(id)), ...touched] : touched)
+      },
+    })
+  }
   function press(e: PointerEvent<HTMLElement>) {
     if (e.button !== 0) return
     const target = e.target as HTMLElement
@@ -202,30 +235,42 @@ export function Timeline({
       scrub(e)
       return
     }
-    const id = target.closest<HTMLElement>('[data-item]')?.dataset.item
-    const index = p.segments.findIndex((s) => s.id === id)
-    if (index >= 0) {
-      if (target.closest('.handle')) trim(e, index)
-      else pick(p.segments[index], pointerTime(e.clientX))
+    const item = itemAt(e)
+    if (!item) {
+      drawBox(e)
       return
     }
-    const item = rows.flatMap(({ items }) => items).find((item) => item.id === id)
-    if (item) moveItem(e, item)
+    if (target.closest('.handle')) trim(e, p.segments.indexOf(item as Segment))
+    else if (withCommand(e)) choose(toggleSelected(p, chosen, item.id))
+    else if (e.shiftKey) choose(selectRange(p, chosen.at(-1), item.id))
+    else if (e.pointerType === 'touch' && !picked.has(item.id)) {
+      // A finger scrolls. Only a tap selects.
+      followPointer(e, 10, { move() {}, end: (moved, up) => up && !moved && pick(item, pointerTime(up.clientX)) })
+    } else {
+      if (!picked.has(item.id)) choose([item.id])
+      seek(clamp(pointerTime(e.clientX), item.start, item.end - 0.001))
+      if (!item.track) {
+        followPointer(e, 4, { move() {}, end: (moved) => !moved && choose([item.id]) })
+        return
+      }
+      moveItem(e, item)
+    }
+  }
+  function itemAt(e: { target: EventTarget }) {
+    const id = (e.target as HTMLElement).closest<HTMLElement>('[data-item]')?.dataset.item
+    return id === undefined ? undefined : allItems(p).find((item) => item.id === id)
   }
   function pick(item: AnyItem, t: number) {
-    const at = clamp(t, item.start, item.end - 0.001)
-    if (isText(item) || isAudio(item)) pickLane(isText(item) ? 'Text' : 'Audio', item.id, at)
-    else if (item.track) pickLane('Clip', item.id, at)
-    else {
-      pickLane(tool === 'Text' ? 'Clip' : tool, tool === 'Audio' ? '' : item.id, at)
-      select(item.id)
-    }
+    choose([item.id])
+    seek(clamp(t, item.start, item.end - 0.001))
   }
   function moveItem(e: PointerEvent<HTMLElement>, item: AnyItem) {
     const el = e.currentTarget,
       x = e.clientX
-    pick(item, pointerTime(x))
-    if (isLocked(p, item)) return
+    if (isLocked(p, item)) {
+      choose([item.id])
+      return
+    }
     const key = lists[p.tracks.find(({ id }) => id === item.track)!.kind as keyof typeof lists]
     el.setPointerCapture(e.pointerId)
     const target = (clientX: number) => {
@@ -252,7 +297,7 @@ export function Timeline({
           { ...p, [key]: p[key]!.map((s) => (s.id === item.id ? { ...s, start, end } : s)) },
           start,
         )
-      }
+      } else choose([item.id])
       dragTo(null)
     }
     el.onlostpointercapture = () => {
@@ -283,23 +328,14 @@ export function Timeline({
         <i className="divider" />
         <button
           title="Split at playhead (B)"
-          onClick={split}
-          disabled={
-            !!aux ||
-            locked ||
-            !active ||
-            active.locked ||
-            time - active.start < 0.06 ||
-            active.end - time < 0.06
-          }
+          onClick={split.run}
+          disabled={split.off}
         >
           <Scissors /> <span>Split</span>
         </button>
         <button
           title="Move shot earlier"
-          disabled={
-            !!aux || locked || segmentIndex < 1 || selected?.locked || p.segments[segmentIndex - 1]?.locked
-          }
+          disabled={mainLocked(p) || segmentIndex < 1 || single?.locked || p.segments[segmentIndex - 1]?.locked}
           onClick={() => move(-1)}
         >
           <ChevronsLeft />
@@ -307,11 +343,10 @@ export function Timeline({
         <button
           title="Move shot later"
           disabled={
-            !!aux ||
-            locked ||
+            mainLocked(p) ||
             segmentIndex < 0 ||
             segmentIndex >= p.segments.length - 1 ||
-            selected?.locked ||
+            single?.locked ||
             p.segments[segmentIndex + 1]?.locked
           }
           onClick={() => move(1)}
@@ -319,20 +354,17 @@ export function Timeline({
           <ChevronsRight />
         </button>
         <button
-          title={selected?.locked ? 'Unlock shot (L)' : 'Keep this shot when recutting (L)'}
-          onClick={lock}
-          disabled={!!aux || locked || !selected}
-          className={selected?.locked ? 'lit' : ''}
+          title={single ? (allLocked ? 'Unlock shot (L)' : 'Keep this shot when recutting (L)') : lock.label + ' (L)'}
+          onClick={lock.run}
+          disabled={lock.off}
+          className={allLocked ? 'lit' : ''}
         >
-          {selected?.locked ? <LockKeyhole /> : <LockKeyholeOpen />}
+          {allLocked ? <LockKeyhole /> : <LockKeyholeOpen />}
         </button>
-        <button
-          title="Remove shot (Delete)"
-          disabled={!aux && (locked || !selected || selected.locked)}
-          onClick={remove}
-        >
+        <button title={chosen.length > 1 ? 'Delete (Delete)' : 'Remove shot (Delete)'} disabled={remove.off} onClick={remove.run}>
           <Trash2 />
         </button>
+        {menu}
         <i className="divider" />
         <MarkerMenu
           ref={markerMenu}
@@ -426,9 +458,16 @@ export function Timeline({
             onPointerDown={press}
             onClick={(e) => {
               // The keyboard. The pointer already selected on the way down.
-              const id = (e.target as HTMLElement).closest<HTMLElement>('[data-item]')?.dataset.item
-              const item = !e.detail && id && rows.flatMap(({ items }) => items).find((item) => item.id === id)
+              const item = !e.detail && itemAt(e)
               if (item) pick(item, item.start)
+            }}
+            onContextMenu={(e) => {
+              if ((e.target as HTMLElement).closest('.flag')) return
+              e.preventDefault()
+              const point = { left: e.clientX, top: e.clientY, bottom: e.clientY }, id = itemAt(e)?.id
+              // Where the menu comes with the press, the release would close it again.
+              if (e.buttons) window.addEventListener('pointerup', () => setTimeout(() => openMenu(point, id)), { once: true })
+              else openMenu(point, id)
             }}
             onDragOver={(e) => {
               if (shotAt(e)) e.preventDefault()
@@ -504,8 +543,8 @@ export function Timeline({
                         clip={'clipId' in item ? visual.get(item.clipId) : undefined}
                         left={(start / len) * 100}
                         width={((end - start) / len) * 100}
-                        selected={isText(item) || isAudio(item) ? activeId === item.id : !(aux && !main) && selected?.id === item.id}
-                        current={active?.id === item.id}
+                        selected={picked.has(item.id) || (!chosen.length && selected?.id === item.id)}
+                        current={current?.id === item.id}
                         faded={!!(item.disabled || track.hidden)}
                         locked={!!(item.locked || track.locked)}
                         cut={!!next && next.start - item.end < tolerance && !track.locked && !item.locked && !next.locked}
@@ -545,13 +584,11 @@ export function Timeline({
                   title={beat.time.toFixed(2) + 's · Jump to beat'}
                   className={(beat.manual ? 'manual ' : '') + (beat.strength > 0.7 ? 'loud' : '')}
                   style={{ left: pos(beat.time) }}
-                  onClick={() => {
-                    select(atTime(p.segments, beat.time)?.id ?? '')
-                    seek(beat.time)
-                  }}
+                  onClick={() => jump(beat.time)}
                 />
               ))}
             </div>
+            {box && <div className="selectbox" style={box} />}
             <div className="cursor" style={{ left: pos(Math.min(time, len)) }}>
               <div />
             </div>
