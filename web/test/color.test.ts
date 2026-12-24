@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { colorGrade, gradePixels } from '../src/color'
+import { colorGrade } from '../src/color'
+import { gradePixels } from './reference-2d'
 import { resolveVisual } from '../src/render-composition'
 
 test('legacy grades resolve at full strength and None preserves manual corrections', () => {

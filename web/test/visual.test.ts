@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { Clip, Scene, Segment } from '../src/model'
-import { Composition, paint, resolveVisual, visualDefaults, visualGeometry } from '../src/render-composition'
+import { paint } from './reference-2d'
+import { Composition, resolveVisual, visualDefaults, visualGeometry } from '../src/render-composition'
 
 const video: Clip = {
   id: 'v', name: 'Video', kind: 'video', duration: 10, width: 1920, height: 1080, url: '', thumb: '',

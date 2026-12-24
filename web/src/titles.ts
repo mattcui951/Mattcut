@@ -154,7 +154,9 @@ export function formatSrt(cues: TextCue[]) {
 const graphemes =
   typeof Intl.Segmenter === 'function' ? new Intl.Segmenter(undefined, { granularity: 'grapheme' }) : null
 
-function wrapText(ctx: CanvasRenderingContext2D, text: string, maxWidth: number) {
+type Context2D = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D
+
+function wrapText(ctx: Context2D, text: string, maxWidth: number) {
   return text.split(/\r\n?|\n/).flatMap((paragraph) => {
     const lines: string[] = []
     let line = ''
@@ -194,8 +196,11 @@ function textDirection(text: string) {
     : 'ltr'
 }
 
-export function drawTitles(ctx: CanvasRenderingContext2D, texts: TextCue[], time: number) {
-  const visible = texts.filter((cue) => cue.start <= time && time < cue.end && cue.text.trim())
+export const visibleTitles = (texts: TextCue[], time: number) =>
+  texts.filter((cue) => cue.start <= time && time < cue.end && cue.text.trim())
+
+export function drawTitles(ctx: Context2D, texts: TextCue[], time: number) {
+  const visible = visibleTitles(texts, time)
   if (!visible.length) return
   const { width, height } = ctx.canvas
   const shortEdge = Math.min(width, height)

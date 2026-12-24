@@ -10,7 +10,10 @@ const coordinates = [0.20, 0.10]
 const colorSummary = '.visual-section:last-child summary'
 
 function sample(canvas, [x, y]) {
-  return Array.from(canvas.getContext('2d').getImageData(canvas.width * x, canvas.height * y, 1, 1).data)
+  // The preview is drawn by the graphics card, so pixels are read from a copy.
+  const copy = new OffscreenCanvas(canvas.width, canvas.height).getContext('2d')
+  copy.drawImage(canvas, 0, 0)
+  return Array.from(copy.getImageData(canvas.width * x, canvas.height * y, 1, 1).data)
 }
 
 async function pixel(page) {

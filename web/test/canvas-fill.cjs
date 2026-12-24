@@ -15,7 +15,7 @@ async function checkInspector(page) {
       .first()
       .evaluate(
         (canvas, [x, y]) => {
-          const pixel = canvas.getContext('2d').getImageData(canvas.width * x, canvas.height * y, 1, 1).data
+          const pixel = readPreview(canvas).getImageData(canvas.width * x, canvas.height * y, 1, 1).data
           return Array.from(pixel)
         },
         [x, y],
@@ -45,7 +45,7 @@ async function checkInspector(page) {
   await page.getByRole('status').filter({ hasText: '2.jpg' }).waitFor()
   await page.waitForFunction(() => {
     const c = document.querySelector('canvas')
-    const p = c.getContext('2d').getImageData(c.width / 2, c.height * 0.05, 1, 1).data
+    const p = readPreview(c).getImageData(c.width / 2, c.height * 0.05, 1, 1).data
     return p[0] !== 0 || p[1] !== 80 || p[2] !== 154
   })
   const uploadedPixel = await pixel(0.5, 0.05)
@@ -57,7 +57,7 @@ async function checkInspector(page) {
   await page.getByRole('status').filter({ hasText: '3.jpg' }).waitFor()
   await page.waitForFunction(([r, g, b]) => {
     const c = document.querySelector('canvas')
-    const p = c.getContext('2d').getImageData(c.width / 2, c.height * 0.05, 1, 1).data
+    const p = readPreview(c).getImageData(c.width / 2, c.height * 0.05, 1, 1).data
     return (p[0] !== r || p[1] !== g || p[2] !== b) && (p[0] !== 0 || p[1] !== 80 || p[2] !== 154)
   }, uploadedPixel)
   const fromBin = await pixel(0.5, 0.05)
@@ -67,7 +67,7 @@ async function checkInspector(page) {
   await page.getByRole('status').filter({ hasText: '3.jpg' }).waitFor({ timeout: 30_000 })
   await page.waitForFunction(([r, g, b]) => {
     const canvas = document.querySelector('canvas')
-    const p = canvas.getContext('2d').getImageData(canvas.width / 2, canvas.height * 0.05, 1, 1).data
+    const p = readPreview(canvas).getImageData(canvas.width / 2, canvas.height * 0.05, 1, 1).data
     return p[0] === r && p[1] === g && p[2] === b
   }, fromBin)
   await page.getByRole('button', { name: 'Add overlay · 3.jpg' }).click()
@@ -82,11 +82,18 @@ async function checkInspector(page) {
 
 async function checkPixels(page) {
   const pixels = await page.evaluate(async () => {
-    const { Composition, paint } = await import(new URL('src/render-composition.ts', location.href).href)
+    const { Composition } = await import(new URL('src/render-composition.ts', location.href).href)
+    const { Compositor } = await import(new URL('src/compositor.ts', location.href).href)
     const { exportVideo } = await import(new URL('src/render.ts', location.href).href)
     const canvas = (width, height) => Object.assign(document.createElement('canvas'), { width, height })
     const target = canvas(128, 128)
     const context = target.getContext('2d')
+    const surface = canvas(128, 128)
+    const compositor = new Compositor(surface)
+    const paint = (context, ...frame) => {
+      compositor.paint(...frame)
+      context.drawImage(surface, 0, 0)
+    }
     const foreground = canvas(64, 128)
     const brush = foreground.getContext('2d')
     brush.fillStyle = '#eeeeee'
@@ -219,6 +226,14 @@ async function test() {
   try {
     const page = await browser.newPage({ viewport: { width: 1366, height: 900 } })
     page.setDefaultTimeout(10_000)
+    // The preview is drawn by the graphics card, so pixels are read from a copy.
+    await page.addInitScript(() => {
+      window.readPreview = (canvas) => {
+        const copy = new OffscreenCanvas(canvas.width, canvas.height).getContext('2d')
+        copy.drawImage(canvas, 0, 0)
+        return copy
+      }
+    })
     const errors = []
     page.on('pageerror', (error) => errors.push(error.message))
     page.on('request', (request) => {

@@ -20,14 +20,21 @@ async function test() {
     if (r.status() >= 400) console.log(r.status(), r.url().slice(0, 110))
   })
   p.setDefaultTimeout(10000)
+  // The preview is drawn by the graphics card, so pixels are read from a copy.
+  await p.addInitScript(() => {
+    window.readPreview = (canvas) => {
+      const copy = new OffscreenCanvas(canvas.width, canvas.height).getContext('2d')
+      copy.drawImage(canvas, 0, 0)
+      return copy
+    }
+  })
   const shots = p.locator('.filmstrip')
   const click = (name) => p.getByRole('button', { name, exact: true }).click()
   const wait = () => p.locator('.wait').waitFor({ state: 'hidden' })
   const snap = (name) => p.screenshot({ path: resolve(out, name + '.png') })
   const pixels = () =>
     p.locator('canvas').evaluate((e) =>
-      e
-        .getContext('2d')
+      readPreview(e)
         .getImageData(e.width / 2, e.height / 2, 16, 16)
         .data.reduce((a, b, i) => (i % 4 === 3 ? a : a + b), 0),
     )
@@ -37,9 +44,7 @@ async function test() {
     await wait()
     await p.waitForFunction(
       () =>
-        document
-          .querySelector('canvas')
-          .getContext('2d')
+        readPreview(document.querySelector('canvas'))
           .getImageData(640, 360, 1, 1)
           .data.slice(0, 3)
           .some((v) => v > 30),

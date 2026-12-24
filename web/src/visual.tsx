@@ -24,7 +24,8 @@ import {
   type VisualChannel,
   type VisualKeyframe,
 } from './model'
-import { paintFilterThumbnail, resolveVisual, visualGeometry } from './render-composition'
+import { paintFilterThumbnail } from './compositor'
+import { resolveVisual, visualGeometry } from './render-composition'
 import './visual.css'
 
 export const pipDefaults: Visual = { x: 0.27, y: 0.26, scale: 0.34, fit: 'fit' }

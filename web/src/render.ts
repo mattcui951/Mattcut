@@ -1,9 +1,9 @@
+import { Compositor } from './compositor'
 import type { Clip, Resolution, Scene } from './model'
 import {
   Composition,
   disposeVideo,
   loopTime,
-  paint,
   speedOf,
   videoElement,
   type Layer,
@@ -131,7 +131,7 @@ class PreviewAsset {
 }
 
 export class Preview {
-  private readonly context: CanvasRenderingContext2D
+  private readonly compositor: Compositor
   private readonly assets = new Map<string, PreviewAsset>()
   private composition: Composition | undefined
   private scene: Scene | undefined
@@ -141,9 +141,7 @@ export class Preview {
   private paintedShot: string | undefined
 
   constructor(canvas: HTMLCanvasElement) {
-    const context = canvas.getContext('2d', { alpha: false })
-    if (!context) throw new Error('This browser could not create a video preview canvas.')
-    this.context = context
+    this.compositor = new Compositor(canvas, this.scheduleRedraw)
   }
 
   private scheduleRedraw = (): void => {
@@ -209,7 +207,7 @@ export class Preview {
       frame.overlays.length ||
       frame.texts.length
     ) {
-      paint(this.context, frame, current, previous, overlays)
+      this.compositor.paint(frame, current, previous, overlays)
       this.paintedShot = (current ? frame.current : previous ? frame.previous : undefined)?.segment.id
     }
   }
@@ -222,5 +220,6 @@ export class Preview {
     this.redrawRequest = 0
     for (const asset of this.assets.values()) asset.dispose()
     this.assets.clear()
+    this.compositor.dispose()
   }
 }

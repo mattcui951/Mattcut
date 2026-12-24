@@ -13,7 +13,8 @@ import {
 } from 'mediabunny'
 import { defaultVideoBitrate, exportDimensions, type Resolution, type Scene } from './model'
 import type { ExportOptions } from './render'
-import { Composition, paint } from './render-composition'
+import { Compositor } from './compositor'
+import { Composition } from './render-composition'
 import { abortable, MediaReadError, OfflineMedia } from './render-media'
 
 const FRAME_RATES = [24, 25, 30, 60]
@@ -68,7 +69,8 @@ function audioSample(buffer: AudioBuffer, start: number, end: number): AudioSamp
 
 async function encode(
   encoder: Encoder,
-  context: CanvasRenderingContext2D,
+  compositor: Compositor,
+  canvas: HTMLCanvasElement,
   composition: Composition,
   frameCount: number,
   fps: number,
@@ -85,7 +87,7 @@ async function encode(
   const target = new BufferTarget()
   const output = new Output({ format: new encoder.format(), target })
   let videoBytes = 0
-  const video = new CanvasSource(context.canvas, {
+  const video = new CanvasSource(canvas, {
     codec: encoder.video,
     quality: videoQuality,
     onEncodedPacket: (packet) => {
@@ -124,7 +126,7 @@ async function encode(
       const frame = composition.frame(time)
       const layers = [frame.current, frame.previous, ...frame.overlays]
       const [current, previous, ...overlays] = await Promise.all(layers.map((layer) => media.get(layer)))
-      paint(context, frame, current, previous, overlays)
+      compositor.paint(frame, current, previous, overlays)
       await abortable(video.add(time, 1 / fps), active)
 
       for (const layer of layers) {
@@ -176,8 +178,7 @@ export async function renderExport(
   const canvas = document.createElement('canvas')
   canvas.width = width
   canvas.height = outputHeight
-  const context = canvas.getContext('2d', { alpha: false })
-  if (!context) throw new Error('This browser could not create a video export canvas.')
+  const compositor = new Compositor(canvas)
   if (composition.backdrop) await abortable(composition.backdrop.ready, signal)
 
   const fps = scene.fps && FRAME_RATES.includes(scene.fps) ? scene.fps : 30
@@ -215,7 +216,8 @@ export async function renderExport(
     try {
       const result = await encode(
         encoder,
-        context,
+        compositor,
+        canvas,
         composition,
         frameCount,
         fps,
