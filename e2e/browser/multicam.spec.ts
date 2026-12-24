@@ -315,3 +315,21 @@ test('[ANG-08] the angles keep their last pictures while a stopped video is bein
   })
   expect(seen).toEqual([red])
 })
+
+test('[CMP-07][MUL-01] the commands for several items have room for their names', async ({ studio: s, page }, info) => {
+  await s.open()
+  await cameras(s, info)
+  await pick(s, 'one', 'two', 'clip')
+  for (const width of [1440, 1280, 1024, 390]) {
+    await page.setViewportSize({ width, height: 844 })
+    if (width === 390) await page.locator('.mobiletabs').getByRole('button', { name: 'Tools' }).click()
+    const buttons = page.getByRole('region', { name: 'Selected items' }).getByRole('button')
+    await expect(buttons.first()).toBeVisible()
+    expect(await buttons.evaluateAll((all) => all.filter((one) => {
+      const text = document.createRange(), box = one.getBoundingClientRect()
+      text.selectNodeContents(one)
+      const inner = text.getBoundingClientRect()
+      return inner.left < box.left || inner.right > box.right
+    }).map((one) => one.textContent)), `${width} px`).toEqual([])
+  }
+})
