@@ -154,7 +154,7 @@ test('[DSK-32] an old draft is upgraded in a copy, Select All takes every item, 
   expect([now.upgradedFrom, now.formatVersion, now.id === 'old']).toEqual(['old', 3, false])
   await s.click('Projects')
   await page.getByText('Originals from before the update').click()
-  await page.locator('details', { hasText: 'Originals from before the update' }).getByRole('button', { name: 'Old draft' }).click()
+  await page.locator('details', { hasText: 'Originals from before the update' }).getByRole('button', { name: /^Old draft/ }).click()
   await s.idle()
   await s.saved()
   const again = await s.draft('Old draft')
