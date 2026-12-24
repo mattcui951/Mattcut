@@ -1,6 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { arrange, overlapsLayer, patchShot, pasteShot, stepLayer, timed, trimSource } from '../src/editing'
+import { copyItems, pasteItems } from '../src/clipboard'
+import { arrange, overlapsLayer, patchShot, stepLayer, timed, trimSource } from '../src/editing'
 import { splitItem } from '../src/items'
 import { atTime, blank, type Project } from '../src/project'
 import { unpackProject } from '../src/portable'
@@ -38,10 +39,10 @@ test('split and paste preserve source sampling and give new ids', () => {
   const { project, right } = splitItem(p, a, 2)
   assert.equal(right.offset, 4)
   assert.equal(project.duration, 6)
-  const dup = pasteShot(project, right, b, 3, false)
+  const dup = pasteItems(project, copyItems(project, [right.id]), { after: b, time: 3 })
   assert.equal(dup.project.duration, 8)
-  assert.equal(dup.copy.start, 6)
-  assert.notEqual(dup.copy.id, right.id)
+  assert.equal(dup.start, 6)
+  assert.notEqual(dup.ids[0], right.id)
 })
 test('independent layers keep absolute time, locked shots prevent timing shifts', () => {
   const { p, a, b } = example()

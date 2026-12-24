@@ -1,4 +1,4 @@
-import { atTime, clamp, uid, type Project } from './project'
+import { atTime, clamp, type Project } from './project'
 import { visualChannels, type Segment, type VisualKeyframe } from './model'
 import { sampleVisualChannel, speedOf } from './render-composition'
 import { allItems, isAudio, isShot, isText, type AnyItem } from './selection'
@@ -176,27 +176,6 @@ export function stepLayer(p: Project, s: Segment, direction: 1 | -1): Project {
   return { ...p, tracks, overlays: p.overlays!.map((o) => (o === s ? { ...s, track: target.id } : o)) }
 }
 
-export function pasteShot(
-  p: Project,
-  s: Segment,
-  after: Segment | undefined,
-  time: number,
-  overlay: boolean,
-) {
-  if (!p.clips.some((c) => c.id === s.clipId)) throw Error('The copied source is no longer in this project.')
-  const copy = { ...s, id: uid(), locked: false }
-  if (overlay) {
-    copy.start = time
-    copy.end = time + (s.end - s.start)
-    return { project: timed({ ...p, overlays: [...(p.overlays ?? []), copy] }), copy }
-  }
-  assertEditable(p)
-  const segments = p.segments.slice()
-  const i = after ? segments.indexOf(after) : -1
-  segments.splice(i < 0 ? segments.length : i + 1, 0, copy)
-  const project = arrange(p, segments)
-  return { project, copy: project.segments.find((v) => v.id === copy.id)! }
-}
 
 export function trimSource(p: Project, s: Segment, edge: 'in' | 'out', t: number) {
   const rate = speedOf(s)

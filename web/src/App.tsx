@@ -33,7 +33,9 @@ import { ExportPanel } from './ExportPanel'
 import { LinkedMedia } from './LinkedMedia'
 import { Capture } from './Capture'
 import { useDraftFolder } from './DraftFolder'
-import { followMain, timed, assertEditable, patchShot, pasteShot, stepLayer } from './editing'
+import { followMain, timed, assertEditable, patchShot, stepLayer } from './editing'
+import { copyItems, duplicateItems, pasteAttributes, pasteItems, sharedGroups, type AttributeGroup, type Copied } from './clipboard'
+import { AttributesDialog } from './AttributesDialog'
 import { downloadBlob, newerVersion, packageProject, unpackProject } from './portable'
 import { Timeline } from './Timeline'
 import { adjacentMarker, markerNear } from './markers'
@@ -94,7 +96,10 @@ export default function App() {
     [tool, setTool] = useState('Clip'),
     [blade, setBlade] = useState(false)
   const draftFolder = useDraftFolder(p, ready)
-  const clipboard = useRef<{ shot: Segment; overlay: boolean } | null>(null)
+  const [clipboard, setClipboard] = useState<Copied | null>(null)
+  /** The item whose attributes were copied, and the groups to choose from while the dialog is open. */
+  const [attributes, setAttributes] = useState<AnyItem | null>(null)
+  const [offered, offer] = useState<AttributeGroup[] | null>(null)
   const itemMenu = useRef<ItemMenuHandle>(null)
   const cursors = useRef(new WeakMap<Project, { time: number; ids: string[] }>())
   const gesture = useRef<'idle' | 'start' | 'moving'>('idle')
@@ -215,8 +220,8 @@ export default function App() {
     set(n)
     setIds([])
     setTool('Clip')
-    clipboard.current = null
-
+    setClipboard(null)
+    setAttributes(null)
     say(
       n.clips.some((c) => c.offline)
         ? 'Video unavailable here. Relink it in Media or try Chrome. Only a still preview is shown.'
@@ -471,23 +476,28 @@ export default function App() {
     })
   }
   function copy(cut = false) {
-    if (!selected) return
-    clipboard.current = { shot: selected, overlay: isLayer }
+    if (!some.length) return
+    setClipboard(copyItems(p, targets))
     if (cut) remove()
-    else say('Shot copied')
+    else say(some.length > 1 ? some.length + ' items copied' : isShot(some[0]) ? 'Shot copied' : 'Item copied')
   }
   function paste(direct = false) {
-    const value = direct && selected ? { shot: selected, overlay: isLayer } : clipboard.current
-    if (!value) {
-      say('Copy a shot first.')
+    if (direct ? !some.length : !clipboard) {
+      if (!direct) say('Copy a shot first.')
       return
     }
     safe(() => {
-      const { project, copy } = pasteShot(p, value.shot, selected, time, value.overlay)
-      if (!editMain(project, copy.start)) return
-      setIds([copy.id])
-      setTool('Clip')
+      const after = primary && isShot(primary) && !primary.track ? primary : atTime(p.segments, time)
+      const pasted = direct ? duplicateItems(p, targets, time) : pasteItems(p, clipboard!, { after, time })
+      if (!editMain(pasted.project, pasted.start)) return
+      setIds(pasted.ids)
+      showPanel(allItems(pasted.project).find(({ id }) => id === pasted.ids.at(-1)))
     })
+  }
+  function copyAttributes() {
+    if (!some.length) return
+    setAttributes(some.at(-1)!)
+    say('Attributes copied')
   }
   function insert(clipId: string) {
     safe(() => {
@@ -583,8 +593,13 @@ export default function App() {
     },
     cut: { label: 'Cut', keys: ctrl + 'X', off: blocked, run: () => copy(true) },
     copy: { label: 'Copy', keys: ctrl + 'C', off: !some.length, run: () => copy() },
-    paste: { label: 'Paste', keys: ctrl + 'V', run: () => paste() },
+    paste: { label: 'Paste', keys: ctrl + 'V', off: !clipboard, run: () => paste() },
     duplicate: { label: 'Duplicate', keys: ctrl + 'D', off: !some.length, run: () => paste(true) },
+    copyAttributes: { label: 'Copy attributes', keys: (isMac ? '⌥⌘' : 'Ctrl+Alt+') + 'C', off: !some.length, run: copyAttributes },
+    pasteAttributes: {
+      label: 'Paste attributes', keys: (isMac ? '⌥⌘' : 'Ctrl+Alt+') + 'V', off: blocked || !attributes || !sharedGroups(p, attributes, targets).length,
+      run: () => offer(sharedGroups(p, attributes!, targets)),
+    },
     group: {
       label: 'Group', keys: ctrl + 'G',
       off: blocked || some.length < 2 || (!!some[0].group && some.every(({ group }) => group === some[0].group)),
@@ -741,6 +756,12 @@ export default function App() {
           if (k === 'a') perform(commands.all)
           else if (e.shiftKey) commands.ungroup.run()
           else if (some.length > 1) commands.group.run()
+          return
+        }
+        // With Alt the letter itself can differ from the key.
+        if (e.altKey && (e.code === 'KeyC' || e.code === 'KeyV')) {
+          e.preventDefault()
+          perform(e.code === 'KeyC' ? commands.copyAttributes : commands.pasteAttributes)
           return
         }
         if (['x', 'c', 'v', 'd', 's'].includes(k)) {
@@ -1074,7 +1095,10 @@ export default function App() {
             chosen.length > 1 && (
               <SelectionBar
                 count={chosen.length}
-                commands={[commands.group, commands.ungroup, commands.disable, commands.lock, commands.duplicate, commands.remove]}
+                commands={[
+                  commands.group, commands.ungroup, commands.disable, commands.lock, commands.duplicate, commands.remove,
+                  commands.copyAttributes, commands.pasteAttributes,
+                ]}
               />
             )
           }
@@ -1116,7 +1140,7 @@ export default function App() {
             ref={itemMenu}
             groups={[
               [commands.split, commands.splitAll],
-              [commands.cut, commands.copy, commands.paste, commands.duplicate],
+              [commands.cut, commands.copy, commands.paste, commands.duplicate, commands.copyAttributes, commands.pasteAttributes],
               [commands.group, commands.ungroup, commands.disable, commands.lock],
               [commands.all, commands.before, commands.after],
               [commands.hide, commands.mute, commands.lockTrack],
@@ -1125,6 +1149,13 @@ export default function App() {
           />
         }
       />
+      {offered && attributes && (
+        <AttributesDialog
+          groups={offered}
+          apply={(groups) => safe(() => editMain(pasteAttributes(p, targets, attributes, groups)))}
+          close={() => offer(null)}
+        />
+      )}
       <footer>
         <span>
           {p.segments.length} {p.segments.length === 1 ? 'shot' : 'shots'}
