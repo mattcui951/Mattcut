@@ -4,6 +4,13 @@ import { test, expect, type Draft, type Studio } from '../studio'
 const round = (v: number) => Math.round(v * 100) / 100
 const times = (d: Draft) => d.segments.map((x: Draft) => [round(x.start), round(x.end)])
 const order = (d: Draft) => d.segments.map((x: Draft) => d.clips.find((c: Draft) => c.id === x.clipId).name)
+test('[PREV-09] five-frame jumps to a whole second show that second', async ({ studio: s, page }) => {
+  await s.start('clip.mp4')
+  await page.keyboard.press('Home')
+  for (let i = 0; i < 6; i++) await page.keyboard.press('Alt+ArrowRight', { delay: 60 })
+  await expect(page.locator('.times')).toContainText('00:01:00')
+})
+
 const width = async (page: Page) => (await page.locator('.ruler').boundingBox())!.width
 
 test('[TL-01] Split cuts the shot at the playhead', async ({ studio: s, page }) => {

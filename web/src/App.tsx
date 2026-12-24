@@ -697,7 +697,11 @@ export default function App() {
   })
   const [rw, rh] = p.ratio.split(':').map(Number)
   const { width, height } = previewDimensions(p.ratio, p.resolution ?? 720, quality)
-  const frameCode = (t: number) => clock(t) + ':' + String(Math.floor(t * fps + 1e-6) % fps).padStart(2, '0')
+  const frameCode = (t: number) => {
+    // Repeated jumps can end a hair before a whole second.
+    const frame = Math.floor(t * fps + 1e-6)
+    return clock(Math.floor(frame / fps)) + ':' + String(frame % fps).padStart(2, '0')
+  }
   const upload = () =>
     document.querySelector<HTMLInputElement>('[aria-label="Import footage and music"]')?.click()
   return (
