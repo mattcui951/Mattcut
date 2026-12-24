@@ -74,6 +74,8 @@ type Props = {
   setHovering: (on: boolean) => void
   /** Shows a time in the preview without moving the playhead, or returns to the playhead. */
   peek: (time?: number) => void
+  /** Moves the playhead with sound, if that is chosen. */
+  hear: (time: number) => void
   /** The scroll position stays at the same time when this changes. */
   layout: string
   menu: ReactNode
@@ -103,6 +105,7 @@ export function Timeline({
   hovering,
   setHovering,
   peek,
+  hear,
   layout,
   menu,
   openMenu,
@@ -203,7 +206,7 @@ export function Timeline({
     target.setPointerCapture(e.pointerId)
     target.onpointermove = (m) => {
       if (target.hasPointerCapture(m.pointerId)) {
-        jump(pointerTime(m.clientX))
+        hear(pointerTime(m.clientX))
       }
     }
     target.onlostpointercapture = () => {

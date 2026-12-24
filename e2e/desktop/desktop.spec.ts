@@ -397,3 +397,25 @@ test('[DSK-26] timeline shortcuts work with the native menu present', async ({ a
   await s.page.keyboard.press('Control+Shift+Z')
   await expect(s.shots).toHaveCount(2)
 })
+test('[DSK-33] sound goes to the chosen output device, and no further permission is given for it', async ({ launch }) => {
+  const s = await launch(undefined, '--use-fake-device-for-media-stream')
+  await s.start('clip.mp4')
+  await s.page.evaluate(() => {
+    const proto = AudioContext.prototype as unknown as { setSinkId: (id: string) => Promise<void> }
+    const { setSinkId } = proto, seen: string[] = []
+    Object.assign(window, { __sinks: seen })
+    proto.setSinkId = function (id) { return setSinkId.call(this, id).then(() => { seen.push('playing on ' + (this as unknown as { sinkId: string }).sinkId) }, (e: Error) => { seen.push(e.name); throw e }) }
+  })
+  await s.click('Settings')
+  const select = s.dialog('Settings').getByLabel('Output device')
+  await select.selectOption('Fake Audio Output 1')
+  const id = await select.inputValue()
+  await s.page.keyboard.press('Escape')
+  await s.page.getByTitle(/^Play( |$)/).click()
+  await expect.poll(() => s.page.evaluate(() => (window as unknown as { __sinks: string[] }).__sinks)).toEqual(['playing on ' + id])
+  expect(await s.page.evaluate(async () => [
+    await new Promise((done) => navigator.geolocation.getCurrentPosition(() => done('allowed'), () => done('denied'))),
+    await navigator.clipboard.readText().then(() => 'allowed', () => 'denied'),
+    await Notification.requestPermission(),
+  ])).toEqual(['denied', 'denied', 'denied'])
+})

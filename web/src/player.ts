@@ -3,7 +3,12 @@ import { prepareAudio, scheduleAudio } from './audio'
 import { Preview, type PreviewQuality } from './render'
 import { clamp, type Project } from './project'
 
-export function usePlayer(p: Project, quality: PreviewQuality, onError?: (error: unknown) => void) {
+const scrubLength = 0.08
+const scrubFade = 0.005
+const scrubPause = 0.06
+type Output = { sink: string; fail: (device: string) => void }
+
+export function usePlayer(p: Project, quality: PreviewQuality, output: Output, onError?: (error: unknown) => void) {
   const canvas = useRef<HTMLCanvasElement>(null),
     preview = useRef<Preview | null>(null)
   const ctx = useRef<AudioContext | null>(null),
@@ -20,6 +25,8 @@ export function usePlayer(p: Project, quality: PreviewQuality, onError?: (error:
     raf = useRef(0),
     version = useRef(0)
   const scene = useRef(p)
+  const piece = useRef<GainNode>(null)
+  const lastPiece = useRef(0)
   const reversing = useRef(false)
   useEffect(() => {
     try {
@@ -40,6 +47,54 @@ export function usePlayer(p: Project, quality: PreviewQuality, onError?: (error:
     scene.current = p
     preview.current?.draw(p, pos.current, running.current && !reversing.current)
   }, [p, quality])
+  function applySink(audio: AudioContext & { sinkId?: string; setSinkId?: (id: string) => Promise<void> }) {
+    if ((audio.sinkId ?? '') !== output.sink) void audio.setSinkId?.(output.sink).catch(() => output.fail(output.sink))
+  }
+  useEffect(() => {
+    if (ctx.current) applySink(ctx.current)
+  }, [output.sink])
+  /** Sound starts with the first use, because browsers want a click before. */
+  function openAudio() {
+    if (!ctx.current || !gain.current) {
+      ctx.current = new AudioContext()
+      gain.current = ctx.current.createGain()
+      gain.current.connect(ctx.current.destination)
+      applySink(ctx.current)
+    }
+    return { audio: ctx.current, master: gain.current }
+  }
+  /** Fades the piece that is heard while scrubbing. */
+  function endPiece() {
+    if (!piece.current || !ctx.current) return
+    const { gain: level } = piece.current, now = ctx.current.currentTime
+    level.cancelScheduledValues(now)
+    level.setValueAtTime(level.value, now)
+    level.linearRampToValueAtTime(0, now + scrubFade)
+    piece.current = null
+  }
+  /** Moves the playhead and plays a short piece of the sound from there. */
+  async function scrub(t: number) {
+    const now = performance.now() / 1000
+    seek(t)
+    if (muted.current || typeof AudioContext === 'undefined' || now - lastPiece.current < scrubPause) return
+    const at = pos.current, session = version.current
+    lastPiece.current = now
+    // Sound that is decoded is there at once. Otherwise this move stays silent and the decoding goes on.
+    const sources = await Promise.race([prepareAudio(scene.current), new Promise<undefined>((done) => setTimeout(done))])
+    if (!sources || session !== version.current || pending.current || running.current) return
+    const { audio, master } = openAudio()
+    await audio.resume()
+    if (session !== version.current || pending.current || running.current) return
+    endPiece()
+    const when = audio.currentTime + scrubFade, level = audio.createGain()
+    level.connect(master)
+    level.gain.setValueAtTime(0, when)
+    level.gain.linearRampToValueAtTime(1, when + scrubFade)
+    level.gain.setValueAtTime(1, when + scrubLength - scrubFade)
+    level.gain.linearRampToValueAtTime(0, when + scrubLength)
+    piece.current = level
+    scheduleAudio(audio, level, sources, when, at, Math.min(at + scrubLength, scene.current.duration))
+  }
   function cancelPlayback() {
     ++version.current
     running.current = false
@@ -97,6 +152,7 @@ export function usePlayer(p: Project, quality: PreviewQuality, onError?: (error:
     }
     if (pos.current >= p.duration - 0.002) pos.current = 0
     const session = ++version.current
+    endPiece()
     pending.current = true
     setPlaying(true)
     const animate = (clock: () => number, start: number) => {
@@ -126,12 +182,7 @@ export function usePlayer(p: Project, quality: PreviewQuality, onError?: (error:
         animate(clock, clock())
         return
       }
-      if (!ctx.current || !gain.current) {
-        ctx.current = new AudioContext()
-        gain.current = ctx.current.createGain()
-        gain.current.connect(ctx.current.destination)
-      }
-      const audio = ctx.current
+      const { audio, master } = openAudio()
       const [sources] = await Promise.all([
         prepareAudio(p, (message) => {
           if (session === version.current) onError?.(new Error(message))
@@ -140,10 +191,10 @@ export function usePlayer(p: Project, quality: PreviewQuality, onError?: (error:
       ])
       if (session !== version.current) return
       const start = audio.currentTime + 0.02
-      gain.current.gain.value = muted.current ? 0 : 1
+      master.gain.value = muted.current ? 0 : 1
       stopAudio.current = scheduleAudio(
         audio,
-        gain.current,
+        master,
         sources,
         start,
         pos.current,
@@ -163,5 +214,5 @@ export function usePlayer(p: Project, quality: PreviewQuality, onError?: (error:
       gain.current.gain.setTargetAtTime(muted.current ? 0 : 1, ctx.current.currentTime, 0.008)
     setMute(muted.current)
   }
-  return { canvas, play, reverse, stop, seek, peek, time, playing, mute, toggleMute, problem }
+  return { canvas, play, reverse, stop, seek, scrub, peek, time, playing, mute, toggleMute, problem }
 }

@@ -65,6 +65,8 @@ import {
 } from './project'
 import { allKeysOf, commandAt, currentShortcuts, hint, keyOf, shortcuts, useShortcuts, type CommandId } from './shortcuts'
 import { Settings } from './Settings'
+import { PlaybackSettings } from './PlaybackSettings'
+import { useOutputDevice } from './output-device'
 import { NewProjectSettings } from './NewProjectSettings'
 import { NumberSetting } from './NumberSetting'
 import { frameRates, jumpLimits, newProject, ratios, stillLimits } from './new-project'
@@ -130,7 +132,9 @@ export default function App() {
   const [layout, chooseLayout] = useLayout()
   const [hovering, setHovering] = useStoredChoice<'on' | 'off'>('mattcut-hover-preview', { on: '', off: '' }, 'off')
   const [quality, setQuality] = useStoredChoice<PreviewQuality>('mattcut-preview-quality', previewQualities, 'auto')
-  const { canvas, play, reverse, stop, seek, peek, time, playing, mute, toggleMute, problem } = usePlayer(p, quality, error)
+  const [scrubSound, setScrubSound] = useStoredChoice<'on' | 'off'>('mattcut-scrub-sound', { on: '', off: '' }, 'off')
+  const output = useOutputDevice((message) => say(message))
+  const { canvas, play, reverse, stop, seek, scrub, peek, time, playing, mute, toggleMute, problem } = usePlayer(p, quality, output, error)
   const items = useMemo(() => new Map(allItems(p).map((item) => [item.id, item])), [p.segments, p.overlays, p.texts, p.audio])
   const view = usePreviewZoom(p.id)
   const chosen = useMemo(() => ids.filter((id) => items.has(id)), [ids, items])
@@ -166,12 +170,14 @@ export default function App() {
   }
   const select = (id: string) => choose(id ? [id] : [])
   /** Moves the playhead. A single shot of the main track gives way to the one at the new time. */
-  const jump = (t: number) => {
+  const jump = (t: number, move = seek) => {
     const next = clamp(t, 0, p.duration)
     if (chosen.length === 1 && primary && isShot(primary) && !primary.track)
       setIds([atTime(p.segments, next)?.id ?? ''])
-    seek(next)
+    move(next)
   }
+  /** Dragging the playhead and stepping by frames can be heard. */
+  const hear = (t: number) => jump(t, scrubSound === 'on' ? (at) => void scrub(at).catch(() => {}) : seek)
   // Drafts that were saved at least once since the page was opened.
   const stored = useRef(new Set<string>())
   const changed = useRef(0),
@@ -741,10 +747,10 @@ export default function App() {
     },
     start: () => jump(0),
     end: () => jump(p.duration),
-    back: () => jump(time - 1 / fps),
-    on: () => jump(time + 1 / fps),
-    backFar: () => jump(time - step / fps),
-    onFar: () => jump(time + step / fps),
+    back: () => hear(time - 1 / fps),
+    on: () => hear(time + 1 / fps),
+    backFar: () => hear(time - step / fps),
+    onFar: () => hear(time + step / fps),
     previousCut: () => next(-1),
     nextCut: () => next(1),
     previousMarker: () => toMarker(-1),
@@ -1092,10 +1098,8 @@ export default function App() {
         <LayoutMenu layout={layout} choose={chooseLayout} />
         <button
           title="Settings"
-          onClick={() => {
-            stop()
-            open('settings')
-          }}
+          // Playback goes on, so that a change of the output device can be heard.
+          onClick={() => open('settings')}
         >
           <Gear />
         </button>
@@ -1186,7 +1190,7 @@ export default function App() {
           openMenu,
         }}
         split={commands.split}
-        {...{ blade, setBlade, cut, peek, layout }}
+        {...{ blade, setBlade, cut, peek, hear, layout }}
         hovering={hovering === 'on'}
         setHovering={(on) => setHovering(on ? 'on' : 'off')}
         lock={commands.lock}
@@ -1355,6 +1359,7 @@ export default function App() {
             )}
             {modal === 'settings' && (
               <Settings>
+                <PlaybackSettings scrub={scrubSound === 'on'} setScrub={(on) => setScrubSound(on ? 'on' : 'off')} output={output} />
                 <NewProjectSettings open={p} />
               </Settings>
             )}
