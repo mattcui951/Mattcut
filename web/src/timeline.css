@@ -296,6 +296,11 @@
   font-size: 12px;
   cursor: pointer;
 }
+.link-menu input {
+  flex: none;
+  width: auto;
+  margin: 0;
+}
 .link-menu:popover-open {
   display: grid;
   gap: 2px;

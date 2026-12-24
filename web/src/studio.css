@@ -211,7 +211,7 @@
 }
 @media (min-width: 911px) {
   main {
-    grid-template-columns: clamp(225px, 19.5vw, 330px) minmax(0, 1fr) clamp(282px, 22.5vw, 390px);
+    grid-template-columns: var(--media, clamp(225px, 19.5vw, 330px)) minmax(0, 1fr) clamp(282px, 22.5vw, 390px);
   }
 }
 @media (min-width: 801px) and (max-width: 910px) {
@@ -221,7 +221,7 @@
 }
 @media (min-width: 801px) {
   .app:has(.trackbody.extra) {
-    grid-template-rows: 50px minmax(0, 1fr) clamp(231px, 33vh, 370px) 22px;
+    grid-template-rows: 50px minmax(0, 1fr) var(--timeline, clamp(231px, 33vh, 370px)) 22px;
   }
 }
 @media (max-width: 800px) {
@@ -260,7 +260,7 @@
 }
 @media (min-width: 801px) {
   .app:has(.trackbody.extra) {
-    grid-template-rows: 50px minmax(0, 1fr) clamp(268px, 35.8vh, 380px) 22px;
+    grid-template-rows: 50px minmax(0, 1fr) var(--timeline, clamp(268px, 35.8vh, 380px)) 22px;
   }
 }
 .media-import {
@@ -318,5 +318,42 @@
   }
   .top .update-ready {
     padding: 2px;
+  }
+}
+.app[data-layout='media'] {
+  --media: clamp(380px, 34vw, 620px);
+}
+.app[data-layout='timeline'] {
+  --timeline: clamp(340px, 52vh, 620px);
+}
+/* The panels leave their own grid, so that the preview can reach down beside the timeline. */
+.app[data-layout='tall'] {
+  grid-template-columns: clamp(225px, 24vw, 380px) minmax(0, 1fr) clamp(320px, 30vw, 560px);
+}
+.app[data-layout='tall'] > main {
+  display: contents;
+}
+.app[data-layout='tall'] > :is(.top, footer) {
+  grid-column: 1 / -1;
+}
+.app[data-layout='tall'] > main > .left {
+  grid-area: 2/1;
+}
+.app[data-layout='tall'] > main > .right {
+  grid-area: 2/2;
+}
+.app[data-layout='tall'] > main > :is(.viewer, .notice) {
+  grid-area: 2/3/4/4;
+}
+.app[data-layout='tall'] > .timeline {
+  grid-area: 3/1/4/3;
+}
+.app[data-layout='tall'] .tools {
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+@media (max-width: 910px) {
+  .layout {
+    display: none !important;
   }
 }

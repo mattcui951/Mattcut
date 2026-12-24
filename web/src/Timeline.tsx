@@ -74,6 +74,8 @@ type Props = {
   setHovering: (on: boolean) => void
   /** Shows a time in the preview without moving the playhead, or returns to the playhead. */
   peek: (time?: number) => void
+  /** The scroll position stays at the same time when this changes. */
+  layout: string
   menu: ReactNode
   openMenu: (anchor: Pick<DOMRect, 'left' | 'top' | 'bottom'>, id?: string) => void
   move: (n: 1 | -1) => void
@@ -101,6 +103,7 @@ export function Timeline({
   hovering,
   setHovering,
   peek,
+  layout,
   menu,
   openMenu,
   move,
@@ -157,6 +160,13 @@ export function Timeline({
     if (!el || !film || !sound) return
     el.scrollTop = Math.min(sound.offsetTop + sound.offsetHeight - el.clientHeight, film.offsetTop - ruler.current!.offsetTop - 40)
   }, [])
+  const scrolled = useRef<{ left: number; top: number }>(undefined)
+  useLayoutEffect(() => {
+    if (!scrolled.current) return
+    const el = scroller.current!, { left, top } = scrolled.current
+    el.scrollLeft = left * el.scrollWidth
+    el.scrollTop = top
+  }, [layout])
   const wave = useMemo(() => {
     const peaks = p.song?.analysis.peaks ?? []
     if (!peaks.length) return ''
@@ -471,7 +481,13 @@ export function Timeline({
             </Fragment>
           ))}
         </div>
-        <div ref={scroller} className="scroll" onScroll={follow(labels)}>
+        <div ref={scroller} className="scroll" onScroll={(e) => {
+          follow(labels)(e)
+          const { scrollLeft, scrollWidth, scrollTop, scrollHeight, clientHeight } = e.currentTarget
+          // A higher timeline may have no room to scroll. The place then counts again when it gets lower.
+          const end = scrollTop >= scrollHeight - clientHeight - 1
+          scrolled.current = { left: scrollLeft / scrollWidth, top: end ? Math.max(scrollTop, scrolled.current?.top ?? 0) : scrollTop }
+        }}>
           <div
             className={'sequence' + (blade ? ' blade' : '')}
             ref={ruler}

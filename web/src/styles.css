@@ -167,7 +167,7 @@ small {
   height: 100dvh;
   min-height: 620px;
   display: grid;
-  grid-template-rows: 54px minmax(0, 1fr) clamp(213px, 29vh, 323px) 24px;
+  grid-template-rows: 54px minmax(0, 1fr) var(--timeline, clamp(213px, 29vh, 323px)) 24px;
   background: #111215;
   gap: var(--gap);
   padding: 0 var(--gap);
@@ -1109,7 +1109,7 @@ main > .notice {
 }
 @media (max-height: 810px) and (min-width: 801px) {
   .app {
-    grid-template-rows: 48px minmax(0, 1fr) clamp(195px, 28vh, 230px) 20px;
+    grid-template-rows: 48px minmax(0, 1fr) var(--timeline, clamp(195px, 28vh, 230px)) 20px;
   }
   .panelhead {
     height: 42px;

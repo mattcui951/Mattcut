@@ -65,6 +65,7 @@ import {
 } from './project'
 import { allKeysOf, commandAt, currentShortcuts, hint, keyOf, shortcuts, useShortcuts, type CommandId } from './shortcuts'
 import { Settings } from './Settings'
+import { LayoutMenu, useLayout } from './LayoutMenu'
 import { isMac } from './popover'
 import { usePlayer } from './player'
 import { useStoredChoice } from './choice'
@@ -121,6 +122,7 @@ export default function App() {
   const past = useRef<Project[]>([]),
     future = useRef<Project[]>([]),
     abort = useRef<AbortController | null>(null)
+  const [layout, chooseLayout] = useLayout()
   const [hovering, setHovering] = useStoredChoice<'on' | 'off'>('mattcut-hover-preview', { on: '', off: '' }, 'off')
   const [quality, setQuality] = useStoredChoice<PreviewQuality>('mattcut-preview-quality', previewQualities, 'auto')
   const { canvas, play, reverse, stop, seek, peek, time, playing, mute, toggleMute, problem } = usePlayer(p, quality, error)
@@ -819,9 +821,153 @@ export default function App() {
   )
   const upload = () =>
     document.querySelector<HTMLInputElement>('[aria-label="Import footage and music"]')?.click()
+  const viewer = (
+    <section className="viewer" key="viewer">
+      <header className="panelhead">
+        <h2>Preview</h2>
+        <div className="grow" />
+        <select
+          aria-label="Preview quality"
+          title="Preview quality. Export always uses its own resolution."
+          value={quality}
+          onChange={(e) => setQuality(e.target.value as PreviewQuality)}
+        >
+          {Object.entries(previewQualities).map(([value, name]) => (
+            <option key={value} value={value}>
+              {name}
+            </option>
+          ))}
+        </select>
+        <select
+          aria-label="Canvas aspect ratio"
+          value={p.ratio}
+          onChange={(e) => edit({ ...p, ratio: e.target.value as Project['ratio'] })}
+        >
+          {['16:9', '9:16', '1:1'].map((r) => (
+            <option key={r}>{r}</option>
+          ))}
+        </select>
+      </header>
+      <div className="preview">
+        <div
+          className="frame"
+          style={{ width: 'min(100cqw, ' + (100 * rw) / rh + 'cqh)', aspectRatio: rw + '/' + rh }}
+          hidden={!visible || !!problem}
+        >
+          <canvas
+            ref={canvas}
+            width={width}
+            height={height}
+            onClick={() => void play()}
+            aria-label="Video preview"
+            style={{ aspectRatio: rw + '/' + rh }}
+            hidden={!visible}
+          />
+          {tool === 'Clip' &&
+            !playing &&
+            selected &&
+            !selected.locked &&
+            (isLayer || !mainLocked(p)) &&
+            time >= selected.start &&
+            time < selected.end && (
+              <Placement segment={selected} time={time} clip={selectedClip} onChange={change} />
+            )}
+        </div>
+        {problem && (
+          <p className="preview-problem" role="alert">
+            {problem}
+          </p>
+        )}
+        {!visible && (
+          <button className="none" onClick={upload}>
+            <FileVideo size={32} />
+            <b>Add footage to your edit</b>
+            <span>Choose local files</span>
+          </button>
+        )}
+      </div>
+      <div className="transport">
+        <div className="mono times">
+          {frameCode(time)} <span>/ {frameCode(p.duration)}</span>
+        </div>
+        <div className="transport-buttons">
+          <button title={hint('Previous cut', 'previousCut')} onClick={() => next(-1)}>
+            <SkipBack size={15} fill="currentColor" />
+          </button>
+          <button
+            className="play"
+            title={hint(playing ? 'Pause' : 'Play', 'play')}
+            disabled={!p.duration}
+            onClick={() => void play()}
+          >
+            {playing ? <Pause size={17} fill="currentColor" /> : <Play size={17} fill="currentColor" />}
+          </button>
+          <button title={hint('Next cut', 'nextCut')} onClick={() => next(1)}>
+            <SkipForward size={15} fill="currentColor" />
+          </button>
+        </div>
+        <div className="playerActions">
+          <button title="Toggle audio" onClick={toggleMute}>
+            {mute ? <VolumeX /> : <Volume2 />}
+          </button>
+          <button
+            title="Full screen"
+            onClick={() => {
+              if (document.fullscreenElement) void document.exitFullscreen()
+              else void document.querySelector('.viewer')?.requestFullscreen?.().catch(error)
+            }}
+          >
+            <Expand />
+          </button>
+        </div>
+      </div>
+    </section>
+  )
+  const inspector = (
+    <Inspector
+      key="tools"
+      previewCut={(shot) => {
+        tab('preview')
+        seek(Math.max(0, shot.start - 0.5))
+        void play(Math.min(shot.end - 0.001, shot.start + (shot.transitionDuration ?? 0.21) + 0.5))
+      }}
+      {...{
+        p,
+        edit,
+        selected,
+        generate,
+        tool,
+        switchTool,
+        time,
+        activeId,
+        seek,
+        change,
+        isLayer,
+        trim,
+        move,
+      }}
+      lock={() => selected && lock([selected.id])}
+      select={select}
+      report={say}
+      remove={() => selected && remove([selected.id])}
+      duplicate={() => paste(true)}
+      selection={
+        chosen.length > 1 && (
+          <SelectionBar
+            count={chosen.length}
+            commands={[
+              commands.group, commands.ungroup, commands.disable, commands.lock, commands.duplicate, commands.remove,
+              commands.copyAttributes, commands.pasteAttributes,
+            ]}
+          />
+        )
+      }
+    />
+  )
   return (
     <div
       className={'app mobile-' + mobile}
+      data-layout={layout}
       onPointerDownCapture={(e) => {
         gesture.current = (e.target as HTMLElement).closest('.visual-placement,input[type="range"]')
           ? 'start'
@@ -894,6 +1040,7 @@ export default function App() {
           <Redo2 />
         </button>
         <i className="divider" />
+        <LayoutMenu layout={layout} choose={chooseLayout} />
         <button
           title="Settings"
           onClick={() => {
@@ -960,144 +1107,7 @@ export default function App() {
           remove={removeSource}
           removeSong={() => edit({ ...p, song: null, beats: [], duration: p.segments.at(-1)?.end ?? 0 })}
         />
-        <section className="viewer">
-          <header className="panelhead">
-            <h2>Preview</h2>
-            <div className="grow" />
-            <select
-              aria-label="Preview quality"
-              title="Preview quality. Export always uses its own resolution."
-              value={quality}
-              onChange={(e) => setQuality(e.target.value as PreviewQuality)}
-            >
-              {Object.entries(previewQualities).map(([value, name]) => (
-                <option key={value} value={value}>
-                  {name}
-                </option>
-              ))}
-            </select>
-            <select
-              aria-label="Canvas aspect ratio"
-              value={p.ratio}
-              onChange={(e) => edit({ ...p, ratio: e.target.value as Project['ratio'] })}
-            >
-              {['16:9', '9:16', '1:1'].map((r) => (
-                <option key={r}>{r}</option>
-              ))}
-            </select>
-          </header>
-          <div className="preview">
-            <div
-              className="frame"
-              style={{ width: 'min(100cqw, ' + (100 * rw) / rh + 'cqh)', aspectRatio: rw + '/' + rh }}
-              hidden={!visible || !!problem}
-            >
-              <canvas
-                ref={canvas}
-                width={width}
-                height={height}
-                onClick={() => void play()}
-                aria-label="Video preview"
-                style={{ aspectRatio: rw + '/' + rh }}
-                hidden={!visible}
-              />
-              {tool === 'Clip' &&
-                !playing &&
-                selected &&
-                !selected.locked &&
-                (isLayer || !mainLocked(p)) &&
-                time >= selected.start &&
-                time < selected.end && (
-                  <Placement segment={selected} time={time} clip={selectedClip} onChange={change} />
-                )}
-            </div>
-            {problem && (
-              <p className="preview-problem" role="alert">
-                {problem}
-              </p>
-            )}
-            {!visible && (
-              <button className="none" onClick={upload}>
-                <FileVideo size={32} />
-                <b>Add footage to your edit</b>
-                <span>Choose local files</span>
-              </button>
-            )}
-          </div>
-          <div className="transport">
-            <div className="mono times">
-              {frameCode(time)} <span>/ {frameCode(p.duration)}</span>
-            </div>
-            <div className="transport-buttons">
-              <button title={hint('Previous cut', 'previousCut')} onClick={() => next(-1)}>
-                <SkipBack size={15} fill="currentColor" />
-              </button>
-              <button
-                className="play"
-                title={hint(playing ? 'Pause' : 'Play', 'play')}
-                disabled={!p.duration}
-                onClick={() => void play()}
-              >
-                {playing ? <Pause size={17} fill="currentColor" /> : <Play size={17} fill="currentColor" />}
-              </button>
-              <button title={hint('Next cut', 'nextCut')} onClick={() => next(1)}>
-                <SkipForward size={15} fill="currentColor" />
-              </button>
-            </div>
-            <div className="playerActions">
-              <button title="Toggle audio" onClick={toggleMute}>
-                {mute ? <VolumeX /> : <Volume2 />}
-              </button>
-              <button
-                title="Full screen"
-                onClick={() => {
-                  if (document.fullscreenElement) void document.exitFullscreen()
-                  else void document.querySelector('.viewer')?.requestFullscreen?.().catch(error)
-                }}
-              >
-                <Expand />
-              </button>
-            </div>
-          </div>
-        </section>
-        <Inspector
-          previewCut={(shot) => {
-            tab('preview')
-            seek(Math.max(0, shot.start - 0.5))
-            void play(Math.min(shot.end - 0.001, shot.start + (shot.transitionDuration ?? 0.21) + 0.5))
-          }}
-          {...{
-            p,
-            edit,
-            selected,
-            generate,
-            tool,
-            switchTool,
-            time,
-            activeId,
-            seek,
-            change,
-            isLayer,
-            trim,
-            move,
-          }}
-          lock={() => selected && lock([selected.id])}
-          select={select}
-          report={say}
-          remove={() => selected && remove([selected.id])}
-          duplicate={() => paste(true)}
-          selection={
-            chosen.length > 1 && (
-              <SelectionBar
-                count={chosen.length}
-                commands={[
-                  commands.group, commands.ungroup, commands.disable, commands.lock, commands.duplicate, commands.remove,
-                  commands.copyAttributes, commands.pasteAttributes,
-                ]}
-              />
-            )
-          }
-        />
+        {layout === 'tall' ? [inspector, viewer] : [viewer, inspector]}
         {msg && (
           <div className="notice" role="status">
             <span>{msg}</span>
@@ -1127,7 +1137,7 @@ export default function App() {
           openMenu,
         }}
         split={commands.split}
-        {...{ blade, setBlade, cut, peek }}
+        {...{ blade, setBlade, cut, peek, layout }}
         hovering={hovering === 'on'}
         setHovering={(on) => setHovering(on ? 'on' : 'off')}
         lock={commands.lock}
