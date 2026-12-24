@@ -1,3 +1,4 @@
+import { importMedia } from './import-problems'
 import { loadMedia, type Media } from './project'
 
 type ReadableFileHandle = FileSystemFileHandle & {
@@ -83,11 +84,12 @@ export async function importLinkedFiles(): Promise<FileSystemFileHandle[]> {
   })
 }
 
-export async function loadLinkedFile(linked: FileSystemFileHandle): Promise<Media> {
+export async function loadLinkedFile(linked: FileSystemFileHandle) {
   const file = await linked.getFile()
-  const digest = await fingerprint(file)
-  const clip = await loadMedia(file)
-  return { ...clip, linked, linkedIdentity: { name: file.name, size: file.size, digest } }
+  return importMedia(file, async () => {
+    const digest = await fingerprint(file)
+    return { ...(await loadMedia(file)), linked, linkedIdentity: { name: file.name, size: file.size, digest } }
+  })
 }
 
 export function canRequestLinkedAccess(clip: Media) {

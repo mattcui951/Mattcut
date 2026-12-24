@@ -48,6 +48,13 @@ const states: Record<string, (s: Studio) => Promise<unknown>> = {
   'Tall preview layout': (s) => layout(s, 'Tall preview'),
   'Settings dialog': (s) => s.click('Settings'),
   'Scene split dialog': async (s) => { await s.tool('Clip'); await s.page.locator('.right').getByTitle('Split at scene changes').click() },
+  'Import problems dialog': (s) => s.import('corrupt.mp4'),
+  'Recently deleted': async (s) => {
+    await s.click('Projects')
+    await s.page.locator('.projects').getByTitle('Delete').first().click()
+    await s.page.getByText('Recently deleted', { exact: true }).click()
+    await s.page.getByRole('button', { name: /forever$/ }).first().click()
+  },
   'Export dialog': (s) => s.click('Export'),
   'Record media dialog': (s) => s.click('Record media'),
   'Auto captions dialog': async (s) => { await s.tool('Text'); await s.click('Auto captions') },

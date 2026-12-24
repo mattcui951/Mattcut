@@ -269,6 +269,7 @@ type EditorProps = {
   activeId: string
   select: (id: string) => void
   report: (s: string) => void
+  fail: (problems: string[]) => void
   seek: (t: number) => void
   previewCut: (shot: Segment) => void
   change: (patch: Partial<Segment>) => void
@@ -329,6 +330,7 @@ export function Inspector({
   activeId,
   select,
   report,
+  fail,
   seek,
   previewCut,
   change,
@@ -375,7 +377,7 @@ export function Inspector({
         </div>
       ) : tool === 'Audio' ? (
         <div className="inspector" key="mix">
-          <AudioPanel {...{ p, time, selected, edit, activeId, select, report, trim }} />
+          <AudioPanel {...{ p, time, selected, edit, activeId, select, report, fail, trim }} />
         </div>
       ) : tool === 'Clip' ? (
         <div className="inspector shotPanel" key={selected?.id || 'none'}>

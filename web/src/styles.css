@@ -1082,6 +1082,17 @@ main > .notice {
 .notice span {
   overflow-wrap: anywhere;
 }
+.problems ul {
+  margin: 14px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.problems li {
+  padding: 9px 0;
+  border-top: 1px solid var(--line);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
 .modal progress {
   width: 100%;
   accent-color: var(--accent);

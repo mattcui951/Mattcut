@@ -16,6 +16,8 @@ import './linked.css'
 type Props = {
   p: Project
   report: (message: string) => void
+  /** Opens the list of files that could not be added. */
+  fail: (problems: string[]) => void
   add: (items: Media[]) => void
   edit: (p: Project) => boolean
 }
@@ -55,18 +57,21 @@ function LinkedControls(props: Props) {
     setBusy('link')
     setStatus('')
     const added: Media[] = []
-    const failed: string[] = []
+    const failed: string[] = [], problems: string[] = []
     try {
       for (const handle of await importLinkedFiles()) {
         if (!latest.current) break
         try {
-          added.push(await loadLinkedFile(handle))
+          const { media, problem } = await loadLinkedFile(handle)
+          if (media) added.push(media)
+          if (problem) problems.push(problem)
         } catch {
           failed.push(handle.name)
         }
       }
       if (latest.current) {
         if (added.length) latest.current.add(added)
+        if (problems.length) latest.current.fail(problems)
         if (failed.length) setStatus(`Could not open ${failed.join(', ')}.`)
         else if (added.length) setStatus(`Linked ${added.length} ${added.length === 1 ? 'file' : 'files'}.`)
       } else {

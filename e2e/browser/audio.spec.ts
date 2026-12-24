@@ -39,7 +39,7 @@ test('[AUD-01] Add audio places tracks at the playhead', async ({ studio: s, pag
   await expect(s.lane('audio')).toHaveCount(2)
   await s.expectDraft((d) => d.audio.map((a: Draft) => [a.name, Math.round(a.end - a.start)]), [['tone.wav', 2], ['other tone.wav', 2]])
   await page.getByLabel('Add audio tracks').setInputFiles(fixture('corrupt.mp4'))
-  await expect(s.notice).toContainText('Could not read corrupt.mp4')
+  await expect(s.dialog('Some files could not be added')).toContainText('corrupt.mp4 is not a video, picture or sound file')
 })
 
 test('[AUD-04] a clip in the list can be selected', async ({ studio: s, page }) => {

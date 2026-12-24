@@ -1,12 +1,12 @@
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fixtures, oldApp, root, results } from './paths'
 
 const ffmpeg = (...args: string[]) => execFileSync('ffmpeg', ['-v', 'error', '-y', ...args], { cwd: fixtures })
 
 // Change this name when the fixtures change, so that they are made again.
-const done = 'done-5'
+const done = 'done-6'
 
 // A 3 second clip with sound: red left half, blue right half and a white bar that moves with time.
 const clip = [
@@ -81,6 +81,17 @@ export default function setup() {
 
   recordings()
 
+  for (const [name, ...codec] of [
+    ['mpeg4.mp4', '-c:v', 'mpeg4'], ['motion.mov', '-c:v', 'mjpeg', '-pix_fmt', 'yuvj420p'], ['motion.mp4', '-c:v', 'mjpeg', '-pix_fmt', 'yuvj420p'],
+    ['mpeg2.mov', '-c:v', 'mpeg2video'], ['mpeg2.mkv', '-c:v', 'mpeg2video'], ['mpeg4.mkv', '-c:v', 'mpeg4'], ['prores.mov', '-c:v', 'prores_ks', '-pix_fmt', 'yuv422p10le'],
+    ['dnxhd.mov', '-vf', 'scale=1280:720', '-c:v', 'dnxhd', '-profile:v', 'dnxhr_lb', '-pix_fmt', 'yuv422p'], ['old.mov', '-c:v', 'cinepak'],
+  ]) ffmpeg('-t', '0.5', '-i', 'clip.mp4', '-an', ...codec, name)
+  ffmpeg('-i', 'clip.mp4', '-vn', '-c', 'copy', 'sound only.mp4')
+  ffmpeg('-i', 'clip.mp4', '-c:v', 'copy', '-c:a', 'ac3', 'ac3.mp4')
+  ffmpeg('-i', 'tone.wav', '-c:a', 'alac', 'lossless.m4a')
+  writeFileSync(join(fixtures, 'empty.mp4'), '')
+  writeFileSync(join(fixtures, 'cut short.mp4'), readFileSync(join(fixtures, 'clip.mp4')).subarray(0, 900))
+  writeFileSync(join(fixtures, 'broken.png'), 'not a picture')
   writeFileSync(join(fixtures, 'corrupt.mp4'), Buffer.from('this is not a video '.repeat(400)))
   writeFileSync(join(fixtures, 'notes.xyz'), 'unsupported')
   writeFileSync(join(fixtures, 'folder', 'notes.xyz'), 'unsupported')

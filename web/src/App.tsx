@@ -87,6 +87,8 @@ import {
   allItems, groupItems, isShot, isText, removeItems, selectAll, toggleItems, ungroupItems, wholeGroups, type AnyItem,
 } from './selection'
 import { SelectionBar } from './SelectionBar'
+import { ImportProblems } from './ImportProblems'
+import { importMedia, whyNot } from './import-problems'
 import { ProjectList } from './ProjectList'
 import { canHide, canMute } from './TrackLabel'
 import { isLocked, mainLocked, patchTrack, protect, settle } from './tracks'
@@ -406,22 +408,16 @@ export default function App() {
       const loaded: Media[] = [],
         bad: string[] = []
       for (const f of files.filter((f) => !music.includes(f))) {
-        if (!/^(video|image)\//.test(f.type) && !f.name.match(/\.(mp4|mov|mkv|webm|png|jpe?g|webp)$/i)) {
-          bad.push(f.name)
-          continue
-        }
-        try {
-          loaded.push(await loadMedia(f))
-        } catch {
-          bad.push(f.name)
-        }
+        const { media, problem } = await importMedia(f)
+        if (media) loaded.push(media)
+        if (problem) bad.push(problem)
       }
       let song = p.song
       if (music.length) {
         try {
           song = await loadSong(music[0])
         } catch {
-          bad.push(music[0].name)
+          bad.push(await whyNot(music[0], 'sound'))
         }
       }
       const cues = []
@@ -429,11 +425,11 @@ export default function App() {
         try {
           cues.push(...(await readCaptions(sub)))
         } catch {
-          bad.push(sub.name)
+          bad.push(`${sub.name} is ${sub.size ? 'damaged or incomplete' : 'empty'}.`)
         }
       }
-      if (!loaded.length && song === p.song && !cues.length)
-        throw Error('No playable files found. Try H.264 MP4, JPEG, MP3 or WAV.')
+      setProblems(bad)
+      if (!loaded.length && song === p.song && !cues.length) return
       const sample = loaded.length > 0 && replaceDemo()
       const clips = sample ? loaded : [...p.clips, ...loaded]
       const replaced = song !== p.song
@@ -454,7 +450,6 @@ export default function App() {
       setIds(cues.length ? [cues[0].id] : [])
       setTool(cues.length ? 'Text' : replaced ? 'Beat Cut' : 'Clip')
       const notices = [
-        bad.length ? 'Skipped ' + bad.join(', ') : '',
         music.length > 1 ? 'Only the first song was used. Add more tracks from Audio.' : '',
         sample ? 'Sample footage replaced. Undo to restore.' : '',
         loaded.length && mainLocked(p) ? 'Video track locked. Footage added to Media.' : '',
@@ -601,8 +596,10 @@ export default function App() {
 
   function relink(id: string, file: File) {
     void run('Relinking media…', async () => {
-      const source = await loadMedia(file)
-      const clips = p.clips.map((c) => (c.id === id ? { ...source, id } : c))
+      const { media, problem } = await importMedia(file)
+      if (problem) setProblems([problem])
+      if (!media) return
+      const clips = p.clips.map((c) => (c.id === id ? { ...media, id } : c))
       if (edit({ ...p, clips })) say('Source replaced throughout this edit. Shorter sources loop to fit.')
     })
   }
@@ -645,6 +642,7 @@ export default function App() {
       })
     })
   }
+  const [problems, setProblems] = useState<string[]>([])
   const [scenes, setScenes] = useState<Segment>()
   const clipOf = (shot: Segment) => p.clips.find(({ id }) => id === shot.clipId)!
   /** One selected video on any track, else the main shot under the playhead. */
@@ -1076,6 +1074,7 @@ export default function App() {
       lock={() => selected && lock([selected.id])}
       select={select}
       report={say}
+      fail={setProblems}
       remove={() => selected && remove([selected.id])}
       duplicate={() => paste(true)}
       selection={
@@ -1211,11 +1210,12 @@ export default function App() {
           slots={
             <>
               <Capture key={p.id} add={add} pause={stop} />
-              <LinkedMedia p={p} edit={edit} report={say} add={addLinked} />
+              <LinkedMedia p={p} edit={edit} report={say} fail={setProblems} add={addLinked} />
               <Slots
                 p={p}
                 edit={edit}
                 report={say}
+                fail={setProblems}
                 frame={(id, t) => {
                   seek(t)
                   setIds([id])
@@ -1289,6 +1289,7 @@ export default function App() {
           close={() => setScenes(undefined)}
         />
       )}
+      {problems.length > 0 && <ImportProblems problems={problems} close={() => setProblems([])} />}
       {compared && <SyncDialog items={compared} clips={p.clips} done={placeCompared} close={() => compare(undefined)} />}
       {offered && attributes && (
         <AttributesDialog

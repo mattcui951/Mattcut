@@ -1,6 +1,7 @@
 import { Check, Crop } from 'lucide-react'
 import { useId, useLayoutEffect, useRef, useState } from 'react'
-import { demo, loadMedia, seconds, type Project } from './project'
+import { importMedia } from './import-problems'
+import { demo, seconds, type Project } from './project'
 import { currentSequence } from './sequences'
 import { createTemplate, replaceTemplateSlot, templateDuration, templates, templateSlots } from './templates'
 import { mainLocked } from './tracks'
@@ -88,10 +89,11 @@ export function Templates({ p, project, report }: Props & { project: (p: Project
 
 type SlotProps = Props & {
   edit: (p: Project, time?: number) => boolean
+  fail: (problems: string[]) => void
   frame?: (id: string, time: number) => void
 }
 
-export function Slots({ p, edit, report, frame }: SlotProps) {
+export function Slots({ p, edit, report, fail, frame }: SlotProps) {
   const heading = useId()
   const input = useRef<HTMLInputElement>(null)
   const target = useRef('')
@@ -100,11 +102,11 @@ export function Slots({ p, edit, report, frame }: SlotProps) {
   const slots = templateSlots(p)
 
   useLayoutEffect(() => {
-    latest.current = { p, edit, report }
+    latest.current = { p, edit, report, fail }
     return () => {
       latest.current = null
     }
-  }, [p, edit, report])
+  }, [p, edit, report, fail])
 
   async function replace(file: File, id: string) {
     const projectId = p.id
@@ -113,8 +115,12 @@ export function Slots({ p, edit, report, frame }: SlotProps) {
     if (!original) return
     setPending(id)
     try {
-      const media = await loadMedia(file)
+      const { media, problem } = await importMedia(file)
       const current = latest.current
+      if (!media) {
+        if (current?.p.id === projectId) current.fail([problem!])
+        return
+      }
       if (!current || current.p.id !== projectId || currentSequence(current.p).id !== sequenceId) {
         URL.revokeObjectURL(media.url)
         return
@@ -131,6 +137,7 @@ export function Slots({ p, edit, report, frame }: SlotProps) {
         throw error
       }
       current.report(`${original.label} replaced.`)
+      if (problem) current.fail([problem])
     } catch (error) {
       if (latest.current?.p.id === projectId) {
         latest.current.report(error instanceof Error ? error.message : 'Could not replace the slot.')

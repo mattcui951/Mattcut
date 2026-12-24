@@ -1,6 +1,7 @@
 import { AudioLines, Mic, Plus, Scissors, Square, Trash2, Volume2, VolumeX } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { decodeAudioFile, decodeCameraAudio, type AudioItem, type Mix } from './audio'
+import { whyNot } from './import-problems'
 import type { Segment } from './model'
 import { seconds, uid, type Project } from './project'
 import { canSplit, splitItem } from './items'
@@ -16,6 +17,7 @@ type Props = {
   activeId: string
   select: (id: string) => void
   report: (message: string) => void
+  fail: (problems: string[]) => void
   trim: Trim
 }
 
@@ -114,13 +116,13 @@ function setCameraMix(p: Project, id: string, mix: Mix) {
   return { ...p, segments: p.segments.map(update), overlays: p.overlays?.map(update) }
 }
 
-export function AudioPanel({ p, time, selected, edit, activeId, select, report, trim }: Props) {
+export function AudioPanel({ p, time, selected, edit, activeId, select, report, fail, trim }: Props) {
   const input = useRef<HTMLInputElement>(null)
   const recorder = useRef<MediaRecorder | null>(null)
   const stream = useRef<MediaStream | null>(null)
   const active = useRef(false)
-  const latest = useRef({ p, edit, select, report })
-  latest.current = { p, edit, select, report }
+  const latest = useRef({ p, edit, select, report, fail })
+  latest.current = { p, edit, select, report, fail }
   const [busy, work] = useState('')
   const audio = p.audio ?? []
   const current = audio.find((track) => track.id === activeId)
@@ -155,7 +157,7 @@ export function AudioPanel({ p, time, selected, edit, activeId, select, report, 
     work('Reading audio…')
     try {
       const items = await Promise.all(
-        files.map(async (file): Promise<AudioItem | null> => {
+        files.map(async (file): Promise<AudioItem | string> => {
           try {
             const buffer = await decodeAudioFile(file)
             return {
@@ -168,16 +170,16 @@ export function AudioPanel({ p, time, selected, edit, activeId, select, report, 
               sourceDuration: buffer.duration,
             }
           } catch {
-            if (sameProject(projectId))
-              latest.current.report(`Could not read ${file.name}. Try WAV, MP3, or M4A.`)
-            return null
+            return whyNot(file, 'sound')
           }
         }),
       )
       append(
-        items.filter((item): item is AudioItem => item !== null),
+        items.filter((item) => typeof item !== 'string'),
         projectId,
       )
+      const problems = items.filter((item) => typeof item === 'string')
+      if (problems.length && sameProject(projectId)) latest.current.fail(problems)
     } finally {
       if (sameProject(projectId)) work('')
     }

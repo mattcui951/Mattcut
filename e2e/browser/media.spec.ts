@@ -117,15 +117,15 @@ test('[STATE-01] an empty project explains how to start', async ({ studio: s, pa
 })
 
 for (const [id, file, text] of [
-  ['STATE-02', 'corrupt.mp4', 'No playable files found'],
-  ['STATE-03', 'notes.xyz', 'No playable files found'],
+  ['STATE-02', 'corrupt.mp4', 'corrupt.mp4 is not a video, picture or sound file that MattCut can read.'],
+  ['STATE-03', 'notes.xyz', 'notes.xyz is not a video, picture or sound file that MattCut can read.'],
   ['STATE-04', 'broken.mattcut', 'incomplete or has an unsupported format'],
 ] as const)
   test(`[${id}] importing ${file} reports the problem and keeps the edit`, async ({ studio: s }) => {
     await s.start('quad.png')
     const before = await s.draft()
     await s.import(file)
-    await expect(s.notice).toContainText(text)
+    await expect(id === 'STATE-04' ? s.notice : s.dialog('Some files could not be added')).toContainText(text)
     await s.saved()
     const after = await s.draft()
     expect([after.id, after.segments]).toEqual([before.id, before.segments])
@@ -134,7 +134,7 @@ for (const [id, file, text] of [
 test('[STATE-02] a corrupt file in a batch is skipped by name and the rest are imported', async ({ studio: s }) => {
   await s.start()
   await s.import('corrupt.mp4', 'quad.png')
-  await expect(s.notice).toContainText('Skipped corrupt.mp4')
+  await expect(s.dialog('Some files could not be added')).toContainText('corrupt.mp4')
   await s.expectDraft(names, ['quad.png'])
 })
 
