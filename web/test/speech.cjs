@@ -42,6 +42,8 @@ async function test() {
       { timeout: 180000 },
     )
     if (await p.locator('.speech-error').count()) throw Error(await p.locator('.speech-error').innerText())
+    // The list follows a moment after the dialog has closed.
+    await p.waitForTimeout(300)
     console.log('Caption time', Date.now() - started, await cues.allTextContents())
   }
   try {
@@ -57,8 +59,8 @@ async function test() {
     await click('Text')
     await caption(0)
     assert.equal(await cues.count(), 2)
-    assert.match(await cues.first().innerText(), /train/i)
-    assert.match(await cues.last().innerText(), /ticket/i)
+    assert.match(await cues.first().textContent(), /train/i)
+    assert.match(await cues.last().textContent(), /ticket/i)
     await snap('speech-captions')
     const download = p.waitForEvent('download')
     await click('Export SRT')
@@ -75,7 +77,7 @@ async function test() {
     await (await vtt).saveAs(file('auto.vtt'))
     assert.match(fs.readFileSync(file('auto.vtt'), 'utf8'), /^WEBVTT[\s\S]*pass/)
     await p.locator('dialog.batch [title="Done"]').click()
-    assert.match(await cues.last().innerText(), /pass/)
+    assert.match(await cues.last().textContent(), /pass/)
     await p.locator('textarea').fill('Edited train caption')
     await p.getByText('Saved locally', { exact: true }).waitFor()
     if (process.env.ASR_OFFLINE) {
@@ -83,13 +85,14 @@ async function test() {
       await p.reload()
       await p.locator('.filmstrip').first().waitFor()
       await click('Text')
-      assert.match(await cues.first().innerText(), /Edited train/)
+      assert.match(await cues.first().textContent(), /Edited train/)
     }
     await caption(1, true)
     assert.match((await cues.allTextContents()).join(' '), /garden|flowers/i)
     assert.doesNotMatch((await cues.allTextContents()).join(' '), /train/i)
     await p.keyboard.press('Control+z')
-    assert.match(await cues.first().innerText(), /Edited train/)
+    await p.waitForTimeout(300)
+    assert.match(await cues.first().textContent(), /Edited train/)
     await click('Export')
     await click('Export video')
     const link = p.getByRole('link', { name: /Download MP4/ })

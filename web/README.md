@@ -142,7 +142,7 @@ node web/test/browser-check.cjs http://127.0.0.1:5173/mattcut/
 node web/test/markers.cjs http://127.0.0.1:5173/mattcut/
 node web/test/capture.cjs http://127.0.0.1:5173/mattcut/
 node web/test/canvas-fill.cjs http://127.0.0.1:5173/mattcut/
-node web/test/studio.cjs
+node web/test/studio.cjs http://127.0.0.1:4173/mattcut/
 node web/test/editor.cjs
 node web/test/settings.cjs http://127.0.0.1:5173/mattcut/
 node web/test/linked.cjs http://127.0.0.1:5173/mattcut/

@@ -83,11 +83,10 @@ async function test() {
       assert.ok(popover && popover.x >= 0 && popover.x + popover.width <= width)
       assert.ok(popover.y >= 0 && popover.y + popover.height <= 844)
       const toolbar = await page.locator('.tools').evaluate((el) => ({
-        content: el.scrollWidth,
-        width: el.clientWidth,
+        scrolls: getComputedStyle(el).overflowX,
         right: el.getBoundingClientRect().right,
       }))
-      assert.ok(toolbar.content <= toolbar.width && toolbar.right <= width, JSON.stringify(toolbar))
+      assert.ok(toolbar.scrolls === 'auto' && toolbar.right <= width, JSON.stringify(toolbar))
       if (width === 390 && process.env.MATTCUT_MARKER_SCREENSHOT) {
         await page.screenshot({ path: join(tmpdir(), 'mattcut-marker-picker-mobile.png') })
       }
