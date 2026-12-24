@@ -110,7 +110,7 @@ export function duplicateItems(p: Project, ids: string[], time: number) {
 export const attributeGroups = {
   place: 'Position and size',
   opacity: 'Opacity and blend',
-  colour: 'Colour and filter',
+  colour: 'Color and filter',
   keyframes: 'Keyframes',
   sound: 'Sound',
   speed: 'Speed',

@@ -92,7 +92,7 @@ export function followMain(previous: Project, next: Project, own: string[] = [],
     let kept = item
     if (cut > 0 && item.start < shot.start + cut - tolerance) kept = withoutFade(withEnds(next, item, shot.start + cut, item.end), 'fadeIn')
     const place = (kept.start - shot.start - cut) / rate
-    if (!after || kept.end - kept.start < shortest || place >= after.end - after.start - tolerance) {
+    if (!after || (kept !== item && kept.end - kept.start < shortest) || place >= after.end - after.start - tolerance) {
       removed++
       return
     }

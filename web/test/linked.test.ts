@@ -93,3 +93,14 @@ test('a project where nothing linked moves comes back as it is', () => {
   assert.equal(moveCut(p, 0, 5).texts, p.texts)
   assert.equal(cut.texts, p.texts)
 })
+
+test('a very short item is removed only when a cut leaves too little of it', () => {
+  const p = example({ overlays: [], audio: [], texts: [title('short', 5, 5.05)] })
+  assert.deepEqual(run(p, swapShots(p, 0)), [{ short: [1, 1.05] }, 0])
+  assert.deepEqual(run(p, moveItems(p, ['m2'], { dt: 0, cut: 12 }), ['m2']), [{ short: [9, 9.05] }, 0])
+  const gap = { ...p, magnet: false, segments: [shot('m1', 0, 3), shot('m2', 4, 8)] }
+  assert.deepEqual(run(gap, arrange({ ...gap, magnet: true }, gap.segments)), [{ short: [4, 4.05] }, 0])
+  assert.deepEqual(run(p, trimTo(p, get(p, 'm2'), 'start', 4.5, true), [], 'm2'), [{ short: [4.5, 4.55] }, 0])
+  const cut = { ...p, texts: [title('rest', 4.2, 4.55)] }
+  assert.deepEqual(run(cut, trimTo(cut, get(cut, 'm2'), 'start', 4.5, true), [], 'm2'), [{}, 1])
+})

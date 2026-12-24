@@ -84,7 +84,7 @@ test('[ATT-01] chosen attributes go to all selected items in one step', async ({
   await page.keyboard.press('Control+Alt+v')
   const groups = dialog(page).getByRole('checkbox')
   await expect(groups).toHaveCount(5)
-  for (const [name, on] of [['Position and size', true], ['Opacity and blend', true], ['Colour and filter', true], ['Sound', true], ['Speed', false]] as const)
+  for (const [name, on] of [['Position and size', true], ['Opacity and blend', true], ['Color and filter', true], ['Sound', true], ['Speed', false]] as const)
     await expect(dialog(page).getByLabel(name)).toBeChecked({ checked: on })
   await dialog(page).getByLabel('Opacity and blend').uncheck()
   await dialog(page).getByLabel('Speed').check()
