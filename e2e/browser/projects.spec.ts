@@ -151,6 +151,13 @@ test('[PROJ-18][PROJ-19] Delete forever and Empty ask once, and free the storage
   console.log('storage in MB', (before / 1e6).toFixed(1), 'to', ((await usage()) / 1e6).toFixed(1))
 })
 
+/** The list has one row, the new empty project, and that is the open one. */
+async function onlyNew(s: Studio) {
+  await expect.poll(() => names(list(s))).toEqual(['Untitled edit'])
+  await expect(list(s).locator('.draft .lucide-check')).toHaveCount(1)
+  await expect(s.page.getByLabel('Project name')).toHaveValue('Untitled edit')
+}
+
 test('[PROJ-16] deleting the open project opens the newest other one, or an empty one', async ({ studio: s, page }) => {
   await s.open()
   await make(s, 'Older')
@@ -160,15 +167,36 @@ test('[PROJ-16] deleting the open project opens the newest other one, or an empt
   await s.button('Delete Open one').click()
   await expect(page.getByLabel('Project name')).toHaveValue('Newer')
   await expect(note(s)).toHaveText('Moved to Recently deleted.')
-  for (let left = (await names(list(s))).length; left > 0; left--) {
-    await list(s).getByTitle('Delete').first().click()
-    await expect(page.getByLabel('Project name')).not.toHaveValue('')
-    await expect(list(s).locator('.draft')).toHaveCount(Math.max(1, left - 1))
-    await s.idle()
+  await expect(s.button('Delete Open one', list(s))).toHaveCount(0)
+  const rows = await names(list(s))
+  expect(new Set([...rows, 'Untitled edit']).size, 'every row has a name of its own').toBe(rows.length + 1)
+  for (const name of rows) {
+    await s.button('Delete ' + name, list(s)).click()
+    await expect(s.button('Delete ' + name, list(s))).toHaveCount(0)
   }
-  await expect(page.getByLabel('Project name')).toHaveValue('Untitled edit')
+  await onlyNew(s)
   await page.keyboard.press('Escape')
   await expect(s.shots).toHaveCount(0)
+})
+
+test('[PROJ-16] the empty project after the last one is in the list, also when its first save takes a while', async ({ studio: s, page }) => {
+  await s.open()
+  await s.click('Projects')
+  await expect(list(s).locator('.draft')).toHaveCount(1)
+  await page.evaluate(() => {
+    const put = IDBObjectStore.prototype.put
+    let first = true
+    IDBObjectStore.prototype.put = function (value, key) {
+      if (first && this.name === 'projects' && value.name === 'Untitled edit') {
+        first = false
+        const until = performance.now() + 700, hold = () => { if (performance.now() < until) this.get('none').onsuccess = hold }
+        hold()
+      }
+      return key === undefined ? put.call(this, value) : put.call(this, value, key)
+    }
+  })
+  await list(s).getByTitle('Delete').click()
+  await onlyNew(s)
 })
 
 test('[PROJ-16] a save that is running or comes late does not bring a deleted project back', async ({ studio: s, page }) => {

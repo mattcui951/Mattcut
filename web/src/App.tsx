@@ -348,8 +348,10 @@ export default function App() {
   /** After the open project was deleted. The dialog stays open. */
   async function leaveDeleted() {
     try {
-      const next = await latestDraft()
-      project(next ? await restore(next.id) : newProject())
+      const last = await latestDraft(), next = last ? await restore(last.id) : newProject()
+      // The list is read right after this, and has to find the new project.
+      if (!last) await saveProject(next)
+      project(next)
     } catch (e) {
       project(newProject())
       error(e)
