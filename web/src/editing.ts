@@ -1,6 +1,7 @@
 import { clamp, uid, type Project } from './project'
 import { visualChannels, type Segment, type VisualKeyframe } from './model'
 import { sampleVisualChannel, speedOf } from './render-composition'
+import { mainLocked } from './tracks'
 
 export function retimeVisualKeyframes(
   segment: Segment,
@@ -55,7 +56,7 @@ export function timed(p: Project): Project {
 }
 
 export function assertEditable(p: Project, s?: Segment) {
-  if (s?.locked || (p.trackLocked && (!s || p.segments.includes(s))))
+  if (s?.locked || (mainLocked(p) && (!s || p.segments.includes(s))))
     throw Error('Unlock the shot or video track first.')
 }
 export function arrange(p: Project, segments: Segment[]): Project {
@@ -74,7 +75,7 @@ export function patchShot(p: Project, s: Segment, patch: Partial<Segment>) {
   const next = { ...s, ...patch }
   if (s.locked && patch.locked !== false) throw Error('Unlock this shot first.')
   const overlay = p.overlays?.includes(s)
-  if (p.trackLocked && !overlay) throw Error('Unlock the video track first.')
+  if (mainLocked(p) && !overlay) throw Error('Unlock the video track first.')
   if (next.end - next.start < 0.039 || next.start < 0 || !Number.isFinite(next.end + next.start))
     throw Error('Keep at least one frame.')
   if (!('visualKeyframes' in patch) && s.visualKeyframes?.length) {

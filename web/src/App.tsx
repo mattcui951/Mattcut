@@ -34,7 +34,7 @@ import { LinkedMedia } from './LinkedMedia'
 import { Capture } from './Capture'
 import { useDraftFolder } from './DraftFolder'
 import { timed, arrange, assertEditable, patchShot, pasteShot, splitShot, trimSource } from './editing'
-import { downloadBlob, packageProject, unpackProject } from './portable'
+import { downloadBlob, newerVersion, packageProject, unpackProject } from './portable'
 import { Timeline } from './Timeline'
 import { adjacentMarker, markerNear } from './markers'
 import { Templates, Slots } from './TemplatePicker'
@@ -60,6 +60,7 @@ import {
 } from './project'
 import { usePlayer } from './player'
 import { useStoredChoice } from './choice'
+import { mainLocked } from './tracks'
 import { previewDimensions, previewQualities, type PreviewQuality } from './render'
 
 import { exportDimensions, resolutions, type Resolution, type Segment } from './model'
@@ -136,6 +137,8 @@ export default function App() {
     select(atTime(p.segments, next)?.id ?? '')
     seek(next)
   }
+  // Drafts that were saved at least once since the page was opened.
+  const stored = useRef(new Set<string>())
   const changed = useRef(0),
     keyboardFocus = useRef(false)
   function edit(n: Project, t = time) {
@@ -206,12 +209,16 @@ export default function App() {
   }
   useEffect(() => {
     void run('Opening your studio…', async () => {
-      const all = await projects().catch(() => [])
+      const last = (await projects().catch(() => [])).find(({ original }) => !original)
       try {
-        project(all.length ? await restore(all[0].id) : await demo())
+        project(last ? await restore(last.id) : await demo())
       } catch (e) {
         project(blank())
-        say('Could not load the last edit. Import media or reopen a saved project.')
+        say(
+          e instanceof Error && e.message === newerVersion
+            ? newerVersion
+            : 'Could not load the last edit. Import media or reopen a saved project.',
+        )
       }
     })
   }, [])
@@ -226,10 +233,16 @@ export default function App() {
     status('Saving…')
     saveProject(withSequenceTime(p, time)).then(
       () => {
+        stored.current.add(p.id)
         if (rev === changed.current) status('Saved locally')
       },
-      () => {
+      (e) => {
         if (rev === changed.current) status('Unsaved · check storage')
+        const full = e instanceof DOMException && e.name === 'QuotaExceededError'
+        if (full && p.upgradedFrom && !stored.current.has(p.id))
+          say(
+            'There is not enough free space to keep the original of this project. Your changes are not saved. Free some space, or save the project as a file.',
+          )
       },
     )
   }, [p, ready])
@@ -264,7 +277,7 @@ export default function App() {
     return (
       p.clips.length > 0 &&
       p.clips.every((c) => !c.file && !c.linked) &&
-      !p.trackLocked &&
+      !mainLocked(p) &&
       !p.overlays?.length &&
       !p.otherSequences?.length &&
       !templateSlots(p).length &&
@@ -285,7 +298,7 @@ export default function App() {
         }
       : p
     const next = { ...base, clips: [...base.clips, ...items] }
-    edit(p.trackLocked ? next : append(next, items))
+    edit(mainLocked(p) ? next : append(next, items))
     switchTool('Clip')
     select('')
   }
@@ -352,7 +365,7 @@ export default function App() {
         name: sample ? 'My edit' : p.name,
       }
       if (sample) next = { ...next, segments: [], overlays: [], duration: 0 }
-      if (!p.trackLocked) next = append(next, loaded)
+      if (!mainLocked(p)) next = append(next, loaded)
       edit(next, loaded.length ? 0 : time)
       select('')
       switchTool(cues.length ? 'Text' : replaced ? 'Beat Cut' : 'Clip')
@@ -361,7 +374,7 @@ export default function App() {
         bad.length ? 'Skipped ' + bad.join(', ') : '',
         music.length > 1 ? 'Only the first song was used. Add more tracks from Audio.' : '',
         sample ? 'Sample footage replaced. Undo to restore.' : '',
-        loaded.length && p.trackLocked ? 'Video track locked. Footage added to Media.' : '',
+        loaded.length && mainLocked(p) ? 'Video track locked. Footage added to Media.' : '',
         replaced && !next.beats.length
           ? 'No beats found. Use M to mark beats.'
           : replaced
@@ -492,7 +505,7 @@ export default function App() {
     const segs = p.segments.slice(),
       a = segs[i],
       b = segs[i + 1]
-    if (!a || !b || a.locked || b.locked || p.trackLocked) return
+    if (!a || !b || a.locked || b.locked || mainLocked(p)) return
     segs[i] = { ...a, end: t, visualKeyframes: retimeVisualKeyframes(a, a.start, t) }
     segs[i + 1] = {
       ...b,
@@ -555,7 +568,7 @@ export default function App() {
     } else edit({ ...p, beats })
   }
   function generate() {
-    if (p.trackLocked) {
+    if (mainLocked(p)) {
       say('Unlock the video track first.')
       return
     }
@@ -702,6 +715,13 @@ export default function App() {
     const frame = Math.floor(t * fps + 1e-6)
     return clock(Math.floor(frame / fps)) + ':' + String(frame % fps).padStart(2, '0')
   }
+  const draft = (r: (typeof recent)[number]) => (
+    <button key={r.id} onClick={() => void run('Opening draft…', async () => project(await restore(r.id)))}>
+      <FolderOpen />
+      <span>{r.name || 'Untitled edit'}</span>
+      {r.id === p.id ? <Check /> : <ChevronRight />}
+    </button>
+  )
   const upload = () =>
     document.querySelector<HTMLInputElement>('[aria-label="Import footage and music"]')?.click()
   return (
@@ -879,7 +899,7 @@ export default function App() {
                 !playing &&
                 selected &&
                 !selected.locked &&
-                (isLayer || !p.trackLocked) &&
+                (isLayer || !mainLocked(p)) &&
                 time >= selected.start &&
                 time < selected.end && (
                   <Placement segment={selected} time={time} clip={selectedClip} onChange={change} />
@@ -1126,7 +1146,7 @@ export default function App() {
                 <div className="filetools projectActions">
                   <button
                     className="soft"
-                    onClick={() => project({ ...p, id: uid(), name: p.name + ' copy' })}
+                    onClick={() => project({ ...p, id: uid(), upgradedFrom: undefined, name: p.name + ' copy' })}
                   >
                     <Copy />
                     Duplicate
@@ -1158,18 +1178,13 @@ export default function App() {
                 </p>
                 {draftFolder}
                 <Templates p={p} project={project} report={say} />
-                <div className="recent">
-                  {recent.map((r) => (
-                    <button
-                      key={r.id}
-                      onClick={() => void run('Opening draft…', async () => project(await restore(r.id)))}
-                    >
-                      <FolderOpen />
-                      <span>{r.name || 'Untitled edit'}</span>
-                      {r.id === p.id ? <Check /> : <ChevronRight />}
-                    </button>
-                  ))}
-                </div>
+                <div className="recent">{recent.filter((r) => !r.original).map(draft)}</div>
+                {recent.some((r) => r.original) && (
+                  <details className="recent originals">
+                    <summary>Originals from before the update</summary>
+                    {recent.filter((r) => r.original).map(draft)}
+                  </details>
+                )}
               </>
             )}
             {modal === 'help' && (

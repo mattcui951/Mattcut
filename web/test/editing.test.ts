@@ -4,6 +4,7 @@ import { arrange, patchShot, pasteShot, splitShot, timed, trimSource } from '../
 import { blank, type Project } from '../src/project'
 import { unpackProject } from '../src/portable'
 import type { Segment } from '../src/model'
+import { patchTrack } from '../src/tracks'
 import { resolveVisual } from '../src/render-composition'
 
 function example() {
@@ -50,7 +51,7 @@ test('independent layers keep absolute time, locked shots prevent timing shifts'
   b.locked = true
   assert.throws(() => arrange(p, [b]))
   assert.throws(() => patchShot(p, a, { end: 1 }))
-  assert.throws(() => splitShot({ ...p, trackLocked: true }, a, 1))
+  assert.throws(() => splitShot(patchTrack(p, 'main', { locked: true }), a, 1))
 })
 
 test('split and trims preserve the motion path on both sides of non-keyed cuts', () => {

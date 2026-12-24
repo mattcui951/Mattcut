@@ -1,9 +1,10 @@
+import type { TrackItem } from './model'
 import type { Project } from './project'
 import type { WrappedAudioBuffer } from 'mediabunny'
 
 export type Mix = { volume?: number; mute?: boolean; fadeIn?: number; fadeOut?: number }
 
-export type AudioItem = {
+export type AudioItem = TrackItem & {
   id: string
   name: string
   file: File

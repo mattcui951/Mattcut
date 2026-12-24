@@ -4,6 +4,7 @@ import { blank, loadMedia, loadSong, uid, type Project } from './project'
 import { decodeCameraAudio, mixdown } from './audio'
 import { packageProject, unpackProject } from './portable'
 import { splitShot } from './editing'
+import { newTrack } from './tracks'
 import { dismissExport, exportVideo } from './render'
 import './browser-check.css'
 
@@ -117,8 +118,10 @@ export default function BrowserCheck() {
       const beat = beats.find((b) => b.time >= 0.65 && b.time <= 1.4)
       if (!beat) throw Error('Could not find a cut point in the sample music.')
       const shot = { id: uid(), clipId: clip.id, start: 0, end: 2, offset: 0, locked: false }
+      const track = newTrack('caption')
       const project: Project = {
         ...blank(),
+        tracks: [...blank().tracks, track],
         duration: 2,
         fps: 24,
         clips: [clip, photo],
@@ -131,6 +134,7 @@ export default function BrowserCheck() {
             kind: 'caption',
             text: 'Teton Sunrise',
             position: 'top',
+            track: track.id,
             start: 0,
             end: beat.time,
             backplate: true,

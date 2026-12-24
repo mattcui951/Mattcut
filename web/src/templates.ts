@@ -2,6 +2,7 @@ import type { Segment, Visual } from './model'
 import { blank, type Media, type Project } from './project'
 import { assertEditable } from './editing'
 import type { TextCue } from './titles'
+import { newTrack } from './tracks'
 
 type Template = {
   id: string
@@ -91,6 +92,8 @@ export function createTemplate(
     return segment
   })
   const inset = template.inset
+  const insetTrack = newTrack('overlay')
+  const titleTrack = newTrack('title')
   const overlays: Segment[] = inset
     ? [
         {
@@ -100,6 +103,7 @@ export function createTemplate(
           clipId: clips[segments.length % clips.length].id,
           offset: 0,
           locked: false,
+          track: insetTrack.id,
         },
       ]
     : []
@@ -113,8 +117,18 @@ export function createTemplate(
     duration: start,
     segments,
     overlays,
+    tracks: [...project.tracks, ...(inset ? [insetTrack] : []), titleTrack],
     song: source.song ?? null,
-    texts: [{ id: `${project.id}:title`, kind: 'title', start: 0, end: segments[0].end, ...template.title }],
+    texts: [
+      {
+        id: `${project.id}:title`,
+        kind: 'title',
+        track: titleTrack.id,
+        start: 0,
+        end: segments[0].end,
+        ...template.title,
+      },
+    ],
   }
 }
 

@@ -26,6 +26,7 @@ import { Sequences } from './SequenceSwitcher'
 import { decodeAudioFile, decodeCameraAudio, type AudioItem } from './audio'
 import { MarkerMenu, type MarkerMenuHandle } from './MarkerMenu'
 import { defaultMarkerColor } from './markers'
+import { mainLocked, patchTrack } from './tracks'
 type LaneItem = { id: string; start: number; end: number; label: string; locked?: boolean; audio?: AudioItem }
 function Waveform({ item }: { item: AudioItem }) {
   const [path, setPath] = useState('')
@@ -170,7 +171,7 @@ export function Timeline({
     [0.25, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 1800].find((n) => len / n / zoom < 18) ?? 3600
   const overlay = selected && p.overlays?.includes(selected)
   const active = overlay ? selected : atTime(p.segments, time)
-  const locked = !overlay && p.trackLocked
+  const locked = !overlay && mainLocked(p)
   const lanes = useMemo(() => lanesFor(p), [p.segments, p.audio, p.texts, p.overlays, p.clips])
   const [dragged, dragTo] = useState<{ id: string; start: number } | null>(null)
   const aux =
@@ -409,10 +410,10 @@ export function Timeline({
             Video
             <button
               className="tracklock"
-              title={p.trackLocked ? 'Unlock video track' : 'Lock video track'}
-              onClick={() => edit({ ...p, trackLocked: !p.trackLocked })}
+              title={mainLocked(p) ? 'Unlock video track' : 'Lock video track'}
+              onClick={() => edit(patchTrack(p, 'main', { locked: !mainLocked(p) }))}
             >
-              {p.trackLocked ? <LockKeyhole size={14} /> : <LockKeyholeOpen size={14} />}
+              {mainLocked(p) ? <LockKeyhole size={14} /> : <LockKeyholeOpen size={14} />}
             </button>
           </div>
           <div>
@@ -523,7 +524,7 @@ export function Timeline({
                       className="stripframes"
                       style={{ backgroundImage: clip ? 'url("' + clip.thumb + '")' : 'none' }}
                     />
-                    {next && !p.trackLocked && !s.locked && !next.locked && (
+                    {next && !mainLocked(p) && !s.locked && !next.locked && (
                       <div className="handle" title="Drag to adjust cut" onPointerDown={(e) => trim(e, i)} />
                     )}
                   </div>

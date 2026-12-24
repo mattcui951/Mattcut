@@ -1,9 +1,11 @@
+import type { TrackItem } from './model'
+
 export const titleFonts = ['Sans', 'Serif', 'Mono'] as const
 export const titlePositions = ['top', 'middle', 'bottom'] as const
 export const titleAlignments = ['left', 'center', 'right'] as const
 export type CaptionView = 'original' | 'translated' | 'both'
 
-export type TextCue = {
+export type TextCue = TrackItem & {
   id: string
   start: number
   end: number

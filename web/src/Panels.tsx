@@ -29,6 +29,7 @@ import { CanvasFill } from './CanvasFill'
 import { AudioPanel } from './AudioPanel'
 import { VisualEditor, pipDefaults } from './visual'
 import type { Segment } from './model'
+import { mainLocked } from './tracks'
 
 function TransitionOptions() {
   return (
@@ -328,7 +329,7 @@ export function Inspector({
     clip = p.clips.find((c) => c.id === selected?.clipId)
   const opts = (v: Partial<Project['options']>) => edit({ ...p, options: { ...p.options, ...v } })
   const count = p.segments.filter((s) => s.locked).length
-  const readOnly = selected?.locked || (!isLayer && p.trackLocked)
+  const readOnly = selected?.locked || (!isLayer && mainLocked(p))
   return (
     <aside className="right panel">
       <header className="panelhead tabs edit-tabs">
@@ -374,11 +375,11 @@ export function Inspector({
                     {seconds(selected.end - selected.start)}
                   </small>
                 </div>
-                <button title="Duplicate shot" disabled={!!p.trackLocked && !isLayer} onClick={duplicate}>
+                <button title="Duplicate shot" disabled={mainLocked(p) && !isLayer} onClick={duplicate}>
                   <Copy />
                 </button>
                 <button
-                  disabled={!!p.trackLocked && !isLayer}
+                  disabled={mainLocked(p) && !isLayer}
                   title={selected.locked ? 'Unlock shot' : 'Lock shot'}
                   onClick={lock}
                 >
@@ -607,7 +608,7 @@ export function Inspector({
               className="primary"
               onClick={generate}
               disabled={
-                p.trackLocked ||
+                mainLocked(p) ||
                 !p.clips.length ||
                 !p.song ||
                 !p.beats.length ||

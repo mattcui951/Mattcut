@@ -1,0 +1,298 @@
+import { readFileSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import type { Page, TestInfo } from '@playwright/test'
+import { oldApp } from '../paths'
+import { test, expect, fixture, type Studio } from '../studio'
+
+type Json = Record<string, unknown>
+const shot = (id: string, clipId: string, start: number, end: number, more: Json = {}) =>
+  ({ id, clipId, start, end, offset: 0, locked: false, ...more })
+const text = (id: string, kind: string, start: number, end: number, more: Json = {}) => ({ id, kind, start, end, text: id + ' 文字', ...more })
+
+/** A project as the version before tracks could make it: things overlap within the overlays, the texts and the sound. */
+function oldProject() {
+  const files = ['clip.mp4', 'quad.png', 'brown.png', 'tone.wav'].map((name) => ({ name, data: readFileSync(fixture(name)) }))
+  const types: Record<string, string> = { mp4: 'video/mp4', png: 'image/png', wav: 'audio/wav' }
+  const common = {
+    ratio: '16:9', transition: 'dissolve', zoom: false, emphasis: 'all', beats: [], duration: 8,
+    options: { every: 4, strongOnly: false, minDuration: 0.2, maxDuration: 8, seed: 0 },
+  }
+  const pip = { fit: 'fit', scale: 0.5 }
+  const first = {
+    ...common, trackLocked: true, background: '#205880',
+    segments: [shot('s1', 'clip', 0, 3, { visual: { fit: 'fit', scale: 0.9 }, mix: { mute: true } }), shot('s2', 'quad', 3, 8)],
+    overlays: [
+      shot('o1', 'quad', 0.5, 4, { visual: { ...pip, x: -0.1, blendMode: 'multiply' } }),
+      shot('o2', 'brown', 1, 5, { visual: { ...pip, x: 0.1, y: 0.1, blendMode: 'screen', rotation: 20 } }),
+      shot('o3', 'clip', 2, 3, { visual: { ...pip, y: -0.1, blendMode: 'difference', opacity: 0.8 } }),
+      shot('o4', 'clip', 4.5, 7, { visual: { ...pip, x: 0.2 }, visualKeyframes: [{ time: 0, x: -0.2 }, { time: 2, x: 0.2 }] }),
+      shot('o5', 'quad', 0, 0.7, { visual: { ...pip, blendMode: 'soft-light' } }),
+      shot('o6', 'brown', 3.5, 6, { visual: { ...pip, scale: 0.3, blendMode: 'overlay' } }),
+    ],
+    texts: [
+      text('t1', 'title', 0, 4), text('t2', 'caption', 0.5, 3.5, { speaker: 'Mia' }), text('t3', 'title', 1, 5, { effect: 'glow', color: '#ffd34d' }),
+      text('t4', 'caption', 2, 6), text('t5', 'title', 5, 8, { position: 'bottom' }), text('t6', 'caption', 5.5, 7),
+    ],
+  }
+  const second = {
+    ...common, transition: 'cut', duration: 5,
+    segments: [shot('u1', 'brown', 0, 5)],
+    overlays: [shot('v1', 'clip', 0, 3, { visual: { ...pip, blendMode: 'lighten' } }), shot('v2', 'quad', 0, 5, { visual: { ...pip, x: 0.15, blendMode: 'darken' } })],
+    texts: [text('w1', 'caption', 0, 5), text('w2', 'title', 0, 5, { position: 'bottom' })],
+  }
+  const sound = [
+    { id: 'a1', name: 'clip.mp4 audio', index: 0, start: 0.2, end: 3, offset: 0.1, loopDuration: 3, sourceDuration: 3, speed: 1.25, mix: { volume: 0.8, fadeIn: 0.5 } },
+    { id: 'a2', name: 'tone.wav', index: 3, start: 1, end: 2.5, offset: 0, mix: { volume: 0.5, fadeOut: 0.3 } },
+    { id: 'a3', name: 'clip.mp4 audio', index: 0, start: 2, end: 7, offset: 1, loopDuration: 3, sourceDuration: 3 },
+  ]
+  const manifest = new TextEncoder().encode(JSON.stringify({
+    formatVersion: 2, scene: { ...first, name: 'Old edit' }, song: null, audio: sound,
+    clips: [['clip', 0], ['quad', 1], ['brown', 2]].map(([id, index]) => ({ id, index, name: files[index as number].name })),
+    activeSequence: { id: 'one', name: 'First cut', playhead: 0, index: 0 },
+    sequences: [{ id: 'two', name: 'Second cut', playhead: 0, scene: second, song: null, audio: [{ ...sound[1], id: 'b1' }, { ...sound[2], id: 'b2', end: 5 }] }],
+    files: files.map(({ name, data }) => ({ name, size: data.length, type: types[name.split('.')[1]] })),
+  }))
+  const size = Buffer.alloc(4)
+  size.writeUInt32BE(manifest.length)
+  return Buffer.concat([Buffer.from('MattCut1'), size, manifest, ...files.map(({ data }) => data)])
+}
+/** The same file without its version number, as version 1 was. */
+function asVersion1(file: Buffer) {
+  const length = file.readUInt32BE(8)
+  const { formatVersion, ...manifest } = JSON.parse(file.subarray(12, 12 + length).toString())
+  expect(formatVersion).toBe(2)
+  const data = Buffer.from(JSON.stringify(manifest)), size = Buffer.alloc(4)
+  size.writeUInt32BE(data.length)
+  return Buffer.concat([file.subarray(0, 8), size, data, file.subarray(12 + length)])
+}
+
+async function openFile(s: Studio, info: TestInfo, name: string, data: Buffer) {
+  const path = info.outputPath(name)
+  writeFileSync(path, data)
+  await s.click('Projects')
+  await s.page.getByLabel('Open MattCut project').setInputFiles(path)
+  await s.idle()
+  await expect(s.page.locator('.projectname')).toHaveText('Old edit')
+  await s.saved()
+}
+async function timeline(s: Studio, name: string) {
+  await s.page.locator('.sequence-trigger').click()
+  await s.page.locator('.sequence-options').getByRole('button', { name }).click()
+  await expect(s.page.locator('.sequence-trigger')).toHaveText(name)
+}
+const cuts = { 'First cut': [0.6, 2.1, 3.06, 4.7, 5.8], 'Second cut': [0.3, 1.2, 2.5, 3.4, 4.6] }
+type Look = { pixels: Buffer[]; sound: Buffer }
+
+/** The preview at five times and the mixed sound of both timelines. */
+async function look(s: Studio) {
+  const all: Record<string, Look> = {}
+  for (const [name, times] of Object.entries(cuts)) {
+    await timeline(s, name)
+    const pixels: Buffer[] = []
+    for (const time of times) {
+      await s.page.keyboard.press('Home')
+      for (let i = 0; i < Math.floor(time * 6); i++) await s.page.keyboard.press('Alt+ArrowRight')
+      for (let i = 0; i < Math.round((time * 30) % 5); i++) await s.page.keyboard.press('ArrowRight')
+      await s.picture()
+      pixels.push(Buffer.from(await s.canvas.evaluate((canvas: HTMLCanvasElement) => {
+        const copy = new OffscreenCanvas(canvas.width, canvas.height).getContext('2d', { willReadFrequently: true })!
+        copy.drawImage(canvas, 0, 0)
+        const { data } = copy.getImageData(0, 0, canvas.width, canvas.height)
+        let text = ''
+        for (let i = 0; i < data.length; i += 8192) text += String.fromCharCode(...data.subarray(i, i + 8192))
+        return btoa(text)
+      }), 'base64'))
+    }
+    await s.click('Export')
+    const { path } = await s.download(() => s.click('Save audio as WAV'))
+    await s.page.keyboard.press('Escape')
+    all[name] = { pixels, sound: readFileSync(path) }
+  }
+  await timeline(s, 'First cut')
+  return all
+}
+const worst = { mean: 0, far: 0, samples: 0 }
+function same(actual: Record<string, Look>, expected: Record<string, Look>, what: string) {
+  for (const [name, { pixels, sound }] of Object.entries(expected)) {
+    pixels.forEach((a, index) => {
+      const b = actual[name].pixels[index]
+      expect(b.length).toBe(a.length)
+      const sums = [0, 0, 0]
+      let far = 0
+      for (let i = 0; i < a.length; i += 4) {
+        const steps = [0, 1, 2].map((channel) => Math.abs(a[i + channel] - b[i + channel]))
+        steps.forEach((step, channel) => { sums[channel] += step })
+        if (Math.max(...steps) > 16) far++
+      }
+      const mean = Math.max(...sums) / (a.length / 4), share = far / (a.length / 4)
+      worst.mean = Math.max(worst.mean, mean)
+      worst.far = Math.max(worst.far, share)
+      expect(mean <= 2 && share <= 0.01, `${what}, ${name}, picture ${index + 1}: mean ${mean}, far ${share}`).toBe(true)
+    })
+    expect(sound.length).toBeGreaterThan(400_000)
+    const other = actual[name].sound
+    expect(other.length).toBe(sound.length)
+    let steps = 0, differing = 0
+    for (let i = 44; i < sound.length; i += 2) {
+      const step = Math.abs(sound.readInt16LE(i) - other.readInt16LE(i))
+      if (step) differing++
+      steps = Math.max(steps, step)
+    }
+    // Chromium adds overlapping sounds in no fixed order, so two renders of one project may round a few samples differently.
+    expect(steps <= 1 && differing < 20, `${what}, ${name}: ${differing} samples differ, by up to ${steps}`).toBe(true)
+    worst.samples = Math.max(worst.samples, differing)
+  }
+}
+/** Everything a stored draft holds, with a checksum of each file. */
+const record = (page: Page, id: string) =>
+  page.evaluate(async (wanted) => {
+    const db = await new Promise<IDBDatabase>((ok) => {
+      const request = indexedDB.open('mattcut-studio', 1)
+      request.onsuccess = () => ok(request.result)
+    })
+    const value = await new Promise<unknown>((ok) => {
+      const request = db.transaction('projects').objectStore('projects').get(wanted)
+      request.onsuccess = () => ok(request.result)
+    })
+    db.close()
+    const describe = async (part: unknown): Promise<unknown> => {
+      if (part instanceof Blob) {
+        const hash = await crypto.subtle.digest('SHA-256', await part.arrayBuffer())
+        return [(part as File).name, part.type, part.size, (part as File).lastModified, ...new Uint8Array(hash)]
+      }
+      if (Array.isArray(part)) return Promise.all(part.map(describe))
+      if (part && typeof part === 'object')
+        return Object.fromEntries(await Promise.all(Object.entries(part).map(async ([key, inner]) => [key, await describe(inner)])))
+      return part === undefined ? 'undefined' : part
+    }
+    return JSON.stringify(await describe(value))
+  }, id)
+
+/** Until the returned function is called, the page gets the build from before tracks, on the same storage. */
+async function serveOldApp(page: Page) {
+  const handler = (route: import('@playwright/test').Route) => {
+    const name = new URL(route.request().url()).pathname.replace(/^\/mattcut\//, '')
+    return route.fulfill({ path: join(oldApp, name || 'index.html') })
+  }
+  await page.route(/\/mattcut\/(assets\/.*)?$/, handler)
+  return () => page.unroute(/\/mattcut\/(assets\/.*)?$/, handler)
+}
+
+test('[UPG-01] an old draft with several timelines opens as a copy that looks and sounds the same, and stays as it was', async ({ studio: s, page }, info) => {
+  test.setTimeout(240_000)
+  const serveNewApp = await serveOldApp(page)
+  await s.open()
+  await openFile(s, info, 'made.mattcut', oldProject())
+  const before = await look(s)
+  same(await look(s), before, 'the old version with itself')
+  const file = readFileSync((await s.download(() => page.keyboard.press('Control+s'))).path)
+  await s.saved()
+  await page.waitForTimeout(500)
+  const old = await s.draft()
+  expect([old.formatVersion, old.tracks, old.trackLocked]).toEqual([undefined, undefined, true])
+  const stored = await record(page, old.id)
+
+  await serveNewApp()
+  await s.open()
+  await expect(page.locator('.projectname')).toHaveText('Old edit')
+  const copy = await s.draft()
+  expect([copy.formatVersion, copy.upgradedFrom, copy.id === old.id, copy.magnet]).toEqual([3, old.id, false, true])
+  expect(copy.follow).toEqual({ text: false, audio: false, overlay: false })
+  expect(copy.tracks.find((t: Json) => t.id === 'main').locked).toBe(true)
+  same(await look(s), before, 'draft')
+
+  await page.getByLabel('Canvas aspect ratio').selectOption('1:1')
+  await s.expectDraft((d) => d.ratio, '1:1')
+  expect(await record(page, old.id), 'the old record after opening, editing and saving').toBe(stored)
+
+  await page.reload()
+  await s.idle()
+  await expect(page.getByLabel('Canvas aspect ratio')).toHaveValue('1:1')
+  await s.click('Projects')
+  const list = page.locator('.recent:not(details)'), originals = page.locator('details.recent')
+  await expect(list.getByRole('button', { name: 'Old edit' })).toHaveCount(1)
+  await expect(originals.locator('summary')).toHaveText('Originals from before the update')
+  await expect(originals).not.toHaveAttribute('open')
+  await originals.locator('summary').click()
+  await originals.getByRole('button', { name: 'Old edit' }).click()
+  await s.idle()
+  await expect(page.getByLabel('Canvas aspect ratio')).toHaveValue('16:9')
+  await s.saved()
+  const again = await s.draft()
+  expect([again.upgradedFrom, [copy.id, old.id].includes(again.id)]).toEqual([old.id, false])
+  same(await look(s), before, 'original opened again')
+  expect(await record(page, old.id), 'the old record after opening it again').toBe(stored)
+
+  for (const [name, data] of [['version 1', asVersion1(file)], ['version 2', file]] as const) {
+    await openFile(s, info, name + '.mattcut', data)
+    expect((await s.draft()).upgradedFrom).toBeUndefined()
+    same(await look(s), before, name + ' file')
+  }
+  console.log(`upgrade parity: worst mean ${worst.mean}, worst share far off ${worst.far}, most samples one step off ${worst.samples}`)
+})
+
+/** Changes stored drafts directly, as another version or browser would have written them. */
+const rewrite = (page: Page, change: string) =>
+  page.evaluate(async (code) => {
+    const db = await new Promise<IDBDatabase>((ok) => {
+      const request = indexedDB.open('mattcut-studio', 1)
+      request.onsuccess = () => ok(request.result)
+    })
+    const store = db.transaction('projects', 'readwrite').objectStore('projects')
+    const all = await new Promise<Json[]>((ok) => { store.getAll().onsuccess = (e) => ok((e.target as IDBRequest).result) })
+    const next = new Function('all', code)(all.sort((a, b) => (b.updated as number) - (a.updated as number)))
+    await new Promise((ok) => { store.put(next).onsuccess = ok })
+    db.close()
+  }, change)
+
+test('[UPG-02] an old draft kept as one packed file is upgraded in the same way', async ({ studio: s, page }, info) => {
+  test.slow()
+  // This browser refuses files in its database, so drafts are packed.
+  await page.addInitScript(() => {
+    const put = IDBObjectStore.prototype.put
+    IDBObjectStore.prototype.put = function (value, ...key) {
+      if (!('packed' in value) && value.clips?.some((c: { file?: File }) => c.file)) throw new DOMException('No files here', 'DataCloneError')
+      return put.call(this, value, ...key)
+    }
+  })
+  const serveNewApp = await serveOldApp(page)
+  await s.open()
+  await openFile(s, info, 'made.mattcut', oldProject())
+  const old = await s.draft()
+  expect(Object.keys(old).sort()).toEqual(['id', 'name', 'packed', 'updated'])
+  const stored = await record(page, old.id)
+  await serveNewApp()
+  await s.open()
+  const copy = await s.draft()
+  expect([copy.name, copy.formatVersion, copy.upgradedFrom, copy.id === old.id, 'packed' in copy]).toEqual(['Old edit', 3, old.id, false, true])
+  await page.reload()
+  await s.idle()
+  await s.saved()
+  expect((await s.draft()).id, 'the copy opens as itself').toBe(copy.id)
+  expect(await record(page, old.id)).toBe(stored)
+  await s.click('Projects')
+  await expect(page.locator('details.recent').getByRole('button', { name: 'Old edit', includeHidden: true })).toHaveCount(1)
+})
+
+test('[UPG-03] a draft of a newer version asks for an update', async ({ studio: s, page }) => {
+  await s.start('quad.png')
+  await rewrite(page, 'return { ...all[0], formatVersion: 4, updated: Date.now() + 1000 }')
+  await page.reload()
+  await expect(s.notice).toContainText('This project was saved by a newer version of MattCut. Update MattCut to open it.')
+})
+
+test('[UPG-04] without room for the copy the original stays and a notice says so', async ({ studio: s, page }) => {
+  await s.start('quad.png')
+  await rewrite(page, 'const { formatVersion, tracks, magnet, follow, ...old } = all[0]; return { ...old, name: "Before", updated: Date.now() + 1000 }')
+  await page.addInitScript(() => {
+    const put = IDBObjectStore.prototype.put
+    IDBObjectStore.prototype.put = function (value, ...key) {
+      if (value.upgradedFrom) throw new DOMException('Full', 'QuotaExceededError')
+      return put.call(this, value, ...key)
+    }
+  })
+  await page.reload()
+  await expect(s.notice).toContainText('There is not enough free space to keep the original of this project. Your changes are not saved. Free some space, or save the project as a file.')
+  await expect(page.locator('.saved')).toHaveText('Unsaved · check storage')
+  expect((await s.draft('Before')).tracks).toBeUndefined()
+})

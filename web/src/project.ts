@@ -1,7 +1,8 @@
-import type { Analysis, Clip, CutOptions, Scene, Segment } from './model'
+import type { Analysis, Clip, CutOptions, Follow, Scene, Segment, Track } from './model'
 import { analyzeInWorker, planCuts } from './beats'
 import type { AudioItem, Mix } from './audio'
-import { packageProject, unpackProject } from './portable'
+import { formatVersion, newerVersion, packageProject, unpackProject } from './portable'
+import { mainTrack, upgradeTimeline, type OldTimeline } from './tracks'
 import { mediaForStorage, restoreMedia } from './links'
 
 export type Media = Clip & {
@@ -18,7 +19,10 @@ export type TimelineData = Omit<Scene, 'clips'> & {
   markerDetails?: { time: number; name: string; color: string }[]
   stillSeconds?: number
   frameStep?: number
-  trackLocked?: boolean
+  tracks: Track[]
+  /** The main track closes its gaps. */
+  magnet: boolean
+  follow: Follow
   song: Song | null
   options: CutOptions
   emphasis: 'all' | 'strong' | 'bass' | 'sections'
@@ -27,6 +31,8 @@ export type SequenceInfo = { id: string; name: string; playhead: number }
 export type Sequence = SequenceInfo & { timeline: TimelineData }
 export type Project = TimelineData & {
   id: string
+  /** The draft from before the update that this project was made from. */
+  upgradedFrom?: string
   name: string
   clips: Media[]
   activeSequence?: SequenceInfo & { index: number }
@@ -49,6 +55,9 @@ export const blank = (): Project => ({
   transition: 'cut',
   zoom: false,
   emphasis: 'all',
+  tracks: [mainTrack()],
+  magnet: true,
+  follow: { text: true, audio: true, overlay: true },
   options: { every: 4, strongOnly: false, minDuration: 0.2, maxDuration: 8, seed: 0 },
 })
 export function atTime(segments: Segment[], time: number) {
@@ -221,7 +230,9 @@ type Saved = Omit<Project, 'song' | 'otherSequences'> & {
   song: SavedSong | null
   otherSequences?: SavedSequence[]
   updated: number
+  formatVersion?: number
 }
+type DraftInfo = Pick<Saved, 'id' | 'name' | 'updated' | 'upgradedFrom'>
 function saveSong(song: Song | null): SavedSong | null {
   return song && { file: song.file, name: song.name, analysis: song.analysis }
 }
@@ -267,13 +278,14 @@ export function saveProject(p: Project): Promise<void> {
   saves.set(p.id, job)
   return job
 }
-type BinaryDraft = { id: string; name: string; updated: number; packed: ArrayBuffer }
+type BinaryDraft = DraftInfo & { formatVersion?: number; packed: ArrayBuffer }
 async function writeProject(p: Project) {
   const base = await db()
   const record: Saved = {
     ...p,
     clips: p.clips.map(mediaForStorage),
     updated: Date.now(),
+    formatVersion,
     song: saveSong(p.song),
     otherSequences: p.otherSequences?.map(({ timeline, ...info }) => ({
       ...info,
@@ -301,25 +313,29 @@ async function writeProject(p: Project) {
     }
   }
   const packed = await (await packageProject(p)).arrayBuffer()
-  await put({ id: p.id, name: p.name, updated: record.updated, packed })
+  const { id, name, updated, upgradedFrom } = record
+  await put({ id, name, updated, upgradedFrom, formatVersion, packed })
   binaryOnly = true
 }
 export async function projects() {
   await Promise.allSettled(saves.values())
   const base = await db()
-  return new Promise<{ id: string; name: string; updated: number }[]>((ok, bad) => {
+  const drafts = await new Promise<DraftInfo[]>((ok, bad) => {
     const req = base.transaction('projects').objectStore('projects').index('recent').openCursor(null, 'prev')
-    const items: { id: string; name: string; updated: number }[] = []
+    const items: DraftInfo[] = []
     req.onsuccess = () => {
       const c = req.result
       if (!c) return ok(items)
-      const { id, name, updated } = c.value
-      items.push({ id, name, updated })
+      const { id, name, updated, upgradedFrom } = c.value
+      items.push({ id, name, updated, upgradedFrom })
       c.continue()
     }
     req.onerror = () => bad(req.error)
   })
+  const originals = new Set(drafts.map(({ upgradedFrom }) => upgradedFrom))
+  return drafts.map((draft) => ({ ...draft, original: originals.has(draft.id) }))
 }
+/** A draft from before the update opens as an upgraded copy. Its own record is never written again. */
 export async function restore(id: string): Promise<Project> {
   const base = await db()
   const p = await new Promise<Saved | BinaryDraft | undefined>((ok, bad) => {
@@ -328,8 +344,11 @@ export async function restore(id: string): Promise<Project> {
     req.onerror = () => bad(req.error)
   })
   if (!p) throw Error('That local project is unavailable.')
+  if ((p.formatVersion ?? 0) > formatVersion) throw Error(newerVersion)
+  const old = !p.formatVersion
+  const origin = old ? { id: uid(), upgradedFrom: id } : { id, upgradedFrom: p.upgradedFrom }
   if ('packed' in p) {
-    return { ...(await unpackProject(new Blob([p.packed]))), id }
+    return { ...(await unpackProject(new Blob([p.packed]))), ...origin }
   }
   const buffers = new Map<File | undefined, Promise<AudioBuffer>>()
   async function restoreSong(song: SavedSong | null): Promise<Song | null> {
@@ -341,19 +360,21 @@ export async function restore(id: string): Promise<Project> {
     }
     return { ...song, buffer: await buffer }
   }
-  const { updated, ...record } = p
+  const { updated, formatVersion: _version, ...record } = p
+  const current = <T extends TimelineData>(timeline: T): T =>
+    old ? (upgradeTimeline(timeline as OldTimeline) as T) : timeline
   const song = await restoreSong(record.song)
   const otherSequences =
     record.otherSequences &&
     (await Promise.all(
       record.otherSequences.map(async ({ timeline, ...info }) => ({
         ...info,
-        timeline: { ...timeline, song: await restoreSong(timeline.song) },
+        timeline: current({ ...timeline, song: await restoreSong(timeline.song) }),
       })),
     ))
   return {
-    ...record,
-    song,
+    ...current({ ...record, song }),
+    ...origin,
     otherSequences,
     clips: await Promise.all(
       record.clips.map((c) =>

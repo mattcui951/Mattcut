@@ -104,7 +104,7 @@ test('[TL-08][TL-09][TL-10][TL-11] zoom controls widen the timeline and Fit rest
 
 test('[TL-12] the video track lock stops cuts and shot edits', async ({ studio: s, page }) => {
   await s.start('clip.mp4', 'quad.png')
-  await s.edits((d) => d.trackLocked, () => page.getByTitle('Lock video track').click(), true)
+  await s.edits((d) => !!d.tracks[0].locked, () => page.getByTitle('Lock video track').click(), true)
   await s.seek(1)
   await expect(page.getByTitle('Split at playhead (B)')).toBeDisabled()
   await expect(page.locator('.handle')).toHaveCount(0)

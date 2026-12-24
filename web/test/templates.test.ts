@@ -3,6 +3,7 @@ import { test } from 'node:test'
 import { patchShot } from '../src/editing'
 import { blank, type Media } from '../src/project'
 import { Composition, visualDefaults, visualGeometry } from '../src/render-composition'
+import { patchTrack } from '../src/tracks'
 import { createTemplate, replaceTemplateSlot, templateDuration, templates, templateSlots } from '../src/templates'
 
 const original: Media = {
@@ -64,7 +65,7 @@ test('overlay replacement preserves placement and respects locked shots and the 
   const recipe = templates.find((item) => item.id === 'two-views')!
   const draft = createTemplate(recipe, { clips: [original] })
   const inset = draft.overlays![0]
-  const locked = { ...draft, trackLocked: true }
+  const locked = patchTrack(draft, 'main', { locked: true })
   assert.throws(() => replaceTemplateSlot(locked, draft.segments[0].id, replacement), /Unlock/)
   assert.throws(() => replaceTemplateSlot(draft, 'missing', replacement), /no longer on the timeline/)
   const replaced = replaceTemplateSlot(locked, inset.id, replacement)

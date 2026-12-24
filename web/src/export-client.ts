@@ -8,11 +8,11 @@ const cancelLimit = 800
 
 /** The parts of a project that drawing needs, without what cannot be sent to a worker. */
 export function exportScene(scene: Scene): Scene {
-  const { overlays, background, canvasFill, fps, texts, segments, beats, transition, zoom, duration, ratio } = scene
+  const { overlays, background, canvasFill, fps, texts, tracks, segments, beats, transition, zoom, duration, ratio } = scene
   const clips = scene.clips.map(({ id, name, kind, duration, url, width, height }) => ({
     id, name, kind, duration, url: new URL(url, document.baseURI).href, thumb: '', width, height,
   }))
-  return { overlays, background, canvasFill, fps, texts, clips, segments, beats, transition, zoom, duration, ratio }
+  return { overlays, background, canvasFill, fps, texts, tracks, clips, segments, beats, transition, zoom, duration, ratio }
 }
 
 const startWorker = () => new Worker(new URL('./export-worker.ts', import.meta.url), { type: 'module' })

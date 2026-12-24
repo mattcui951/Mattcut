@@ -997,6 +997,13 @@ footer button {
   flex: 1;
   text-align: left;
 }
+.originals summary {
+  padding: 12px 0;
+  border-top: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 12px;
+  cursor: pointer;
+}
 .keys > div {
   font-size: 12px;
   line-height: 2.5;

@@ -82,7 +82,15 @@ export type Clip = {
 }
 export const transitions = ['cut', 'dissolve', 'flash', 'dip', 'wipe-left', 'wipe-right'] as const
 export type Transition = (typeof transitions)[number]
-export type Segment = {
+export const trackKinds = ['main', 'overlay', 'title', 'caption', 'audio'] as const
+export type TrackKind = (typeof trackKinds)[number]
+/** `hidden` stops drawing and `muted` stops sound. */
+export type Track = { id: string; kind: TrackKind; hidden?: boolean; muted?: boolean; locked?: boolean }
+/** Which items move with the shots of the main track. */
+export type Follow = { text: boolean; audio: boolean; overlay: boolean }
+/** What an item on any track can have. Shots on the main track have no `track`. */
+export type TrackItem = { track?: string; group?: string; disabled?: boolean; locked?: boolean }
+export type Segment = TrackItem & {
   visual?: Visual
   visualKeyframes?: VisualKeyframe[]
   speed?: number
@@ -104,6 +112,8 @@ export type CutOptions = {
   seed: number
 }
 export type Scene = {
+  /** One main track. The others run from bottom to top within their kind, and sound from the top row down. */
+  tracks?: Track[]
   overlays?: Segment[]
   background?: string
   canvasFill?: CanvasFillSettings

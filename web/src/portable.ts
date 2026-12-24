@@ -11,13 +11,25 @@ import {
   type TimelineData,
 } from './project'
 import { timed } from './editing'
-import { transitions, visualChannels, blendModes, canvasPatterns, canvasImageLimit, resolutions } from './model'
+import {
+  transitions,
+  visualChannels,
+  blendModes,
+  canvasPatterns,
+  canvasImageLimit,
+  resolutions,
+  trackKinds,
+  type TrackKind,
+} from './model'
 import { currentSequence, sequenceNameLimit, timelineData, withSequenceTime } from './sequences'
 import { titleAlignments, titleFonts, titlePositions } from './titles'
+import { tolerance, upgradeTimeline } from './tracks'
 
 const magic = 'MattCut1'
-// Files without a number are version 1.
-const formatVersion = 2
+// Files without a number are version 1. Version 3 has tracks.
+export const formatVersion = 3
+export const newerVersion =
+  'This project was saved by a newer version of MattCut. Update MattCut to open it.'
 const encoder = new TextEncoder(),
   decoder = new TextDecoder()
 type Entry = { name: string; size: number; type: string }
@@ -60,7 +72,42 @@ function validateMix(mix?: Mix) {
   check(mix.mute === undefined || typeof mix.mute === 'boolean')
 }
 
-function validateTimeline({ scene, audio }: PackedTimeline, clips: Set<string>) {
+function validateTracks({ scene, audio }: Pick<PackedTimeline, 'scene' | 'audio'>) {
+  const { tracks, magnet, follow } = scene
+  const flags = (...values: unknown[]) =>
+    values.every((value) => value === undefined || typeof value === 'boolean')
+  check(typeof magnet === 'boolean')
+  check(
+    object(follow) && [follow.text, follow.audio, follow.overlay].every((value) => typeof value === 'boolean'),
+  )
+  check(Array.isArray(tracks))
+  const kinds = new Map<string, TrackKind>()
+  for (const track of tracks) {
+    check(object(track) && typeof track.id === 'string' && track.id.length > 0 && !kinds.has(track.id))
+    check(trackKinds.includes(track.kind) && (track.kind === 'main') === (track.id === 'main'))
+    check(flags(track.hidden, track.muted, track.locked))
+    kinds.set(track.id, track.kind)
+  }
+  check(kinds.has('main'))
+  const items = [
+    ...(scene.overlays ?? []).map((item) => ({ item, kind: 'overlay' })),
+    ...(scene.texts ?? []).map((item) => ({ item, kind: item.kind })),
+    ...audio.map((item) => ({ item, kind: 'audio' })),
+  ].sort((a, b) => a.item.start - b.item.start)
+  const ends = new Map<string, number>()
+  for (const { item, kind } of items) {
+    const track = item.track ?? ''
+    check(kinds.get(track) === kind && item.start >= (ends.get(track) ?? 0) - tolerance)
+    ends.set(track, item.end)
+  }
+  for (const item of [...scene.segments, ...items.map(({ item }) => item)]) {
+    check(flags(item.disabled, item.locked))
+    check(item.group === undefined || (typeof item.group === 'string' && item.group.length > 0))
+  }
+  check(scene.segments.every((shot) => shot.track === undefined))
+}
+
+function validateTimeline({ scene, audio }: PackedTimeline, clips: Set<string>, version: number) {
   check(
     object(scene) &&
       ['16:9', '9:16', '1:1'].includes(scene.ratio) &&
@@ -69,8 +116,7 @@ function validateTimeline({ scene, audio }: PackedTimeline, clips: Set<string>) 
       transitions.includes(scene.transition) &&
       typeof scene.zoom === 'boolean' &&
       ['all', 'strong', 'bass', 'sections'].includes(scene.emphasis) &&
-      (scene.background === undefined || typeof scene.background === 'string') &&
-      (scene.trackLocked === undefined || typeof scene.trackLocked === 'boolean'),
+      (scene.background === undefined || typeof scene.background === 'string'),
   )
   check(
     object(scene.options) &&
@@ -234,9 +280,15 @@ function validateTimeline({ scene, audio }: PackedTimeline, clips: Set<string>) 
     )
     validateMix(track.mix)
   }
+  if (version > 2) validateTracks({ scene, audio })
+  else {
+    const { trackLocked } = scene as { trackLocked?: unknown }
+    check(trackLocked === undefined || typeof trackLocked === 'boolean')
+  }
+  const gaps = version > 2 && !scene.magnet
   let end = 0
   for (const shot of scene.segments) {
-    check(Math.abs(shot.start - end) < 0.0001)
+    check(gaps ? shot.start >= end - tolerance : Math.abs(shot.start - end) < tolerance)
     end = shot.end
   }
 }
@@ -330,7 +382,7 @@ export async function unpackProject(file: Blob): Promise<Project> {
   const version = data.formatVersion === undefined ? 1 : data.formatVersion
   check(Number.isInteger(version) && version > 0)
   if (version > formatVersion)
-    throw Error('This project was saved by a newer version of MattCut. Update MattCut to open it.')
+    throw Error(newerVersion)
   let cursor = 12 + len
   check(
     Array.isArray(data.files) &&
@@ -391,7 +443,7 @@ export async function unpackProject(file: Blob): Promise<Project> {
     }
   }
   for (const sequence of [data, ...inactive]) {
-    validateTimeline(sequence, ids)
+    validateTimeline(sequence, ids, version)
     if (sequence.song !== null) source(sequence.song)
     for (const track of sequence.audio) source(track.index)
   }
@@ -409,9 +461,8 @@ export async function unpackProject(file: Blob): Promise<Project> {
       songs.set(song, soundtrack)
     }
     const tracks = audio.map(({ index, ...track }) => ({ ...track, file: source(index) }))
-    return timelineData(
-      timed({ ...base, ...scene, song: soundtrack ? await soundtrack : null, audio: tracks }),
-    )
+    const timeline = timed({ ...base, ...scene, song: soundtrack ? await soundtrack : null, audio: tracks })
+    return timelineData(version > 2 ? timeline : upgradeTimeline(timeline))
   }
   const clips: Media[] = []
   try {

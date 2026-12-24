@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { fixtures, results } from './paths'
+import { fixtures, oldApp, root, results } from './paths'
 
 const ffmpeg = (...args: string[]) => execFileSync('ffmpeg', ['-v', 'error', '-y', ...args], { cwd: fixtures })
 
@@ -19,9 +19,24 @@ const clip = [
   '-c:a', 'aac', '-ar', '48000', '-movflags', '+faststart', '-shortest',
 ]
 
+/** Builds the last version before tracks, whose drafts and files the new version has to open unchanged. */
+function buildOldApp() {
+  if (existsSync(join(oldApp, 'index.html'))) return
+  const source = join(fixtures, 'old-source')
+  rmSync(source, { recursive: true, force: true })
+  mkdirSync(source, { recursive: true })
+  execFileSync('git', ['archive', '--format=tar', '-o', join(source, 'web.tar'), '8324854', 'web'], { cwd: root })
+  execFileSync('tar', ['-xf', 'web.tar'], { cwd: source })
+  symlinkSync(join(root, 'web/node_modules'), join(source, 'web/node_modules'), 'junction')
+  execFileSync(process.execPath, [join(root, 'web/node_modules/vite/bin/vite.js'), 'build', '--logLevel', 'error', '--emptyOutDir', '--outDir', oldApp],
+    { cwd: join(source, 'web'), stdio: 'inherit' })
+}
+
 export default function setup() {
   if (!process.env.E2E_RUN) rmSync(join(results, 'controls'), { recursive: true, force: true })
   mkdirSync(join(results, 'controls'), { recursive: true })
+  mkdirSync(fixtures, { recursive: true })
+  buildOldApp()
   if (existsSync(join(fixtures, done))) return
   mkdirSync(join(fixtures, 'folder', 'nested'), { recursive: true })
   mkdirSync(join(fixtures, 'folder', '.hidden'), { recursive: true })

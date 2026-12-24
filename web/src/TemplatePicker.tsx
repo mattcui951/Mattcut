@@ -3,6 +3,7 @@ import { useId, useLayoutEffect, useRef, useState } from 'react'
 import { demo, loadMedia, seconds, type Project } from './project'
 import { currentSequence } from './sequences'
 import { createTemplate, replaceTemplateSlot, templateDuration, templates, templateSlots } from './templates'
+import { mainLocked } from './tracks'
 import './templates.css'
 
 type Props = { p: Project; report: (message: string) => void }
@@ -178,7 +179,7 @@ export function Slots({ p, edit, report, frame }: SlotProps) {
               )}
               <button
                 type="button"
-                disabled={!!pending || segment.locked || (p.trackLocked && p.segments.includes(segment))}
+                disabled={!!pending || segment.locked || (mainLocked(p) && p.segments.includes(segment))}
                 aria-label={`Replace ${label}`}
                 onClick={() => {
                   target.current = segment.id

@@ -10,6 +10,7 @@ import {
   type VisualChannel,
   type VisualKeyframe,
 } from './model'
+import { byTrack } from './tracks'
 
 export type Layer = { clip: Clip; segment: Segment; time: number; visual: Required<Visual> }
 type Shot = Pick<Layer, 'clip' | 'segment'>
@@ -163,6 +164,7 @@ async function readBackdrop(src: string): Promise<Picture> {
 export class Composition {
   readonly shots: Shot[]
   readonly overlays: Shot[]
+  private readonly texts: Frame['texts']
   readonly backdrop?: BackdropImage
   private readonly beats: Beat[]
 
@@ -178,7 +180,8 @@ export class Composition {
         return clip && segment.end > segment.start ? [{ clip, segment }] : []
       })
     this.shots = resolve(scene.segments).sort((a, b) => a.segment.start - b.segment.start)
-    this.overlays = resolve(scene.overlays ?? [])
+    this.overlays = resolve(byTrack(scene.overlays ?? [], scene.tracks))
+    this.texts = byTrack(scene.texts ?? [], scene.tracks)
     this.beats = [...scene.beats].sort((a, b) => a.time - b.time)
   }
 
@@ -237,7 +240,7 @@ export class Composition {
       background: this.scene.background || BACKGROUND,
       canvasFill: this.scene.canvasFill,
       backgroundPicture: this.backdrop?.picture,
-      texts: this.scene.texts ?? [],
+      texts: this.texts,
       time,
     }
   }
