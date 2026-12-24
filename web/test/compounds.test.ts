@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { duplicateItems, copyItems, pasteItems } from '../src/clipboard'
-import { checkDepth, followCompound, footage, opened, outside, usedClips } from '../src/compounds'
+import { checkDepth, followCompound, footage, makeCompound, opened, outside, shownClips } from '../src/compounds'
 import { patchShot, timed, withEnds } from '../src/editing'
 import { moveCut, splitItem, trimEdge, trimTo } from '../src/items'
 import type { Clip, Segment, Track } from '../src/model'
@@ -10,6 +10,7 @@ import { blank, emptyAnalysis, recut, type Media, type Project, type Sequence, t
 import {
   currentSequence, deleteSequence, duplicateSequence, renameSequence, sequenceList, switchSequence, timelineData, usesClipInOtherSequence,
 } from '../src/sequences'
+import { Composition, mediaLayers } from '../src/render-composition'
 import { createTemplate } from '../src/templates'
 
 const media = (id: string, kind: Clip['kind'], duration: number, more: Partial<Media> = {}): Media =>
@@ -50,7 +51,7 @@ test('compound timelines and clips stay out of the lists, and count what they us
   assert.deepEqual(footage(p).map(({ id }) => id), ['video', 'photo', 'hidden'])
   assert.equal(usesClipInOtherSequence(p, 'hidden'), true)
   assert.equal(usesClipInOtherSequence(p, 'photo'), false)
-  assert.deepEqual([...usedClips(p)].sort(), ['A', 'B', 'hidden', 'photo', 'video'])
+  assert.deepEqual([...shownClips(p)].sort(), ['A', 'B', 'hidden', 'photo', 'video'])
   assert.deepEqual(createTemplate({ id: 'x', name: 'x', ratio: '1:1', poster: 1, description: '', background: '', lengths: [1, 1, 1, 1], visual: {}, transition: 'cut', title: { text: '' } } as never, p).segments.map((s) => s.clipId), ['video', 'photo', 'hidden', 'video'])
   // Without the shots the timelines stay in memory, but their media is free.
   const bare = { ...p, segments: [], overlays: [] }
@@ -291,3 +292,86 @@ test('files keep compounds and multicamera clips, and damaged ones are refused',
   await assert.rejects(unpackProject(repack(deep(5), rest)), /unsupported format/)
 })
 
+
+test('several items become one compound clip in their place', () => {
+  const p = timed({
+    ...blank(), fps: 25, resolution: 1080, ratio: '1:1', transition: 'dissolve', markers: [1], guides: [{ id: 'g', axis: 'x', at: 0.5 }], clips: [media('photo', 'image', 5), media('video', 'video', 9)],
+    tracks: [track('main', 'main'), track('o1', 'overlay'), track('o2', 'overlay', { hidden: true }), track('t1', 'title'), track('a1', 'audio', { muted: true })],
+    segments: [shot('a', 'photo', 0, 2), shot('b', 'video', 2, 4, { transition: 'dip', transitionDuration: 0.5 }), shot('c', 'photo', 4, 5), shot('d', 'photo', 5, 8)],
+    overlays: [shot('o', 'photo', 2.5, 3, { track: 'o1', group: 'g' }), shot('late', 'photo', 6, 7, { track: 'o1' }), shot('h', 'video', 3, 5, { track: 'o2', group: 'g' })],
+    texts: [{ id: 't', kind: 'title', text: 't', start: 2, end: 5, track: 't1' }],
+  })
+  const { project, id } = makeCompound(p, ['c', 'b', 'o', 'h', 't'])
+  const made = project.segments[1], clip = project.clips.at(-1)!, inner = project.otherSequences!.at(-1)!
+  assert.deepEqual(project.segments.map(({ id, start, end }) => [id, start, end]), [['a', 0, 2], [id, 2, 5], ['d', 5, 8]])
+  assert.deepEqual([made.transition, made.transitionDuration, clip.name, clip.duration, clip.width, inner.name], ['dip', 0.5, 'Compound 1', 3, 1080, 'Compound 1'])
+  assert.deepEqual([project.overlays!.map(({ id }) => id), project.texts], [['late'], []])
+  const { timeline } = inner
+  assert.deepEqual(spans(timeline.segments), [['b', 0, 2], ['c', 2, 3]])
+  assert.equal(timeline.segments[0].transition, undefined)
+  assert.deepEqual(timeline.overlays!.map(({ id, start, track, group }) => [id, start, track, group]), [['o', 0.5, 'o1', 'g'], ['h', 1, 'o2', 'g']])
+  assert.deepEqual(timeline.tracks, [p.tracks[0], p.tracks[1], p.tracks[2], p.tracks[3]])
+  assert.deepEqual([timeline.fps, timeline.resolution, timeline.ratio, timeline.transition, timeline.magnet, timeline.markers, timeline.guides], [25, 1080, '1:1', 'dissolve', true, undefined, undefined])
+  assert.equal(makeCompound(project, ['d']).project.clips.at(-1)!.name, 'Compound 2')
+})
+
+test('what cannot become a compound says why', () => {
+  const p = timed({
+    ...blank(), clips: [media('photo', 'image', 5)], tracks: [track('main', 'main'), track('o1', 'overlay'), track('o2', 'overlay'), track('t1', 'title'), track('a1', 'audio')], magnet: false,
+    segments: [shot('a', 'photo', 0, 2), shot('b', 'photo', 3, 4), shot('c', 'photo', 4, 5)],
+    overlays: [shot('low', 'photo', 1, 2, { track: 'o1' }), shot('high', 'photo', 4, 5, { track: 'o2' }), shot('between', 'photo', 2, 3, { track: 'o2' })],
+    texts: [{ id: 't', kind: 'title', text: 't', start: 1, end: 6, track: 't1' }],
+    audio: [{ id: 's', name: 's', file: new File([], 's'), start: 0, end: 1, offset: 0, track: 'a1' }],
+  })
+  assert.throws(() => makeCompound(p, ['a', 'c']), /^Error: Select shots that follow each other\.$/)
+  assert.throws(() => makeCompound(p, ['a', 'high']), /^Error: The selected items must lie within the time of the selected shots\.$/)
+  assert.throws(() => makeCompound(p, ['s']), /^Error: Select at least one shot, overlay or text\.$/)
+  // A gap stays inside, and turns the magnet off there.
+  const gap = makeCompound({ ...p, magnet: true }, ['a', 'b'])
+  assert.deepEqual([gap.project.segments[0].end, gap.project.otherSequences![0].timeline.magnet, spans(gap.project.otherSequences![0].timeline.segments)], [4, false, [['a', 0, 2], ['b', 3, 4]]])
+  // Overlays go to the highest selected track, or above it when that is occupied.
+  assert.deepEqual(makeCompound(p, ['between', 't']).project.overlays!.at(-1)!.track === 'o2', false)
+  assert.equal(makeCompound(p, ['between']).project.overlays!.at(-1)!.track, 'o2')
+  const both = makeCompound(p, ['low', 'between']).project
+  assert.deepEqual([both.overlays!.at(-1)!.track, both.overlays!.at(-1)!.start, both.overlays!.at(-1)!.end], ['o2', 1, 3])
+  const crowded = makeCompound(p, ['low', 'high']).project
+  assert.deepEqual(crowded.tracks.map(({ kind }) => kind), ['main', 'overlay', 'overlay', 'overlay', 'title', 'audio'])
+  assert.equal(crowded.tracks[3].id, crowded.overlays!.at(-1)!.track)
+  const text = makeCompound(p, ['t']).project
+  assert.equal(text.tracks.findIndex(({ id }) => id === text.overlays!.at(-1)!.track), 3)
+})
+
+test('a frame resolves compounds, their speed, their end and their keys', () => {
+  const p = example()
+  const composition = new Composition(p)
+  const [first, second] = [3, 8.5].map((time) => composition.frame(time).current!)
+  assert.deepEqual([first.inner!.current!.clip.id, first.inner!.current!.time, first.inner!.current!.key], ['video', 1, 'a1/v'])
+  // 4 + 0.5 * 2 = 5 s inside A is 1 s inside B, played at double speed.
+  const deep = second.inner!.current!.inner!.current!
+  assert.deepEqual([deep.clip.id, deep.key, deep.speed], ['hidden', 'a2/b/h', 2])
+  assert.deepEqual(mediaLayers(composition.frame(3)).map(({ key }) => key), ['a1/v', 'a3/v'])
+  // Nothing past the end, except on the outgoing side of a transition.
+  const long = { ...p, segments: [shot('a', 'A', 0, 8), shot('p', 'photo', 8, 10, { transition: 'dissolve' as const, transitionDuration: 1 })], overlays: [] }
+  assert.equal(new Composition(long).frame(7).current!.inner, undefined)
+  const whole = { ...long, segments: [shot('a', 'A', 0, 6), { ...long.segments[1], start: 6, end: 8 }] }
+  const out = new Composition(whole).frame(6.5).previous!
+  assert.deepEqual(mediaLayers({ ...out.inner!, overlays: [] }).map(({ key, time }) => [key, time]), [['a/b/h', 2.5]])
+  // Trimmed, it goes on with what comes next inside.
+  const trimmed = { ...whole, segments: [shot('a', 'A', 0, 3), { ...long.segments[1], start: 3, end: 5 }] }
+  assert.deepEqual(new Composition(trimmed).frame(3.5).previous!.inner!.current!.time, 3.5)
+  // Without a main shot at the end the last picture stays.
+  const held = { ...whole, otherSequences: [sequence('A', { segments: [shot('v', 'video', 0, 4)], overlays: [shot('x', 'photo', 3, 6, { track: 'o' })], tracks: [track('main', 'main'), track('o', 'overlay')] })] }
+  assert.deepEqual(new Composition(held).frame(6.5).previous!.inner!.overlays.map(({ key }) => key), ['a/x'])
+})
+
+test('a shot with an angle shows only the track of that camera, and cuts between angles share their readers', () => {
+  const tracks = [track('main', 'main'), track('x', 'overlay'), track('y', 'overlay')]
+  const p = example({
+    clips: [media('video', 'video', 9), media('photo', 'image', 5), compound('A', 6)], overlays: [], texts: [],
+    segments: [shot('1', 'A', 0, 2, { angle: 'x' }), shot('2', 'A', 2, 3, { angle: 'y', offset: 2 }), shot('3', 'A', 3, 6, { angle: 'x', offset: 3 })],
+    otherSequences: [sequence('A', { tracks, overlays: [shot('vx', 'video', 0, 4, { track: 'x' }), shot('py', 'photo', 0, 6, { track: 'y' })], texts: [] }, { multicam: { sound: 'x' } })],
+  })
+  const composition = new Composition(p), keys = (time: number) => mediaLayers(composition.frame(time)).map(({ key }) => key)
+  assert.deepEqual([keys(1)[0].endsWith('/vx'), keys(2.5)[0].endsWith('/py'), keys(5)], [true, true, []])
+  assert.equal(keys(1)[0], keys(3.5)[0])
+})

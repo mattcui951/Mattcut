@@ -1,5 +1,6 @@
 import type { TrackItem } from './model'
-import type { Project } from './project'
+import { innerTimelines, shownClips } from './compounds'
+import type { Media, Project, TimelineData } from './project'
 import { heard } from './tracks'
 import type { WrappedAudioBuffer } from 'mediabunny'
 
@@ -18,7 +19,8 @@ export type AudioItem = TrackItem & {
   loopDuration?: number
 }
 
-type AudioRange = Pick<AudioItem, 'start' | 'end' | 'offset' | 'mix' | 'speed' | 'loopDuration'>
+/** An `exact` source meets the parts next to it to the sample. */
+type AudioRange = Pick<AudioItem, 'start' | 'end' | 'offset' | 'mix' | 'speed' | 'loopDuration'> & { exact?: boolean }
 type PreparedAudio = AudioRange & { buffer: AudioBuffer }
 type Report = (message: string) => void
 
@@ -170,22 +172,61 @@ export function decodeCameraAudio(file: File, duration: number): Promise<AudioBu
   return pending
 }
 
-export async function prepareAudio(p: Project, report?: Report): Promise<PreparedAudio[]> {
+type CompoundSound = { parts: unknown[]; sound: Promise<AudioBuffer | null>; problems: string[] }
+const compoundSounds = new WeakMap<TimelineData, Map<number, CompoundSound>>()
+/**
+ * The mix of a compound's timeline. It is made once, and again when something inside changes.
+ * It begins `phase` samples before the timeline, so that its samples meet those of the timeline around it and nothing is smoothed twice.
+ */
+function compoundSound(p: Project, clip: Media, phase: number): CompoundSound | undefined {
+  const sequence = p.otherSequences?.find(({ id }) => id === clip.sequence)
+  if (!sequence) return
+  const { timeline, ...info } = sequence
+  const inside: Project = { ...p, ...timeline, activeSequence: { ...info, index: 0 } }
+  const shown = shownClips(inside)
+  const parts = [
+    info.multicam?.sound,
+    ...innerTimelines(inside).flatMap((one) => [one.timeline, one.multicam?.sound]),
+    ...p.clips.filter(({ id }) => shown.has(id)).map(({ file }) => file),
+  ]
+  const all = compoundSounds.get(timeline) ?? new Map<number, CompoundSound>(), [any] = all.values()
+  if (any && !(any.parts.length === parts.length && parts.every((part, i) => part === any.parts[i]))) all.clear()
+  const known = all.get(phase)
+  if (known) return known
+  const problems: string[] = []
+  const made = { parts, problems, sound: mixdown(inside, (message) => problems.push(message), phase / sampleRate) }
+  compoundSounds.set(timeline, all.set(phase, made))
+  // A failure can pass, so the next use tries again.
+  made.sound.catch(() => all.delete(phase))
+  return made
+}
+
+/** How far a time lies behind the last sample, in samples. */
+function phaseOf(time: number) {
+  const part = Number(((time * sampleRate) % 1).toFixed(3))
+  return part < 0 ? part + 1 : part % 1
+}
+
+/** `lead` is the time by which the mix begins before the timeline. */
+export async function prepareAudio(p: Project, report?: Report, lead = 0): Promise<PreparedAudio[]> {
   const pending: Promise<PreparedAudio | null>[] = []
-  const failedFiles = new Set<File>()
-  const add = (range: AudioRange, file: File, decode: () => Promise<AudioBuffer | null>) => {
+  const told = new Set<string>()
+  const tell = (message: string) => {
+    if (!told.has(message)) report?.(message)
+    told.add(message)
+  }
+  const add = (range: AudioRange, name: string, decode: () => Promise<AudioBuffer | null>) => {
     if (!level(range.mix) || range.end <= range.start || range.start >= p.duration) return
     pending.push(
       decode()
         .then((buffer) => buffer && { ...range, buffer })
         .catch(() => {
-          if (!failedFiles.has(file)) report?.(`Could not read audio from ${file.name}.`)
-          failedFiles.add(file)
+          tell(`Could not read audio from ${name}.`)
           return null
         }),
     )
   }
-  if (p.song && level(p.musicMix)) {
+  if (p.song && level(p.musicMix) && !p.activeSequence?.multicam) {
     const { buffer } = p.song
     pending.push(
       Promise.resolve({
@@ -198,18 +239,38 @@ export async function prepareAudio(p: Project, report?: Report): Promise<Prepare
     )
   }
   const clips = new Map(p.clips.map((clip) => [clip.id, clip]))
-  const { segments, overlays, audio } = heard(p)
+  const { segments, overlays, audio } = heard({ ...p, sound: p.activeSequence?.multicam?.sound })
   for (const segment of [...segments, ...overlays]) {
     const clip = clips.get(segment.clipId)
     const file = clip?.file
+    if (clip?.kind === 'compound') {
+      // At another speed the samples cannot meet.
+      const phase = (segment.speed ?? 1) === 1 ? phaseOf(lead + segment.start - segment.offset) : 0
+      add({ ...segment, offset: segment.offset + phase / sampleRate, exact: true }, clip.name, async () => {
+        const made = compoundSound(p, clip, phase), buffer = await made?.sound
+        made?.problems.forEach(tell)
+        return buffer ?? null
+      })
+    }
     if (clip?.kind !== 'video' || !file) continue
-    add({ ...segment, loopDuration: clip.duration }, file, () => decodeCameraAudio(file, clip.duration))
+    add({ ...segment, loopDuration: clip.duration }, file.name, () => decodeCameraAudio(file, clip.duration))
   }
   for (const item of audio) {
     const { file, loopDuration } = item
-    add(item, file, () => (loopDuration ? decodeCameraAudio(file, loopDuration) : decodeAudioFile(file)))
+    add(item, file.name, () => (loopDuration ? decodeCameraAudio(file, loopDuration) : decodeAudioFile(file)))
   }
   return (await Promise.all(pending)).filter((source): source is PreparedAudio => Boolean(source))
+}
+
+/**
+ * Browsers round the offset of a sound to a whole sample, but take a start between two samples as it is.
+ * Gives a start and an offset, in seconds, that together keep the place between two samples.
+ */
+export function betweenSamples(start: number, offset: number, speed: number, contextRate: number, bufferRate: number): [number, number] {
+  const first = Math.ceil(start * contextRate - 0.001), step = (speed * bufferRate) / contextRate
+  const position = (offset + (first / contextRate - start) * speed) * bufferRate
+  const whole = Math.floor(position + 0.001), early = Math.max(0, position - whole) / step
+  return early < 0.001 || early >= 1 ? [first / contextRate, Math.round(position) / bufferRate] : [(first - early) / contextRate, whole / bufferRate]
 }
 
 export function scheduleAudio(
@@ -273,7 +334,8 @@ export function scheduleAudio(
       if (point > begin && point <= end) gain.gain.linearRampToValueAtTime(valueAt(point), at(point))
     }
     const startOffset = offset + (begin - source.start) * speed
-    node.start(at(begin), loopEnd ? startOffset % loopEnd : startOffset)
+    if (source.exact) node.start(...betweenSamples(at(begin), startOffset, speed, context.sampleRate, source.buffer.sampleRate))
+    else node.start(at(begin), loopEnd ? startOffset % loopEnd : startOffset)
     node.stop(at(end))
     stops.push(() => {
       if (!node.onended) return
@@ -286,12 +348,12 @@ export function scheduleAudio(
   }
 }
 
-export async function mixdown(p: Project, report?: Report): Promise<AudioBuffer | null> {
+export async function mixdown(p: Project, report?: Report, lead = 0): Promise<AudioBuffer | null> {
   if (!Number.isFinite(p.duration) || p.duration <= 0) return null
-  const sources = await prepareAudio(p, report)
+  const sources = await prepareAudio(p, report, lead)
   if (!sources.length) return null
-  const context = new OfflineAudioContext(2, Math.ceil(p.duration * sampleRate), sampleRate)
-  scheduleAudio(context, context.destination, sources, 0, 0, p.duration)
+  const context = new OfflineAudioContext(2, Math.ceil((lead + p.duration) * sampleRate), sampleRate)
+  scheduleAudio(context, context.destination, sources, lead, 0, p.duration)
   return context.startRendering()
 }
 

@@ -14,7 +14,7 @@ export type Media = Clip & {
   linkedIdentity?: { name: string; size: number; digest: string }
 }
 export type Song = { name: string; file?: File; buffer: AudioBuffer; analysis: Analysis }
-export type TimelineData = Omit<Scene, 'clips'> & {
+export type TimelineData = Omit<Scene, 'clips' | 'otherSequences'> & {
   audio?: AudioItem[]
   musicMix?: Mix
   markers?: number[]

@@ -16,14 +16,6 @@ async function finish(s: Studio) {
   await expect(link(s)).toBeVisible({ timeout: 50_000 })
   return s.download(() => link(s).click())
 }
-/** Moves the playhead to an exact frame, five frames per key press. */
-async function toFrame(s: Studio, frame: number) {
-  await s.page.keyboard.press('Home')
-  for (let at = 5; at <= frame; at += 5) {
-    await s.page.keyboard.press('Alt+ArrowRight')
-    await s.expectTime(at / 30, 0.001)
-  }
-}
 
 test('exporting a 10 second 1080p clip keeps the page responsive while playing and editing', async ({ studio: s, page }) => {
   await s.start('long.mp4')
@@ -163,7 +155,7 @@ test('the exported frame at one second matches the preview', async ({ studio: s,
   await s.start('clip.mp4')
   await s.section('Color')
   await page.getByRole('button', { name: 'Warm', exact: true }).click()
-  await toFrame(s, 30)
+  await s.toFrame(30)
   await s.tool('Text')
   await s.click('Title')
   await s.saved()

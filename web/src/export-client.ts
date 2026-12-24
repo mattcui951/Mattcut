@@ -1,19 +1,21 @@
 import type { ExportReply, ExportRequest } from './export-worker'
-import type { Clip, Resolution, Scene } from './model'
+import { innerTimelines } from './compounds'
+import type { Clip, InnerTimeline, Resolution, Scene } from './model'
 import type { ExportOptions, VideoFormat } from './render'
 import type { Sound } from './render-export'
 
 /** How long a cancelled worker may take to clean up before it is stopped. */
 const cancelLimit = 800
 
-const plainClip = ({ id, name, kind, duration, url, width, height }: Clip): Clip =>
-  ({ id, name, kind, duration, url: new URL(url, document.baseURI).href, thumb: '', width, height })
+const plainClip = ({ id, name, kind, sequence, duration, url, width, height }: Clip): Clip =>
+  ({ id, name, kind, sequence, duration, url: url && new URL(url, document.baseURI).href, thumb: '', width, height })
+const drawn = ({ overlays, background, canvasFill, fps, texts, tracks, segments, beats, transition, zoom, duration, ratio }: InnerTimeline['timeline']) =>
+  ({ overlays, background, canvasFill, fps, texts, tracks, segments, beats, transition, zoom, duration, ratio })
 
 /** The parts of a project that drawing needs, without what cannot be sent to a worker. */
 export function exportScene(scene: Scene): Scene {
-  const { overlays, background, canvasFill, fps, texts, tracks, segments, beats, transition, zoom, duration, ratio } = scene
-  const clips = scene.clips.map(plainClip)
-  return { overlays, background, canvasFill, fps, texts, tracks, clips, segments, beats, transition, zoom, duration, ratio }
+  const otherSequences = innerTimelines(scene).map(({ id, timeline }) => ({ id, timeline: drawn(timeline) }))
+  return { ...drawn(scene), clips: scene.clips.map(plainClip), otherSequences }
 }
 
 const startWorker = () => new Worker(new URL('./export-worker.ts', import.meta.url), { type: 'module' })

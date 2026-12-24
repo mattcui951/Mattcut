@@ -10,7 +10,7 @@ import { ExportError } from './export-file'
 import type { Clip } from './model'
 import { loopTime, type Layer, type Picture } from './render-composition'
 
-type Source = Pick<Layer, 'clip' | 'time'> & { segment: Pick<Layer['segment'], 'id'> }
+type Source = Pick<Layer, 'clip' | 'time' | 'key'>
 
 export type ReadVideo = { frame: (time: number) => Promise<Picture>; dispose: () => void }
 export type ReadImage = { picture: Picture; close: () => void }
@@ -84,8 +84,8 @@ export class OfflineMedia {
   }
 
   private video(layer: Source): ReadVideo {
-    const { clip, segment } = layer
-    const existing = this.videos.get(segment.id)
+    const { clip, key } = layer
+    const existing = this.videos.get(key)
     if (existing) return existing
     let frames: AsyncGenerator<WrappedCanvas | null, void, unknown> | undefined
     let fallback: ReadVideo | undefined
@@ -95,7 +95,7 @@ export class OfflineMedia {
           const videoTrack = await abortable(this.track(clip), this.signal)
           if (videoTrack) {
             const { track, firstTimestamp } = videoTrack
-            const timestamps = this.videoTimes.get(segment.id) ?? []
+            const timestamps = this.videoTimes.get(key) ?? []
             const sink = new CanvasSink(track, { poolSize: 1, alpha: true })
             frames = sink.canvasesAtTimestamps(
               timestamps.map((value) => Math.max(firstTimestamp, loopTime(value, clip.duration))),
@@ -120,7 +120,7 @@ export class OfflineMedia {
         fallback?.dispose()
       },
     }
-    this.videos.set(segment.id, reader)
+    this.videos.set(key, reader)
     return reader
   }
 
@@ -143,9 +143,9 @@ export class OfflineMedia {
     }
   }
 
-  releaseSegment(segmentId: string): void {
-    this.videos.get(segmentId)?.dispose()
-    this.videos.delete(segmentId)
+  releaseVideo(key: string): void {
+    this.videos.get(key)?.dispose()
+    this.videos.delete(key)
   }
 
   releaseClip(clipId: string): void {
@@ -159,7 +159,7 @@ export class OfflineMedia {
   }
 
   dispose(): void {
-    for (const id of this.videos.keys()) this.releaseSegment(id)
+    for (const id of this.videos.keys()) this.releaseVideo(id)
     for (const id of this.inputs.keys()) this.releaseClip(id)
     for (const id of this.images.keys()) this.releaseClip(id)
   }
@@ -169,7 +169,7 @@ export class OfflineMedia {
 export async function readFrame(clip: Clip, time: number, readers: Readers, signal: AbortSignal): Promise<Blob> {
   const media = new OfflineMedia(new Map([['frame', [time]]]), signal, readers)
   try {
-    const picture = (await media.get({ clip, time, segment: { id: 'frame' } }))!
+    const picture = (await media.get({ clip, time, key: 'frame' }))!
     const [width, height] = 'videoWidth' in picture ? [picture.videoWidth, picture.videoHeight] : [picture.width, picture.height]
     const canvas = new OffscreenCanvas(width, height)
     canvas.getContext('2d')!.drawImage(picture, 0, 0)

@@ -202,12 +202,15 @@ export const shown = ({ tracks, segments, overlays, texts }: Parts<Pick<Scene, '
   overlays: live(overlays, tracks, 'hidden'),
   texts: live(texts, tracks, 'hidden'),
 })
-/** What sounds besides the music: items that are not disabled, on tracks that are not muted. */
-export const heard = ({ tracks, segments, overlays, audio }: Parts<{ audio?: AudioItem[] }>) => ({
-  segments: live(segments, tracks, 'muted', true),
-  overlays: live(overlays, tracks, 'muted'),
-  audio: live(audio, tracks, 'muted'),
-})
+/** What sounds besides the music: items that are not disabled, on tracks that are not muted. With `sound`, only that track of a multicamera timeline. */
+export const heard = ({ tracks, segments, overlays, audio, sound }: Parts<{ audio?: AudioItem[]; sound?: string }>) => {
+  const of = <T extends TrackItem>(items: T[]) => items.filter((item) => !sound || (item.track ?? 'main') === sound)
+  return {
+    segments: of(live(segments, tracks, 'muted', true)),
+    overlays: of(live(overlays, tracks, 'muted')),
+    audio: of(live(audio, tracks, 'muted')),
+  }
+}
 
 const trackNames: Record<TrackKind, string> = { main: 'Video', overlay: 'Overlay', title: 'Title', caption: 'Caption', audio: 'Audio' }
 /** Tracks as the timeline shows them, from the top row down. A kind with several tracks counts from the bottom, sound from the top. */

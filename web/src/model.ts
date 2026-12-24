@@ -117,7 +117,10 @@ export type CutOptions = {
   maxDuration: number
   seed: number
 }
+/** What a scene needs of another timeline: the inside of a compound clip. */
+export type InnerTimeline = { id: string; timeline: Omit<Scene, 'clips' | 'otherSequences'> }
 export type Scene = {
+  otherSequences?: InnerTimeline[]
   /** One main track. The others run from bottom to top within their kind, and sound from the top row down. */
   tracks?: Track[]
   overlays?: Segment[]

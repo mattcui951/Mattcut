@@ -14,7 +14,7 @@ export function speechSources(p: Project) {
   const sources = []
   const { segments, overlays, audio } = heard({ ...p, tracks: [] })
   const used = new Set([...segments, ...overlays].map((s) => s.clipId))
-  const videos = p.clips.filter((c) => used.has(c.id) && c.file && !c.offline && c.kind === 'video')
+  const videos = p.clips.filter((c) => used.has(c.id) && (c.kind === 'compound' || (c.file && !c.offline && c.kind === 'video')))
   if (videos.length) sources.push({ id: 'camera', label: 'Original video audio' })
   for (const a of audio)
     sources.push({ id: 'audio:' + a.id, label: a.name + ' · ' + Number(a.start.toFixed(2)) + 's' })
@@ -31,6 +31,8 @@ export function solo(p: Project, source: string): Project {
   const keep = (clipId: string) => source === 'camera' || source === 'clip:' + clipId
   return {
     ...p,
+    // One camera of an open multicamera clip is wanted, whichever is heard.
+    activeSequence: source.startsWith('clip:') ? undefined : p.activeSequence,
     tracks: p.tracks.map((track) => ({ ...track, muted: false })),
     song: source === 'song' ? p.song : null,
     musicMix: undefined,

@@ -6,8 +6,10 @@ import {
   Composition,
   disposeVideo,
   loopTime,
-  speedOf,
+  mediaLayers,
+  upcomingLayers,
   videoElement,
+  type Frame,
   type Layer,
   type Picture,
 } from './render-composition'
@@ -256,10 +258,11 @@ export class Preview {
     const frame = this.composition?.frame(this.time)
     if (!frame) return
     const used = new Set<string>()
-    const picture = (layer: Layer | undefined, playing: boolean): Picture | undefined => {
-      if (!layer) return undefined
-      const { clip, segment } = layer
-      const key = clip.kind === 'image' ? `image:${clip.id}` : `video:${segment.id}`
+    const pictures = new Map<string, Picture | undefined>()
+    const assetKey = ({ clip, key }: Layer) => (clip.kind === 'image' ? `image:${clip.id}` : `video:${key}`)
+    const load = (layer: Layer, playing: boolean): void => {
+      const { clip, time, speed } = layer
+      const key = assetKey(layer)
       used.add(key)
       let asset = this.assets.get(key)
       if (!asset || asset.clip.url !== clip.url) {
@@ -267,13 +270,17 @@ export class Preview {
         asset = new PreviewAsset(clip, this.scheduleRedraw)
         this.assets.set(key, asset)
       }
-      return asset.getPicture(layer.time, playing, speedOf(segment))
+      pictures.set(key, asset.getPicture(time, playing, speed))
     }
+    const pictureOf = (layer: Layer | undefined) => layer && pictures.get(assetKey(layer))
 
-    const previous = picture(frame.previous, this.playing)
-    const current = picture(frame.current, this.playing)
-    const overlays = frame.overlays.map((layer) => picture(layer, this.playing))
-    if (!this.peeking) picture(frame.next, false)
+    for (const layer of mediaLayers(frame)) load(layer, this.playing)
+    if (!this.peeking) for (const layer of upcomingLayers(frame)) if (!used.has(assetKey(layer))) load(layer, false)
+    // Until the picture of a shot is there, the last frame stays.
+    const has = (layer: Layer | undefined): boolean =>
+      !!layer && (layer.clip.kind === 'compound' ? !layer.inner || ready(layer.inner) : !!pictureOf(layer))
+    const ready = ({ current, previous, overlays, texts }: Frame): boolean =>
+      has(current) || has(previous) || !current || overlays.length > 0 || texts.length > 0
     for (const [key, asset] of this.assets) {
       if (!used.has(key)) {
         asset.dispose()
@@ -281,22 +288,15 @@ export class Preview {
       }
     }
 
-    if (
-      current ||
-      previous ||
-      !frame.current ||
-      !this.paintedShot ||
-      frame.overlays.length ||
-      frame.texts.length
-    ) {
+    if (ready(frame) || !this.paintedShot) {
       try {
-        this.compositor.paint(frame, current, previous, overlays)
+        this.compositor.paint(frame, pictureOf(frame.current), pictureOf(frame.previous), frame.overlays.map(pictureOf), pictureOf)
         this.report('')
       } catch (error) {
         this.report(error instanceof Error ? error.message : String(error))
         return
       }
-      this.paintedShot = (current ? frame.current : previous ? frame.previous : undefined)?.segment.id
+      this.paintedShot = (has(frame.current) ? frame.current : has(frame.previous) ? frame.previous : undefined)?.segment.id
     }
   }
 

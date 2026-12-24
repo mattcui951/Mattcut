@@ -25,18 +25,26 @@ export const tone = (id: string, start: number, end: number, more: Draft = {}) =
   ({ id, name: 'tone.wav', index: 3, start, end, offset: 0, sourceDuration: 2, ...more })
 export const small = (x: number, y: number, more: Draft = {}) => ({ visual: { fit: 'fit', scale: 0.2, x, y, ...more } })
 
-/** A project in the current format. Each item names its track, and tracks are listed from bottom to top. */
-export function project({ audio = [], sequences, ...scene }: Draft, video = sources[0]) {
+/** A project in the current format. Each item names its track, and tracks are listed from bottom to top. A compound clip has an id, a duration and its scene. */
+export function project({ audio = [], sequences, compounds = [], ...scene }: Draft, video = sources[0]) {
   const names = [video, ...sources.slice(1)]
   const base = {
     name: 'Layers', ratio: '16:9', transition: 'cut', zoom: false, emphasis: 'all', beats: [], duration: 0, magnet: true,
     follow: { text: false, audio: false, overlay: false }, segments: [], overlays: [], texts: [],
     options: { every: 4, strongOnly: false, minDuration: 0.2, maxDuration: 8, seed: 0 },
   }
+  const withMain = (tracks: Draft[] = []) => [{ id: 'main', kind: 'main' }, ...tracks]
+  const inner = compounds.map(({ id, audio = [], multicam, scene }: Draft) => ({
+    id: 'in ' + id, name: id, playhead: 0, compound: true, ...(multicam && { multicam }), song: null, audio, scene: { ...base, ...scene, name: undefined, tracks: withMain(scene.tracks) },
+  }))
+  const others = [...(sequences ?? []), ...inner]
   return pack({
-    formatVersion: 3, scene: { ...base, ...scene, tracks: [{ id: 'main', kind: 'main' }, ...(scene.tracks ?? [])] }, song: null, audio,
-    clips: ['clip', 'quad', 'brown'].map((id, index) => ({ id, index, name: names[index] })),
-    ...(sequences && { sequences, activeSequence: { id: 'main', name: 'Timeline 1', playhead: 0, index: 0 } }),
+    formatVersion: 3, scene: { ...base, ...scene, tracks: withMain(scene.tracks) }, song: null, audio,
+    clips: [
+      ...['clip', 'quad', 'brown'].map((id, index) => ({ id, index, name: names[index] })),
+      ...compounds.map(({ id, duration }: Draft) => ({ id, name: id, kind: 'compound', sequence: 'in ' + id, duration, width: 1280, height: 720 })),
+    ],
+    ...(others.length && { sequences: others, activeSequence: { id: 'main', name: 'Timeline 1', playhead: 0, index: 0 } }),
   }, names)
 }
 /** Two tracks of every kind, with room to move things around in. */

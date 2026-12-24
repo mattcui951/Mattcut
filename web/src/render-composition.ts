@@ -12,8 +12,20 @@ import {
 } from './model'
 import { byTrack, shown, tolerance } from './tracks'
 
-export type Layer = { clip: Clip; segment: Segment; time: number; visual: Required<Visual> }
-type Shot = Pick<Layer, 'clip' | 'segment'>
+export type Layer = {
+  clip: Clip
+  segment: Segment
+  /** Where in its source the picture is. */
+  time: number
+  visual: Required<Visual>
+  /** The way through the compounds to this shot. Every reader of a video has its own. */
+  key: string
+  /** Together with the speed of the compounds around it. */
+  speed: number
+  /** What a compound clip shows. Nothing past the end of its timeline. */
+  inner?: Frame
+}
+type Shot = Pick<Layer, 'clip' | 'segment'> & { inside?: () => Composition }
 export type Frame = {
   current: Layer | undefined
   previous: Layer | undefined
@@ -28,6 +40,7 @@ export type Frame = {
   backgroundPicture?: Picture
   texts: NonNullable<Scene['texts']>
   time: number
+  ratio?: Scene['ratio']
 }
 
 export const BACKGROUND = '#111111'
@@ -107,13 +120,42 @@ function floorIndex<T>(values: T[], time: number, timestamp: (value: T) => numbe
   return start - 1
 }
 
-function layer(shot: Shot, time: number): Layer {
+/** Parts of one multicamera clip that run on without a jump share their readers, so that a switch does not start them again. */
+const readerOf = (segment: Segment) =>
+  segment.angle ? `${segment.clipId}@${(segment.start - segment.offset / speedOf(segment)).toFixed(3)}x${speedOf(segment)}` : segment.id
+
+/** Every picture that a frame needs, also inside compounds. */
+export function mediaLayers({ current, previous, overlays }: Frame): Layer[] {
+  return [current, previous, ...overlays].flatMap((layer) => (!layer ? [] : layer.inner ? mediaLayers(layer.inner) : layer.clip.kind === 'compound' ? [] : [layer]))
+}
+/** The pictures that come after the next cuts. */
+export function upcomingLayers({ current, previous, next, overlays }: Frame): Layer[] {
+  const after = next ? mediaLayers({ current: next, overlays: [] as Layer[] } as Frame) : []
+  return [...after, ...[current, previous, ...overlays].flatMap((layer) => (layer?.inner ? upcomingLayers(layer.inner) : []))]
+}
+
+/** What an angle of a multicamera timeline shows. */
+function angleScene(scene: Scene, angle: string): Scene {
+  const segments = shown(scene).overlays.filter(({ track }) => track === angle).map((segment) => ({ ...segment, transition: 'cut' as const }))
+  return { ...scene, tracks: undefined, segments, overlays: [], texts: [] }
+}
+
+/** Where a frame is drawn: the keys of the readers begin with `path`. `outgoing` runs on past the end of the timeline, for a transition. */
+type Place = { path: string; speed: number; outgoing: boolean }
+const outside: Place = { path: '', speed: 1, outgoing: false }
+
+function layer(shot: Shot, time: number, { path, speed: around, outgoing }: Place): Layer {
   const { clip, segment } = shot
   const localTime = time - segment.start
+  const key = path + readerOf(segment), speed = around * speedOf(segment)
+  const sourceTime = Math.max(0, segment.offset + localTime * speedOf(segment))
   return {
     clip,
     segment,
-    time: Math.max(0, segment.offset + localTime * speedOf(segment)),
+    key,
+    speed,
+    inner: shot.inside?.().inside(sourceTime, { path: key + '/', speed, outgoing }),
+    time: sourceTime,
     visual: resolveVisual(
       segment.visual,
       segment.visualKeyframes,
@@ -168,16 +210,32 @@ export class Composition {
   readonly backdrop?: BackdropImage
   private readonly beats: Beat[]
 
-  constructor(private readonly scene: Scene, previousBackdrop?: BackdropImage) {
+  /** `known` has the compounds that were resolved before, so that each is prepared once. */
+  constructor(private readonly scene: Scene, previousBackdrop?: BackdropImage, known = new Map<string, Composition>()) {
     const src = scene.canvasFill?.mode === 'image' ? scene.canvasFill.src : undefined
     if (src && src.length <= canvasImageLimit && /^data:image\/(jpeg|png);base64,/.test(src)) {
       this.backdrop = previousBackdrop?.src === src ? previousBackdrop : new BackdropImage(src)
     }
     const clips = new Map(scene.clips.map((clip) => [clip.id, clip]))
+    const insideOf = ({ sequence }: Clip, angle?: string) => {
+      const timeline = sequence && scene.otherSequences?.find(({ id }) => id === sequence)?.timeline
+      if (!timeline) return
+      return () => {
+        const key = JSON.stringify([sequence, angle])
+        let composition = known.get(key)
+        if (!composition) {
+          // The background and the beats belong to the timeline that is watched.
+          const inner = { clips: scene.clips, otherSequences: scene.otherSequences, ...timeline, background: undefined, canvasFill: undefined, beats: [], zoom: false }
+          composition = new Composition(angle ? angleScene(inner, angle) : inner, undefined, known)
+          known.set(key, composition)
+        }
+        return composition
+      }
+    }
     const resolve = (segments: Segment[]) =>
       segments.flatMap((segment) => {
         const clip = clips.get(segment.clipId)
-        return clip && segment.end > segment.start ? [{ clip, segment }] : []
+        return clip && segment.end > segment.start ? [{ clip, segment, inside: insideOf(clip, segment.angle) }] : []
       })
     const { segments, overlays, texts } = shown(scene)
     this.shots = resolve(segments).sort((a, b) => a.segment.start - b.segment.start)
@@ -186,12 +244,31 @@ export class Composition {
     this.beats = [...scene.beats].sort((a, b) => a.time - b.time)
   }
 
-  frame(requestedTime: number): Frame {
+  /** The frame for a compound clip. A clip that goes out runs on past the end, as its last main shot would without the compound. */
+  inside(time: number, place: Place): Frame | undefined {
+    const { duration } = this.scene
+    const within = { ...place, outgoing: false }
+    if (time < duration + tolerance) return this.frame(time, within)
+    if (!place.outgoing) return
+    const held = this.frame(duration, within), last = this.shots.at(-1)
+    if (!last || Math.abs(last.segment.end - duration) >= tolerance) return held
+    return { ...held, current: layer(last, time, place), previous: undefined, overlays: [], texts: [], mix: 1, flash: 0 }
+  }
+
+  /** The length of a shot for its transitions: of a compound clip, the length of the shot inside at that end. */
+  private lengthAt({ segment, inside }: Shot, end: 'first' | 'last'): number {
+    const { start, offset } = segment, length = segment.end - start, speed = speedOf(segment)
+    const inner = inside?.(), edge = end === 'first' ? offset + tolerance : offset + length * speed - tolerance
+    const shot = inner?.shots.find(({ segment }) => segment.start <= edge && segment.end >= edge)
+    return shot ? Math.min(length, inner!.lengthAt(shot, end) / speed) : length
+  }
+
+  frame(requestedTime: number, place = outside): Frame {
     const time = Math.max(0, Math.min(requestedTime, this.scene.duration - 1e-7))
     const index = floorIndex(this.shots, time, (shot) => shot.segment.start)
     const shot = this.shots[index]
     const next = this.shots[index + 1]
-    const current = shot && time < shot.segment.end ? layer(shot, time) : undefined
+    const current = shot && time < shot.segment.end ? layer(shot, time, place) : undefined
     const neighbor = this.shots[index - 1]
     // A shot after a gap starts without a transition.
     const previousShot = shot && neighbor && Math.abs(neighbor.segment.end - shot.segment.start) < tolerance ? neighbor : undefined
@@ -199,16 +276,16 @@ export class Composition {
     let previous: Layer | undefined
     let mix = 1
 
+    const length = current ? this.lengthAt(shot, 'first') : 0
     if (current && previousShot && transition !== 'cut' && transition !== 'flash') {
-      const from = previousShot.segment
       const to = current.segment
       const span =
         to.transitionDuration === undefined
-          ? Math.min(0.21, (from.end - from.start) * 0.4, (to.end - to.start) * 0.4)
-          : between(to.transitionDuration, 0, to.end - to.start)
+          ? Math.min(0.21, this.lengthAt(previousShot, 'last') * 0.4, length * 0.4)
+          : between(to.transitionDuration, 0, length)
       const progress = span > 0 ? (time - to.start) / span : 1
       if (progress < 1 - 1e-7) {
-        previous = layer(previousShot, time)
+        previous = layer(previousShot, time, { ...place, outgoing: true })
         mix = progress * progress * (3 - 2 * progress)
       }
     }
@@ -219,8 +296,8 @@ export class Composition {
     const pulse = Math.max(beatPulse(latestBeat, time, 0.05, 0.25), beatPulse(upcomingBeat, time, 0.05, 0.25))
     let flash = 0
     if (current && transition === 'flash') {
-      const { start, end, transitionDuration, transition: override } = current.segment
-      const span = transitionDuration === undefined ? 0.14 : between(transitionDuration, 0, end - start)
+      const { start, transitionDuration, transition: override } = current.segment
+      const span = transitionDuration === undefined ? 0.14 : between(transitionDuration, 0, length)
       const cutFlash = previousShot && span > 0 ? clamp(1 - (time - start) / span) ** 2 * 0.44 : 0
       const musicFlash =
         override === undefined
@@ -232,9 +309,9 @@ export class Composition {
     return {
       current,
       previous,
-      next: next ? layer(next, next.segment.start) : undefined,
+      next: next ? layer(next, next.segment.start, place) : undefined,
       overlays: this.overlays.flatMap((shot) =>
-        time >= shot.segment.start && time < shot.segment.end ? [layer(shot, time)] : [],
+        time >= shot.segment.start && time < shot.segment.end ? [layer(shot, time, place)] : [],
       ),
       transition,
       mix,
@@ -245,6 +322,7 @@ export class Composition {
       backgroundPicture: this.backdrop?.picture,
       texts: this.texts,
       time,
+      ratio: this.scene.ratio,
     }
   }
 }

@@ -1,10 +1,10 @@
 import { followMain, patchShot, shortestShot, timed } from './editing'
 import { exportDimensions, type Clip, type Segment } from './model'
-import { uid, type Media, type Project, type Sequence, type SequenceInfo, type TimelineData } from './project'
+import { blank, uid, type Media, type Project, type Sequence, type SequenceInfo, type TimelineData } from './project'
 import { speedOf } from './render-composition'
-import { removeItems } from './selection'
+import { allItems, isAudio, isShot, isText, removeItems, type AnyItem } from './selection'
 import { currentSequence, sequenceNameLimit, switchSequence, timelineData } from './sequences'
-import { protect, settle, tolerance } from './tracks'
+import { mainTrack, meets, newTrack, protect, settle, tolerance, trackEnd } from './tracks'
 
 export const nestingLimit = 4
 
@@ -19,28 +19,38 @@ export function timelines(p: Project): Sequence[] {
   const { index, path: _, ...active } = currentSequence(p)
   return (p.otherSequences ?? []).toSpliced(index, 0, { ...active, timeline: timelineData(p) })
 }
-const insideOf = (p: Pick<Project, 'clips'>) => new Map(p.clips.flatMap(({ id, sequence }) => (sequence ? [[id, sequence] as const] : [])))
+const insideOf = (p: { clips: Pick<Clip, 'id' | 'sequence'>[] }) => new Map(p.clips.flatMap(({ id, sequence }) => (sequence ? [[id, sequence] as const] : [])))
 
-/** The normal timelines, the open one, and the compounds that they need. Others only wait for undo. With `only`, just the open one and what it needs. */
-function timelinesInUse(p: Project, only = false): Sequence[] {
-  const all = timelines(p), inside = insideOf(p)
-  const byId = new Map(all.map((one) => [one.id, one]))
-  const used = new Set(all.filter(({ id, compound }) => (!compound && !only) || id === currentSequence(p).id))
-  for (const { timeline } of used)
+/** The compounds that some timelines need, also inside each other. */
+function neededBy<T extends { id: string; timeline: Shots }>(roots: Shots[], all: T[], clips: Clip[]): T[] {
+  const inside = insideOf({ clips }), byId = new Map(all.map((one) => [one.id, one])), needed = new Set<T>()
+  const look = (timeline: Shots) => {
     for (const { clipId } of shotsOf(timeline)) {
       const next = byId.get(inside.get(clipId) ?? '')
-      if (next) used.add(next)
+      if (next) needed.add(next)
     }
-  return [...used]
+  }
+  roots.forEach(look)
+  for (const { timeline } of needed) look(timeline)
+  return [...needed]
 }
-/** The clips on the timelines in use. With `only`, those that the open one shows, also inside compounds. */
-export const usedClips = (p: Project, only = false) => new Set(timelinesInUse(p, only).flatMap(({ timeline }) => shotsOf(timeline).map(({ clipId }) => clipId)))
+/** The timelines of the compounds that a scene shows. */
+export const innerTimelines = <T extends { id: string; timeline: Shots }>(scene: Shots & { clips: Clip[]; otherSequences?: T[] }) =>
+  neededBy([scene], scene.otherSequences ?? [], scene.clips)
+/** The normal timelines, the open one, and the compounds that they need. Others only wait for undo. */
+function timelinesInUse(p: Project): Sequence[] {
+  const all = timelines(p), open = currentSequence(p).id
+  const roots = all.filter(({ id, compound }) => !compound || id === open)
+  return [...new Set([...roots, ...neededBy(roots.map(({ timeline }) => timeline), all, p.clips)])]
+}
+/** The clips that the open timeline shows, also inside compounds. */
+export const shownClips = (p: Project) => new Set([p, ...innerTimelines(p).map(({ timeline }) => timeline)].flatMap((timeline) => shotsOf(timeline).map(({ clipId }) => clipId)))
 export const usedElsewhere = (p: Project, clipId: string) =>
   timelinesInUse(p).some(({ id, timeline }) => id !== currentSequence(p).id && shotsOf(timeline).some((shot) => shot.clipId === clipId))
 
 /** How many compounds lie inside each other. Infinite when one contains itself. */
 export function nesting(list: (Pick<SequenceInfo, 'id' | 'compound'> & { timeline: Shots })[], clips: Pick<Clip, 'id' | 'sequence'>[]): number {
-  const inside = insideOf({ clips: clips as Media[] })
+  const inside = insideOf({ clips })
   const byId = new Map(list.map((one) => [one.id, one])), known = new Map<string, number>()
   const depth = (id: string): number => {
     const done = known.get(id), one = byId.get(id)
@@ -179,4 +189,51 @@ export function followCompound(previous: Project, next: Project): { project: Pro
     }
   }
   return { project, removed }
+}
+
+/** Puts the selected items into a compound clip that takes their place. */
+export function makeCompound(p: Project, ids: string[]): { project: Project; id: string } {
+  const wanted = new Set(ids), items = allItems(p).filter(({ id }) => wanted.has(id))
+  if (items.every(isAudio)) throw Error('Select at least one shot, overlay or text.')
+  const shots = p.segments.filter(({ id }) => wanted.has(id)), first = p.segments.indexOf(shots[0])
+  if (shots.some((shot, i) => p.segments[first + i] !== shot)) throw Error('Select shots that follow each other.')
+  const start = shots[0]?.start ?? Math.min(...items.map((item) => item.start))
+  const end = shots.at(-1)?.end ?? Math.max(...items.map((item) => item.end))
+  if (items.some((item) => item.start < start - tolerance || item.end > end + tolerance))
+    throw Error('The selected items must lie within the time of the selected shots.')
+
+  const inside = <T extends AnyItem>(list: T[] | undefined) =>
+    list?.filter(({ id }) => wanted.has(id)).map((item) => ({ ...item, start: Math.max(0, item.start - start), end: item.end - start }))
+  const segments = inside(p.segments)!
+  const { transition, transitionDuration } = shots[0] ?? {}
+  if (segments[0]) segments[0] = { ...segments[0], transition: undefined, transitionDuration: undefined }
+  const holding = new Set(items.map(({ track }) => track ?? 'main'))
+  const { ratio, resolution, fps, frameStep, stillSeconds } = p
+  const timeline = timelineData(timed({
+    ...blank(), ratio, resolution, fps, frameStep, stillSeconds, transition: p.transition,
+    magnet: p.magnet && segments.every((shot, i) => Math.abs(shot.start - (segments[i - 1]?.end ?? 0)) < tolerance),
+    tracks: [...(holding.has('main') ? [] : [mainTrack()]), ...p.tracks.filter(({ id }) => holding.has(id))],
+    segments, overlays: inside(p.overlays), texts: inside(p.texts), audio: inside(p.audio),
+  }))
+  const name = freeName(new Set(timelines(p).map((one) => one.name)), 'Compound')
+  const sequence: Sequence = { id: uid(), name, playhead: 0, compound: true, timeline }
+  const clip = compoundClip(uid(), sequence)
+  const made: Segment = { id: uid(), clipId: clip.id, start, end: start + timeline.duration, offset: 0, locked: false }
+
+  const others = <T extends AnyItem>(list: T[] | undefined) => (list?.some(({ id }) => wanted.has(id)) ? list.filter(({ id }) => !wanted.has(id)) : list)
+  let overlays = others(p.overlays), { tracks } = p
+  if (!shots.length) {
+    const highest = tracks.findLast(({ id, kind }) => kind === 'overlay' && holding.has(id))
+    const room = highest && !overlays?.some((other) => other.track === highest.id && meets(other, made))
+    const track = room ? highest : newTrack('overlay')
+    if (!room) tracks = tracks.toSpliced(highest ? tracks.indexOf(highest) + 1 : trackEnd(tracks, 'overlay'), 0, track)
+    overlays = [...(overlays ?? []), { ...made, track: track.id }]
+  }
+  const project = timed({
+    ...p, tracks, overlays, texts: others(p.texts), audio: others(p.audio),
+    segments: shots.length ? p.segments.toSpliced(first, shots.length, { ...made, ...(transition && { transition }), ...(transitionDuration !== undefined && { transitionDuration }) }) : p.segments,
+    clips: [...p.clips, clip], otherSequences: [...(p.otherSequences ?? []), sequence],
+  })
+  checkDepth(project)
+  return { project, id: made.id }
 }

@@ -1,5 +1,5 @@
 import { colorGrade, hueMatrix, type Grade } from './color'
-import type { BlendMode, CanvasPatternName, Visual } from './model'
+import { exportDimensions, type BlendMode, type CanvasPatternName, type Visual } from './model'
 import {
   BACKGROUND,
   between,
@@ -34,10 +34,13 @@ type Quad = {
   grade?: ReturnType<typeof colorGrade>
   blendMode?: BlendMode
   repeat?: boolean
+  /** Fade over to this picture, also where it is transparent, instead of laying it on top. */
+  replace?: boolean
 }
 type Program = { program: WebGLProgram; uniform: (name: string) => WebGLUniformLocation | null }
 type Resources = ReturnType<typeof build>
 
+const shapes = { '16:9': 16 / 9, '9:16': 9 / 16, '1:1': 1 }
 const whole: Rect = { x: 0, y: 0, width: 1, height: 1 }
 const blendIndex: Record<BlendMode, number> = {
   normal: 0, lighten: 1, screen: 2, darken: 3, multiply: 4, overlay: 5, 'soft-light': 6, difference: 7,
@@ -183,7 +186,8 @@ function build(gl: WebGL2RenderingContext) {
     uploads: new Map<Picture, Upload>(),
     solids: new Map<string, Texture>(),
     pattern: undefined as (Texture & { key: string }) | undefined,
-    titles: undefined as (Texture & { cues: TextCue[]; fonts: number }) | undefined,
+    /** The drawn texts, by the target they belong to. */
+    titles: new Map<string, Texture & { cues: TextCue[]; fonts: number }>(),
   }
 }
 
@@ -199,6 +203,9 @@ export class Compositor {
   private fontLoads = 0
   private width = 0
   private height = 0
+  /** Compounds drawn so far in this paint, and the targets that it used. */
+  private compounds = 0
+  private readonly drawn = new Set<string>()
   private textCanvas: OffscreenCanvasRenderingContext2D | undefined
   private colorCanvas: OffscreenCanvasRenderingContext2D | undefined
   private readonly colors = new Map<string, [number, number, number]>()
@@ -327,6 +334,7 @@ export class Compositor {
 
   private target(name: string, width = this.width, height = this.height): Target {
     const { gl, resources } = this
+    this.drawn.add(name)
     let entry = resources.targets.get(name)
     if (entry?.width !== width || entry.height !== height) {
       const texture = entry?.texture ?? this.createTexture()
@@ -340,6 +348,12 @@ export class Compositor {
       resources.targets.set(name, entry)
     }
     return entry
+  }
+
+  /** The name of a working target, which compounds of another shape have for themselves. */
+  private sized(name: string): string {
+    const { width, height } = this.canvas
+    return this.width === width && this.height === height ? name : `${name}:${this.width}x${this.height}`
   }
 
   private quad(target: Target | null, texture: Texture, quad: Quad = {}): void {
@@ -360,7 +374,7 @@ export class Compositor {
     gl.activeTexture(gl.TEXTURE1)
     const blend = blendIndex[blendMode] ?? 0
     if (blend && target) {
-      const below = this.target('below', outputWidth, outputHeight)
+      const below = this.target(this.sized('below'), outputWidth, outputHeight)
       gl.bindFramebuffer(gl.READ_FRAMEBUFFER, target.framebuffer)
       gl.activeTexture(gl.TEXTURE1)
       gl.bindTexture(gl.TEXTURE_2D, below.texture)
@@ -378,7 +392,8 @@ export class Compositor {
     gl.bindFramebuffer(gl.FRAMEBUFFER, target?.framebuffer ?? null)
     gl.viewport(0, 0, outputWidth, outputHeight)
     gl.enable(gl.BLEND)
-    gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA)
+    gl.blendFunc(gl.ONE, quad.replace ? gl.ONE_MINUS_CONSTANT_ALPHA : gl.ONE_MINUS_SRC_ALPHA)
+    if (quad.replace) gl.blendColor(0, 0, 0, clamp(opacity))
     gl.useProgram(program)
     gl.uniform1i(uniform('picture'), 0)
     gl.uniform1i(uniform('below'), 1)
@@ -415,7 +430,7 @@ export class Compositor {
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)
   }
 
-  private layer(target: Target, texture: Upload | undefined, visual: VisualSettings = visualDefaults, zoom = 1, overlay = false) {
+  private layer(target: Target, texture: Texture | undefined, visual: VisualSettings = visualDefaults, zoom = 1, overlay = false) {
     if (!texture) return
     const geometry = visualGeometry(texture.width, texture.height, this.width, this.height, visual)
     const grade = colorGrade(visual)
@@ -537,7 +552,7 @@ export class Compositor {
     gl.clear(gl.COLOR_BUFFER_BIT)
   }
 
-  private background(target: Target, frame: Frame, picture: Upload | undefined, used: Set<Picture>): void {
+  private background(target: Target, frame: Frame, picture: Texture | undefined, used: Set<Picture>): void {
     this.clear(target, this.color(frame.background))
     const fill = frame.canvasFill
     if (fill?.mode === 'blur' && picture) this.blur(target, picture, fill.strength)
@@ -554,11 +569,11 @@ export class Compositor {
     }
   }
 
-  private titles(target: Target, frame: Frame): void {
+  private titles(target: Target, frame: Frame, name: string): void {
     const cues = visibleTitles(frame.texts, frame.time)
     if (!cues.length) return
     const { resources, width, height } = this
-    let entry = resources.titles
+    let entry = resources.titles.get(name)
     if (
       !entry || entry.width !== width || entry.height !== height || entry.fonts !== this.fontLoads ||
       entry.cues.length !== cues.length || entry.cues.some((cue, index) => cue !== cues[index])
@@ -570,47 +585,98 @@ export class Compositor {
       drawTitles(context, cues, frame.time)
       const texture = entry?.texture ?? this.createTexture()
       this.upload(texture, context.canvas)
-      entry = resources.titles = { texture, width, height, cues, fonts: this.fontLoads }
+      entry = { texture, width, height, cues, fonts: this.fontLoads }
+      resources.titles.set(name, entry)
     }
     this.quad(target, entry)
   }
 
-  paint(frame: Frame, current?: Picture, previous?: Picture, overlays: (Picture | undefined)[] = []): void {
+  /** The picture of a compound clip: its frame on a transparent target of the output's size, in its own shape. */
+  private compound(frame: Frame, pictureOf: (layer: Layer) => Picture | undefined, used: Set<Picture>): Target {
+    const { width, height } = this
+    const name = 'compound:' + this.compounds++
+    const size = !frame.ratio || Math.abs(width / height - shapes[frame.ratio]) < 0.01 ? { width, height } : exportDimensions(frame.ratio, Math.min(width, height))
+    this.width = size.width
+    this.height = size.height
+    try {
+      const target = this.target(name)
+      this.compose(target, name, frame, (layer) => layer && pictureOf(layer), pictureOf, used)
+      target.mipmaps = false
+      return target
+    } finally {
+      this.width = width
+      this.height = height
+    }
+  }
+
+  /** `pictureOf` finds the pictures inside compounds, by the key of their layer. */
+  paint(
+    frame: Frame, current?: Picture, previous?: Picture, overlays: (Picture | undefined)[] = [],
+    pictureOf: (layer: Layer) => Picture | undefined = () => undefined,
+  ): void {
     if (this.lost) return
     this.resize()
-    const { gl, resources, width, height } = this
+    const { gl, resources } = this
     const used = new Set<Picture>()
+    this.compounds = 0
+    this.drawn.clear()
     const scene = this.target('scene')
-    const from = previous && this.texture(previous, used)
-    const to = current && this.texture(current, used)
-    this.background(scene, frame, from ?? to, used)
-    if (from) this.layer(scene, from, frame.previous?.visual, frame.zoom)
-    if (to && from && frame.mix < 1) {
-      const incoming = this.target('incoming')
-      this.background(incoming, frame, to, used)
-      this.layer(incoming, to, frame.current?.visual, frame.zoom)
-      if (frame.transition === 'wipe-left' || frame.transition === 'wipe-right') {
-        const reveal = Math.round(width * frame.mix)
-        gl.enable(gl.SCISSOR_TEST)
-        gl.scissor(frame.transition === 'wipe-left' ? width - reveal : 0, 0, reveal, height)
-        this.quad(scene, incoming)
-        gl.disable(gl.SCISSOR_TEST)
-      } else if (frame.transition === 'dip') {
-        this.quad(scene, this.solid(0), { opacity: Math.min(1, frame.mix * 2) })
-        this.quad(scene, incoming, { opacity: Math.max(0, frame.mix * 2 - 1) })
-      } else this.quad(scene, incoming, { opacity: frame.mix })
-    } else if (to) this.layer(scene, to, frame.current?.visual, frame.zoom)
-    if (frame.flash > 0) this.quad(scene, this.solid(255), { opacity: frame.flash })
-    overlays.forEach((picture, index) => {
-      if (picture) this.layer(scene, this.texture(picture, used), frame.overlays[index].visual, 1, true)
-    })
-    this.titles(scene, frame)
+    this.compose(scene, 'scene', frame, (_layer, place) => (place === 'current' ? current : place === 'previous' ? previous : overlays[place]), pictureOf, used)
     this.quad(null, scene)
     for (const [picture, { texture }] of resources.uploads)
       if (!used.has(picture)) {
         gl.deleteTexture(texture)
         resources.uploads.delete(picture)
       }
+    for (const [name, { texture, framebuffer }] of resources.targets)
+      if (name.includes(':') && !this.drawn.has(name)) {
+        gl.deleteTexture(texture)
+        gl.deleteFramebuffer(framebuffer)
+        resources.targets.delete(name)
+      }
+    for (const [name, { texture }] of resources.titles)
+      if (!this.drawn.has(name)) {
+        gl.deleteTexture(texture)
+        resources.titles.delete(name)
+      }
+  }
+
+  private compose(
+    scene: Target, name: string, frame: Frame,
+    own: (layer: Layer | undefined, place: 'current' | 'previous' | number) => Picture | undefined,
+    pictureOf: (layer: Layer) => Picture | undefined, used: Set<Picture>,
+  ): void {
+    const { gl, width, height } = this
+    const textureOf = (layer: Layer | undefined, place: 'current' | 'previous' | number) => {
+      if (layer?.inner) return this.compound(layer.inner, pictureOf, used)
+      const picture = own(layer, place)
+      return picture && this.texture(picture, used)
+    }
+    // Inside a compound nothing lies below the shots.
+    const background = (target: Target, picture: Texture | undefined) =>
+      name === 'scene' ? this.background(target, frame, picture, used) : this.clear(target, [0, 0, 0], 0)
+    const from = textureOf(frame.previous, 'previous')
+    const to = textureOf(frame.current, 'current')
+    background(scene, from ?? to)
+    if (from) this.layer(scene, from, frame.previous?.visual, frame.zoom)
+    if (to && from && frame.mix < 1) {
+      const incoming = this.target(this.sized('incoming'))
+      background(incoming, to)
+      this.layer(incoming, to, frame.current?.visual, frame.zoom)
+      if (frame.transition === 'wipe-left' || frame.transition === 'wipe-right') {
+        const reveal = Math.round(width * frame.mix)
+        gl.enable(gl.SCISSOR_TEST)
+        gl.scissor(frame.transition === 'wipe-left' ? width - reveal : 0, 0, reveal, height)
+        this.quad(scene, incoming, { replace: true })
+        gl.disable(gl.SCISSOR_TEST)
+      } else if (frame.transition === 'dip') {
+        this.quad(scene, this.solid(0), { opacity: Math.min(1, frame.mix * 2) })
+        this.quad(scene, incoming, { opacity: Math.max(0, frame.mix * 2 - 1), replace: true })
+      } else this.quad(scene, incoming, { opacity: frame.mix, replace: true })
+    } else if (to) this.layer(scene, to, frame.current?.visual, frame.zoom)
+    if (frame.flash > 0) this.quad(scene, this.solid(255), { opacity: frame.flash })
+    frame.overlays.forEach((layer, index) => this.layer(scene, textureOf(layer, index), layer.visual, 1, true))
+    this.titles(scene, frame, name)
   }
 
   dispose(): void {
@@ -621,7 +687,7 @@ export class Compositor {
     for (const { framebuffer } of resources.targets.values()) gl.deleteFramebuffer(framebuffer)
     for (const entry of [
       ...resources.targets.values(), ...resources.uploads.values(), ...resources.solids.values(),
-      resources.pattern, resources.titles,
+      ...resources.titles.values(), resources.pattern,
     ])
       if (entry) gl.deleteTexture(entry.texture)
     gl.deleteProgram(resources.quad.program)

@@ -166,6 +166,14 @@ export class Studio {
     await ruler.click({ position: { x: Math.min(box.width - 1, (seconds / total) * box.width), y: box.height - 3 } })
     await this.expectTime(seconds, 0.06)
   }
+  /** Moves the playhead to an exact frame at 30 frames per second, five frames per key press. */
+  async toFrame(frame: number) {
+    await this.page.keyboard.press('Home')
+    for (let at = 5; at <= frame; at += 5) {
+      await this.page.keyboard.press('Alt+ArrowRight')
+      await this.expectTime(at / 30, 0.001)
+    }
+  }
   async duration() {
     const text = await this.page.locator('.times').innerText()
     const [m, s, f] = text.split('/')[1].trim().split(':').map(Number)

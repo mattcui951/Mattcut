@@ -24,7 +24,7 @@ import {
 import type { ExportOptions, VideoFormat } from './render'
 import { Compositor } from './compositor'
 import { ExportError, openExportFile } from './export-file'
-import { Composition } from './render-composition'
+import { Composition, mediaLayers, type Layer } from './render-composition'
 import { abortable, NeedsMainThread, OfflineMedia, type Readers } from './render-media'
 
 /** Decoded sound as plain arrays, so that it can be handed to a worker. */
@@ -63,22 +63,19 @@ export async function unsupportedSizes(ratio: Scene['ratio'], fps: number, forma
 
 function renderPlan(composition: Composition, frameCount: number, fps: number) {
   const videoTimes = new Map<string, number[]>()
-  const lastSegmentFrame = new Map<string, number>()
+  const lastReaderFrame = new Map<string, number>()
   const lastClipFrame = new Map<string, number>()
   for (let index = 0; index < frameCount; index++) {
-    const { current, previous, overlays } = composition.frame(index / fps)
-    for (const layer of [current, previous, ...overlays]) {
-      if (!layer) continue
-      const { segment, clip } = layer
+    for (const { key, clip, time } of mediaLayers(composition.frame(index / fps))) {
       lastClipFrame.set(clip.id, index)
       if (clip.kind !== 'video') continue
-      const times = videoTimes.get(segment.id)
-      if (times) times.push(layer.time)
-      else videoTimes.set(segment.id, [layer.time])
-      lastSegmentFrame.set(segment.id, index)
+      const times = videoTimes.get(key)
+      if (times) times.push(time)
+      else videoTimes.set(key, [time])
+      lastReaderFrame.set(key, index)
     }
   }
-  return { videoTimes, lastSegmentFrame, lastClipFrame }
+  return { videoTimes, lastReaderFrame, lastClipFrame }
 }
 
 function audioSample({ channels, sampleRate }: Sound, start: number, end: number): AudioSample {
@@ -163,10 +160,12 @@ async function encode(
       }
 
       const frame = composition.frame(time)
-      const layers = [frame.current, frame.previous, ...frame.overlays]
-      const [current, previous, ...overlays] = await Promise.all(layers.map((layer) => media.get(layer)))
+      const layers = mediaLayers(frame)
+      const read = await Promise.all(layers.map((layer) => media.get(layer)))
+      const pictures = new Map(layers.map((layer, i) => [layer, read[i]]))
+      const pictureOf = (layer: Layer | undefined) => layer && pictures.get(layer)
       try {
-        compositor.paint(frame, current, previous, overlays)
+        compositor.paint(frame, pictureOf(frame.current), pictureOf(frame.previous), frame.overlays.map(pictureOf), pictureOf)
       } catch (error) {
         throw new ExportError(error instanceof Error ? error.message : String(error))
       }
@@ -174,8 +173,7 @@ async function encode(
       await abortable(video.add(time, 1 / fps), active)
 
       for (const layer of layers) {
-        if (!layer) continue
-        if (plan.lastSegmentFrame.get(layer.segment.id) === index) media.releaseSegment(layer.segment.id)
+        if (plan.lastReaderFrame.get(layer.key) === index) media.releaseVideo(layer.key)
         if (plan.lastClipFrame.get(layer.clip.id) === index) media.releaseClip(layer.clip.id)
       }
       if (index % 5 === 0) onProgress(((index + 1) / frameCount) * 0.97)
