@@ -1,4 +1,4 @@
-import { expectVideos, makeCopy, playing, renderAll, renderedLines, until, watchVideos } from '../cache'
+import { expectVideos, makeCopy, numbered, playing, renderAll, renderedLines, until, watchVideos } from '../cache'
 import { openProject, project, shot } from '../project'
 import { test, expect, type Studio } from '../studio'
 
@@ -24,7 +24,7 @@ for (const [name, change] of [
       await expect(renderedLines(s)).toHaveCount(1)
     }
     await page.keyboard.press('Home')
-    await s.expectPixel(0.06, 0.7, [200, 60, 40])
+    await expect.poll(async () => (await numbered(s)).frame).toBe(0)
     const seen = await playing(s, async () => {
       await page.keyboard.press('p')
       await until(s, 7.8)
@@ -32,7 +32,7 @@ for (const [name, change] of [
     })
     const list = seen.map(({ frame }) => frame)
     expect(list).not.toContain(-1)
-    expect(list.filter((frame, i) => frame < list[i - 1])).toEqual([])
+    expect(list.flatMap((frame, i) => (frame < list[i - 1] ? [`${list[i - 1]} to ${frame}`] : []))).toEqual([])
     const near = seen.filter(({ frame }) => frame > 140 && frame < 165)
     const gaps = near.slice(1).map(({ frame }, i) => frame - near[i].frame), holds = new Map<number, number>()
     for (const [i, { at, frame }] of near.entries()) if (near[i + 1]) holds.set(frame, (holds.get(frame) ?? 0) + near[i + 1].at - at)
