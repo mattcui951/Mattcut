@@ -21,6 +21,7 @@
 }
 .frame {
   position: relative;
+  isolation: isolate;
   width: calc(var(--zoom) * min(100cqw, var(--ratio) * 100cqh));
   aspect-ratio: var(--ratio);
 }

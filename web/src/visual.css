@@ -276,6 +276,11 @@
   border: 1px solid var(--accent);
   box-shadow: 0 0 0 1px #141518bf;
 }
+.visual-corner {
+  z-index: 2;
+  border-color: transparent;
+  box-shadow: none;
+}
 
 .visual-placement button {
   position: absolute;

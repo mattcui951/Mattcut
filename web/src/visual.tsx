@@ -765,32 +765,35 @@ export function Placement({
     onKeyDown: (event: KeyboardEvent<HTMLButtonElement>) => key(event, mode),
   })
 
+  const bounds = geometry && {
+    left: `${(0.5 + visual.x) * 100}%`,
+    top: `${(0.5 + visual.y) * 100}%`,
+    width: geometry.width,
+    height: geometry.height,
+    transform: `translate(-50%, -50%) rotate(${visual.rotation}deg)`,
+  }
+  // Two boxes, because the guides lie between them.
   return (
     <div className="visual-placement" ref={root}>
-      {geometry && (
-        <div
-          className="visual-bounds"
-          style={{
-            left: `${(0.5 + visual.x) * 100}%`,
-            top: `${(0.5 + visual.y) * 100}%`,
-            width: geometry.width,
-            height: geometry.height,
-            transform: `translate(-50%, -50%) rotate(${visual.rotation}deg)`,
-          }}
-        >
-          <button
-            className="visual-placement-move"
-            type="button"
-            aria-label="Move clip with arrow keys"
-            {...handlers('move')}
-          />
-          <button
-            className="visual-placement-resize"
-            type="button"
-            aria-label="Resize clip with arrow keys"
-            {...handlers('resize')}
-          />
-        </div>
+      {bounds && (
+        <>
+          <div className="visual-bounds" style={bounds}>
+            <button
+              className="visual-placement-move"
+              type="button"
+              aria-label="Move clip with arrow keys"
+              {...handlers('move')}
+            />
+          </div>
+          <div className="visual-bounds visual-corner" style={bounds}>
+            <button
+              className="visual-placement-resize"
+              type="button"
+              aria-label="Resize clip with arrow keys"
+              {...handlers('resize')}
+            />
+          </div>
+        </>
       )}
     </div>
   )

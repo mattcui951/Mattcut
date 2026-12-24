@@ -192,12 +192,74 @@ test('[GDE-03] guides belong to their timeline, stay in place in another aspect 
   await s.expectDraft((d) => [d.guides ?? null, d.otherSequences[0].timeline.guides.length], [null, 50])
 })
 
-test('[GDE-07] the placement box lies above the guides', async ({ studio: s, page }) => {
-  await s.start('quad.png')
-  await choose(s, 'Add vertical guide')
-  const box = await frame(s)
-  expect(await page.evaluate(([x, y]) => document.elementFromPoint(x, y)!.className, [box.x + box.width / 2, box.y + 60])).toBe('visual-placement-move')
-})
+for (const touch of [false, true])
+  test(`[GDE-07] guides lie above the box that moves the clip and below its resize handle, by ${touch ? 'touch' : 'mouse'}`, async ({ browser, baseURL }) => {
+    const context = await browser.newContext({ baseURL, serviceWorkers: 'block', ...(touch && { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true }) })
+    const page = await context.newPage(), s = new Studio(page)
+    if (touch) await s.open()
+    else await s.start('quad.png')
+    if (touch) await s.click('Tools')
+    await s.tool('Clip')
+    if (touch) await page.locator('.mobiletabs').getByRole('button', { name: 'Preview' }).click()
+    const add = async () => {
+      await choose(s, 'Add vertical guide')
+      await choose(s, 'Add horizontal guide')
+    }
+    await add()
+    const session = await context.newCDPSession(page)
+    const send = (type: string, ...points: number[][]) => session.send('Input.dispatchTouchEvent', { type, touchPoints: points.map(([x, y]) => ({ x, y })) } as never)
+    const drag = async (x: number, y: number, dx: number, dy: number) => {
+      if (touch) await send('touchStart', [x, y])
+      else await page.mouse.move(x, y).then(() => page.mouse.down())
+      for (let i = 1; i <= 5; i++) await (touch ? send('touchMove', [x + (dx * i) / 5, y + (dy * i) / 5]) : page.mouse.move(x + (dx * i) / 5, y + (dy * i) / 5))
+      await (touch ? send('touchEnd') : page.mouse.up())
+      await s.saved()
+    }
+    /** Where the guides and the clip are, in pixels of the screen. */
+    const places = async () => {
+      const d = await s.draft(), box = await frame(s), { x = 0, y = 0, scaleX = 1 } = d.segments[0].visual ?? {}
+      return { guides: d.guides.map((one: Draft) => one.at * (one.axis === 'x' ? box.width : box.height)), clip: [x * box.width, y * box.height], scale: scaleX }
+    }
+    const moved = async (by: { guides?: number[]; clip?: number[] }, act: () => Promise<void>) => {
+      const from = await places()
+      await act()
+      const to = await places()
+      for (const i of [0, 1]) {
+        near(to.guides[i] - from.guides[i], by.guides?.[i] ?? 0, by.guides?.[i] ? 1.5 : 0)
+        near(to.clip[i] - from.clip[i], by.clip?.[i] ?? 0, by.clip?.[i] ? 1.5 : 0)
+      }
+      return to.scale - from.scale
+    }
+    const undo = async () => {
+      await page.getByTitle(/^Undo/).click()
+      await s.saved()
+    }
+    for (const zoom of ['1', '2']) await test.step('zoom ' + zoom, async () => {
+      await page.getByLabel('Preview zoom').selectOption(zoom)
+      await page.locator('.preview-area').evaluate((el) => el.scrollTo((el.scrollWidth - el.clientWidth) / 2, (el.scrollHeight - el.clientHeight) / 2))
+      const box = await frame(s), x = box.x + box.width / 2, y = box.y + box.height / 2
+      expect(await moved({ guides: [30, 0] }, () => drag(x, y - 40, 30, 0))).toBe(0)
+      expect(await moved({ guides: [0, 25] }, () => drag(x - 60, y, 0, 25))).toBe(0)
+      expect(await moved({ clip: [20, -15] }, () => drag(x - 60, y - 40, 20, -15))).toBe(0)
+      await undo()
+      // The end of the frame, with a guide through the handle.
+      await page.locator('.preview-area').evaluate((el) => el.scrollTo(el.scrollWidth, el.scrollHeight))
+      const end = await frame(s), right = end.x + end.width, bottom = end.y + end.height
+      const line = (await guide(s, 'Vertical').boundingBox())!, at = line.x + line.width / 2
+      await moved({ guides: [right - 10 - at, 0] }, () => drag(at, bottom - 60, right - 10 - at, 0))
+      expect(await moved({}, () => drag(right - 10, bottom - 10, -40, -22))).toBeLessThan(-0.05)
+      await undo()
+      await choose(s, 'Lock guides')
+      expect(await moved({ clip: [-20, -15] }, () => drag(right - 10, bottom - 60, -20, -15))).toBe(0)
+      await undo()
+      await choose(s, 'Lock guides', 'Show guides')
+      expect(await moved({ clip: [-20, -15] }, () => drag(right - 10, bottom - 60, -20, -15))).toBe(0)
+      await undo()
+      await choose(s, 'Show guides', 'Clear guides')
+      await add()
+    })
+    await context.close()
+  })
 
 test('[GDE-07] by touch a guide has a grab area of 24 px, and a second finger zooms instead of moving it', async ({ browser, baseURL }) => {
   const context = await browser.newContext({ baseURL, viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, serviceWorkers: 'block' })
