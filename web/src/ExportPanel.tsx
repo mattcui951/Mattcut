@@ -1,9 +1,9 @@
 import { Download, FileMusic, FileVideo, FolderOpen } from 'lucide-react'
-import { useEffect, useState, type RefObject } from 'react'
+import { useEffect, useRef, useState, type RefObject } from 'react'
 import { downloadWav, mixdown } from './audio'
 import { clock, type Project } from './project'
 import { defaultVideoBitrate, exportDimensions, resolutions, type Resolution } from './model'
-import { exportVideo, type VideoFormat } from './render'
+import { dismissExport, exportVideo, type VideoFormat } from './render'
 import './ExportPanel.css'
 
 const formats = {
@@ -43,6 +43,10 @@ export function ExportPanel({
   const [result, setResult] = useState<Result | null>(null)
   const [mixing, setMixing] = useState(false)
   const [saving, setSaving] = useState(false)
+  const copying = useRef<Promise<unknown>>(undefined)
+  const keepFor = (copy: Promise<unknown>) => {
+    copying.current = Promise.all([copying.current, copy])
+  }
   const [message, setMessage] = useState<{ text: string; error?: boolean } | null>(null)
   const fps = p.fps ?? 30
   const visible = !!(p.segments.length || p.overlays?.length || p.texts?.length)
@@ -66,7 +70,11 @@ export function ExportPanel({
 
   useEffect(() => {
     if (!result) return
-    return () => URL.revokeObjectURL(result.url)
+    return () => {
+      URL.revokeObjectURL(result.url)
+      // A copy that is still being made keeps the file until it is done.
+      void Promise.resolve(copying.current).then(() => dismissExport(result.blob))
+    }
   }, [result])
 
   async function render() {
@@ -85,11 +93,12 @@ export function ExportPanel({
     abort.current = controller
     setMessage(null)
     setProgress(0)
+    let blob: Blob | undefined
     try {
       const audio = await mixdown(p, report)
       controller.signal.throwIfAborted()
       let videoBitrate = 0
-      const blob = await exportVideo(p, audio, resolution, setProgress, controller.signal, {
+      blob = await exportVideo(p, audio, resolution, setProgress, controller.signal, {
         format,
         bitrate: target,
         onVideoBitrate: (value) => {
@@ -97,7 +106,7 @@ export function ExportPanel({
         },
       })
       controller.signal.throwIfAborted()
-      const container = (Object.keys(formats) as VideoFormat[]).find((key) => blob.type === formats[key].mime)
+      const container = (Object.keys(formats) as VideoFormat[]).find((key) => blob!.type === formats[key].mime)
       if (!container) throw new Error('The encoder returned an unknown video format.')
       setResult({
         blob,
@@ -107,6 +116,7 @@ export function ExportPanel({
         videoBitrate,
       })
     } catch (error) {
+      if (blob) void dismissExport(blob)
       if (abort.current !== controller) return
       setMessage(
         controller.signal.aborted
@@ -288,12 +298,18 @@ export function ExportPanel({
         </>
       ) : result ? (
         <div className="export-actions">
-          <a className="primary wide" href={result.url} download={result.name}>
+          <a
+            className="primary wide"
+            href={result.url}
+            download={result.name}
+            // A download fails if its file is deleted before the browser has opened it, and nothing reports when it has.
+            onClick={() => keepFor(new Promise((later) => setTimeout(later, 10_000)))}
+          >
             <Download />
             Download {result.format.toUpperCase()}
           </a>
           {canPick && (
-            <button className="soft wide" onClick={() => void saveAs()} disabled={saving}>
+            <button className="soft wide" onClick={() => keepFor(saveAs())} disabled={saving}>
               <FolderOpen />
               {saving ? 'Saving…' : 'Save as…'}
             </button>

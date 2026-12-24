@@ -252,6 +252,20 @@ export function frameBytes(path: string, time: number) {
   return execFileSync('ffmpeg', ['-v', 'error', '-ss', String(time), '-i', path, '-frames:v', '1',
     '-vf', 'format=rgb24', '-f', 'rawvideo', 'pipe:1'], { maxBuffer: 64 * 1024 * 1024 })
 }
+/** The export files in the browser's private storage. */
+export const privateExports = (page: Page) =>
+  page.evaluate(async () => {
+    const files: { name: string; size: number }[] = []
+    try {
+      const folder = await (await navigator.storage.getDirectory()).getDirectoryHandle('exports')
+      for await (const [name, handle] of (folder as unknown as { entries(): AsyncIterable<[string, FileSystemFileHandle]> }).entries())
+        files.push({ name, size: (await handle.getFile()).size })
+    } catch (error) {
+      // A file can be deleted while it is being read, and the folder is made by the first export.
+      if ((error as Error).name !== 'NotFoundError') throw error
+    }
+    return files
+  })
 /** Runs extra code at the start of the export worker, to remove or break something there. */
 export const patchWorker = (page: Page, code: string) =>
   page.route('**/export-worker-*.js', async (route) => {

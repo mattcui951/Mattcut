@@ -10,6 +10,7 @@ export type ExportRequest =
       audio: Sound | null
       height: Resolution
       options: Omit<ExportOptions, 'onVideoBitrate'>
+      id?: string
     }
   | { type: 'cancel' }
 export type ExportReply =
@@ -55,7 +56,7 @@ globalThis.addEventListener('message', async ({ data }: MessageEvent<ExportReque
       (value) => reply({ type: 'progress', value }),
       controller.signal,
       { ...data.options, onVideoBitrate: (value) => reply({ type: 'bitrate', value }) },
-      { canvas: new OffscreenCanvas(1, 1), readers },
+      { canvas: new OffscreenCanvas(1, 1), readers, id: data.id },
     )
     reply({ type: 'done', blob })
   } catch (error) {

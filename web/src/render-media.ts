@@ -6,6 +6,7 @@ import {
   type InputVideoTrack,
   type WrappedCanvas,
 } from 'mediabunny'
+import { ExportError } from './export-file'
 import type { Clip } from './model'
 import { loopTime, type Layer, type Picture } from './render-composition'
 
@@ -17,9 +18,6 @@ export type Readers = {
   video: (clip: Clip, signal: AbortSignal) => ReadVideo
 }
 type VideoTrack = { track: InputVideoTrack; firstTimestamp: number }
-
-/** Ends the export with its message. Another encoder would not help. */
-export class ExportError extends Error {}
 
 /** The worker cannot read a source or draw. The page starts the export again on the main thread. */
 export class NeedsMainThread extends ExportError {}

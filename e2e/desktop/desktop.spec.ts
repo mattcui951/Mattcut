@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process'
-import { copyFileSync, existsSync } from 'node:fs'
+import { copyFileSync, existsSync, statSync } from 'node:fs'
 import { join } from 'node:path'
-import { expect, fixture, probe, type Draft, type Studio } from '../studio'
+import { expect, fixture, privateExports, probe, type Draft, type Studio } from '../studio'
 import { journeys } from '../journeys'
 import { root } from '../paths'
 import { electronPath, test, type DesktopStudio } from './app'
@@ -270,6 +270,23 @@ test('[DSK-20][DSK-21] a video and a project are written to disk', async ({ app:
   const saved = await s.download(() => s.page.keyboard.press('Control+s'))
   expect(saved.name).toBe('Untitled edit.mattcut')
 })
+test('an export is kept in private storage until its panel closes or the app restarts', async ({ app: s, launch }) => {
+  test.slow()
+  await s.start('clip.mp4')
+  const video = await s.exportVideo()
+  const [stored] = await privateExports(s.page)
+  expect(statSync(video.path).size).toBe(stored.size)
+  await s.dialog('Export video').getByTitle('Close').click()
+  await expect.poll(() => privateExports(s.page), { timeout: 15_000 }).toEqual([])
+  await s.click('Export')
+  await s.click('Export video')
+  await expect(s.dialog('Export video').getByRole('link', { name: /^Download / })).toBeVisible({ timeout: 60_000 })
+  expect(await privateExports(s.page)).toHaveLength(1)
+  await s.app.close()
+  const again = await launch(s.profile)
+  await expect.poll(() => privateExports(again.page)).toEqual([])
+})
+
 test('[DSK-22] the preview fills the screen and Escape leaves it', async ({ app: s }) => {
   await s.start('quad.png')
   await s.page.getByTitle(/full ?screen/i).first().click()

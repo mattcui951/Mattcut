@@ -6,6 +6,7 @@ import { lazy, Suspense } from 'react'
 import App from './App'
 import './studio.css'
 import { monitorUpdates } from './updates'
+import { cleanExports } from './export-file'
 const BrowserCheck = lazy(() => import('./BrowserCheck'))
 createRoot(document.getElementById('root')!).render(
   new URLSearchParams(location.search).get('check') === '1' ? (
@@ -17,3 +18,4 @@ createRoot(document.getElementById('root')!).render(
   ),
 )
 monitorUpdates()
+void cleanExports()

@@ -23,6 +23,7 @@ export function exportInWorker(
   onProgress: (fraction: number) => void,
   signal: AbortSignal,
   { onVideoBitrate, ...options }: ExportOptions = {},
+  id?: string,
 ): Promise<Blob | undefined> {
   return new Promise((resolve, reject) => {
     const worker = new Worker(new URL('./export-worker.ts', import.meta.url), { type: 'module' })
@@ -53,7 +54,7 @@ export function exportInWorker(
     }
     signal.addEventListener('abort', cancel, { once: true })
     worker.postMessage(
-      { type: 'start', scene, audio, height, options } satisfies ExportRequest,
+      { type: 'start', scene, audio, height, options, id } satisfies ExportRequest,
       audio ? audio.channels.map((channel) => channel.buffer) : [],
     )
   })

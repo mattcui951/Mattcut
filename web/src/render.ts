@@ -1,5 +1,6 @@
 import { Compositor } from './compositor'
 import { exportInWorker, exportScene } from './export-client'
+import { holdExport } from './export-file'
 import { exportDimensions, type Clip, type Resolution, type Scene } from './model'
 import {
   Composition,
@@ -18,6 +19,12 @@ export type ExportOptions = {
   onVideoBitrate?: (averageBitsPerSecond: number) => void
 }
 
+const dismissals = new WeakMap<Blob, () => Promise<void>>()
+
+/** Deletes a finished export from private storage. Call it when the result leaves the screen. */
+export const dismissExport = async (blob: Blob) => dismissals.get(blob)?.()
+
+/** The result lives in private storage where the browser has it, until `dismissExport`. */
 export async function exportVideo(
   scene: Scene,
   audio: AudioBuffer | null,
@@ -34,16 +41,27 @@ export async function exportVideo(
   const sound = audio && { sampleRate: audio.sampleRate, length, channels: channels(audio) }
   // The worker gets its own copy of the sound, because sending it away empties the original.
   const copy = sound && { ...sound, channels: sound.channels.map((channel) => channel.slice()) }
-  const blob = await exportInWorker(plain, copy, height, onProgress, signal, options)
-  if (blob) return blob
-  const [{ renderExport }, { elementReaders }] = await Promise.all([
-    import('./render-export'),
-    import('./media-elements'),
-  ])
-  return renderExport(plain, sound, height, onProgress, signal, options ?? {}, {
-    canvas: document.createElement('canvas'),
-    readers: elementReaders,
-  })
+  const id = navigator.locks ? crypto.randomUUID() : undefined
+  const dismiss = id && (await holdExport(id))
+  try {
+    let blob = await exportInWorker(plain, copy, height, onProgress, signal, options, id)
+    if (!blob) {
+      const [{ renderExport }, { elementReaders }] = await Promise.all([
+        import('./render-export'),
+        import('./media-elements'),
+      ])
+      blob = await renderExport(plain, sound, height, onProgress, signal, options ?? {}, {
+        canvas: document.createElement('canvas'),
+        readers: elementReaders,
+        id,
+      })
+    }
+    if (dismiss) dismissals.set(blob, dismiss)
+    return blob
+  } catch (error) {
+    if (dismiss) await dismiss()
+    throw error
+  }
 }
 
 export const previewQualities = { auto: 'Automatic', full: 'Full', half: 'Half', quarter: 'Quarter' }

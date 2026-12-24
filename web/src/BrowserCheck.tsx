@@ -4,7 +4,7 @@ import { blank, loadMedia, loadSong, uid, type Project } from './project'
 import { decodeCameraAudio, mixdown } from './audio'
 import { packageProject, unpackProject } from './portable'
 import { splitShot } from './editing'
-import { exportVideo } from './render'
+import { dismissExport, exportVideo } from './render'
 import './browser-check.css'
 
 const tasks = [
@@ -76,9 +76,11 @@ export default function BrowserCheck() {
   const [progress, setProgress] = useState(0)
   const [copy, setCopy] = useState('')
   const [output, setOutput] = useState('')
+  const exported = useRef<Blob>(undefined)
   useEffect(
     () => () => {
       if (output) URL.revokeObjectURL(output)
+      if (output && exported.current) void dismissExport(exported.current)
     },
     [output],
   )
@@ -102,6 +104,7 @@ export default function BrowserCheck() {
     setOutput('')
     setProgress(0)
     const urls: string[] = []
+    let unseen: Blob | undefined
     const done = (detail: string) => setResults((old) => [...old, detail])
     try {
       const clip = await loadMedia(await sample('1.mp4', 'video/mp4'))
@@ -150,6 +153,7 @@ export default function BrowserCheck() {
       const audio = audible(await mixdown(restored))
       done(audio.numberOfChannels + ' channels')
       const blob = await exportVideo(restored, audio, 720, setProgress, new AbortController().signal)
+      unseen = exported.current = blob
       const format = blob.type.split(';')[0].split('/')[1]
       done(format.toUpperCase() + ' · ' + Math.round(blob.size / 1024) + ' KB')
       const file = new File([blob], 'sample.' + format, { type: blob.type })
@@ -159,12 +163,14 @@ export default function BrowserCheck() {
         throw Error('Unexpected output size or duration.')
       const url = URL.createObjectURL(blob)
       setOutput(url)
+      unseen = undefined
       const video = preview.current!
       video.src = url
       await play(video)
       audible(await decodeCameraAudio(file, decoded.duration))
       done('Video + sound')
     } catch (e) {
+      if (unseen) void dismissExport(unseen)
       setFailure(e instanceof Error ? e.message : 'Could not complete this step.')
     } finally {
       urls.forEach((url) => URL.revokeObjectURL(url))

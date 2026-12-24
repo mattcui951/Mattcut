@@ -7,6 +7,7 @@ import {
   Mp4OutputFormat,
   Output,
   Quality,
+  StreamTarget,
   WebMOutputFormat,
   canEncodeAudio,
   canEncodeVideo,
@@ -14,17 +15,19 @@ import {
 import { defaultVideoBitrate, exportDimensions, type Resolution, type Scene } from './model'
 import type { ExportOptions } from './render'
 import { Compositor } from './compositor'
+import { ExportError, openExportFile } from './export-file'
 import { Composition } from './render-composition'
-import { abortable, ExportError, NeedsMainThread, OfflineMedia, type Readers } from './render-media'
+import { abortable, NeedsMainThread, OfflineMedia, type Readers } from './render-media'
 
 /** Decoded sound as plain arrays, so that it can be handed to a worker. */
 export type Sound = { sampleRate: number; length: number; channels: Float32Array[] }
-/** What differs between the export worker and the main thread. */
-export type Surroundings = { canvas: HTMLCanvasElement | OffscreenCanvas; readers: Readers }
+/** What differs between the export worker and the main thread. Without an id the result stays in memory. */
+export type Surroundings = { canvas: HTMLCanvasElement | OffscreenCanvas; readers: Readers; id?: string }
 
 const FRAME_RATES = [24, 25, 30, 60]
 const AUDIO_RATE = 48_000
-const AUDIO_QUALITY = new Quality({ bitrate: 160_000 })
+const AUDIO_BITRATE = 160_000
+const AUDIO_QUALITY = new Quality({ bitrate: AUDIO_BITRATE })
 const MP4 = { format: Mp4OutputFormat, video: 'avc', audio: 'aac' } as const
 const WEBM = { format: WebMOutputFormat, video: 'vp9', audio: 'opus' } as const
 const WEBM_VP8 = { ...WEBM, video: 'vp8' } as const
@@ -73,7 +76,7 @@ function audioSample({ channels, sampleRate }: Sound, start: number, end: number
 async function encode(
   encoder: Encoder,
   compositor: Compositor,
-  { canvas, readers }: Surroundings,
+  { canvas, readers, id }: Surroundings,
   composition: Composition,
   frameCount: number,
   fps: number,
@@ -81,14 +84,21 @@ async function encode(
   track: Sound | null,
   audioLength: number,
   videoQuality: Quality,
+  expectedBytes: number,
   onProgress: (fraction: number) => void,
   signal: AbortSignal,
 ) {
   const local = new AbortController()
   const active = AbortSignal.any([signal, local.signal])
   const media = new OfflineMedia(plan.videoTimes, active, readers)
-  const target = new BufferTarget()
-  const output = new Output({ format: new encoder.format(), target })
+  const file = id && (await openExportFile(id, new encoder.format().fileExtension, expectedBytes))
+  // Leaves room for the index at the start, so that the file plays before it is fully loaded.
+  const reserve = !!file && encoder.format !== WebMOutputFormat
+  const memory = new BufferTarget()
+  const output = new Output({
+    format: new encoder.format(reserve ? { fastStart: 'reserve' } : {}),
+    target: file ? new StreamTarget(file.writable, { chunked: true }) : memory,
+  })
   let videoBytes = 0
   const video = new CanvasSource(canvas, {
     codec: encoder.video,
@@ -105,10 +115,13 @@ async function encode(
           transform: { numberOfChannels: Math.min(track.channels.length, 2), sampleRate: AUDIO_RATE },
         })
       : null
-  output.addVideoTrack(video, { frameRate: fps })
-  if (audio) output.addAudioTrack(audio)
+  output.addVideoTrack(video, { frameRate: fps, maximumPacketCount: reserve ? frameCount : undefined })
+  // Mediabunny's advice: at most one packet per 10 ms of sound, plus a third.
+  const audioPackets = track && Math.ceil((audioLength / track.sampleRate) * 100 * 1.33) + 10
+  if (audio) output.addAudioTrack(audio, { maximumPacketCount: reserve ? audioPackets! : undefined })
 
   let audioCursor = 0
+  let finished = false
   try {
     await abortable(output.start(), active)
     for (let index = 0; index < frameCount; index++) {
@@ -150,15 +163,19 @@ async function encode(
     onProgress(0.97)
     await abortable(output.finalize(), active)
     active.throwIfAborted()
-    if (!target.buffer?.byteLength) throw new Error('The video encoder returned an empty file.')
+    const type = output.format.mimeType
+    const blob = file ? await file.finish(type) : new Blob(memory.buffer ? [memory.buffer] : [], { type })
+    if (!blob.size) throw new Error('The video encoder returned an empty file.')
+    finished = true
     return {
-      blob: new Blob([target.buffer], { type: output.format.mimeType }),
+      blob,
       videoBitrate: (videoBytes * 8 * fps) / frameCount,
     }
   } finally {
     local.abort()
     media.dispose()
     if (output.state !== 'finalized') await output.cancel().catch(() => undefined)
+    if (file && !finished) await file.remove()
   }
 }
 
@@ -196,6 +213,7 @@ export async function renderExport(
   const frameCount = Math.ceil(scene.duration * fps)
   const audioLength = audio ? Math.min(audio.length, Math.round(scene.duration * audio.sampleRate)) : 0
   const videoQuality = new Quality({ bitrate })
+  const expectedBytes = (((bitrate + (audioLength ? AUDIO_BITRATE : 0)) * scene.duration) / 8) * 1.1
   const plan = renderPlan(composition, frameCount, fps)
   let progress = 0
   const report = (value: number) => {
@@ -245,6 +263,7 @@ export async function renderExport(
           audio,
           audioLength,
           videoQuality,
+          expectedBytes,
           report,
           signal,
         )
