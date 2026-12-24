@@ -4,7 +4,7 @@ import { ExportError, openExportFile } from './export-file'
 import { makeCopy } from './make-copy'
 import type { Resolution, Scene } from './model'
 import { renderExport } from './render-export'
-import { NeedsMainThread, readBitmap, type Readers } from './render-media'
+import { MediaReadError, readBitmap, type Readers } from './render-media'
 import type { WorkerReply } from './work'
 
 export type CacheRequest =
@@ -54,8 +54,8 @@ globalThis.addEventListener('message', async ({ data }: MessageEvent<CacheReques
           { canvas: new OffscreenCanvas(1, 1), readers, open, turn })
     reply({ done: blob.size })
   } catch (error) {
-    // The page has its own words for a source that cannot be used.
-    const known = data.type === 'part' ? !(error instanceof NeedsMainThread) : error instanceof ExportError
+    // The page has its own words for a source that cannot be used. An unreadable background picture has no message either.
+    const known = data.type === 'part' ? !(error instanceof MediaReadError) : error instanceof ExportError
     reply({ error: known && error instanceof Error ? error.message : '' })
   }
 })

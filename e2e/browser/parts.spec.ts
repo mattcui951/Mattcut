@@ -159,6 +159,37 @@ test('[PRT-05] the popover renders the selected part widened to whole parts, onl
   await expect(renderedLines(s).first()).toHaveAttribute('aria-hidden', 'true')
 })
 
+test('[PRT-11] parts with media that cannot be rendered ahead give one message, and the others are rendered', async ({ studio: s, page }, info) => {
+  await s.open()
+  // The first and the third part show a drawing, which only the page can read.
+  await openProject(s, info, project({ segments: [shot('a', 'clip', 0, 5), shot('b', 'quad', 5, 10), shot('c', 'clip', 10, 15), shot('d', 'quad', 15, 20)] }, 'drawing.svg'))
+  await page.evaluate(() => {
+    const seen = ((window as unknown as { notices: string[] }).notices = [] as string[])
+    new MutationObserver((list) => {
+      for (const { addedNodes } of list) for (const node of addedNodes) if (node.parentElement?.closest('.notice') || (node as Element).matches?.('.notice')) seen.push(node.textContent!)
+    }).observe(document.body, { childList: true, subtree: true })
+  })
+  await openSmooth(s)
+  await s.button('Render the timeline', smooth(s)).click()
+  const message = 'This part has media that cannot be rendered ahead. It still plays.'
+  await expect(s.notice).toContainText(message)
+  await s.notice.getByRole('button').click()
+  await openSmooth(s)
+  await expect(smooth(s)).toContainText('2 of 4 parts rendered', { timeout: 30_000 })
+  await expect(s.button('Cancel', smooth(s))).toHaveCount(0)
+  await page.waitForTimeout(300)
+  expect(await page.evaluate(() => (window as unknown as { notices: string[] }).notices)).toEqual([message])
+  await page.keyboard.press('Escape')
+  await expect(renderedLines(s)).toHaveCount(2)
+  await page.keyboard.press('Home')
+  await page.keyboard.press('p')
+  await until(s, 1)
+  await s.expectPixel(0.5, 0.5, [0x20, 0xc0, 0x40])
+  await until(s, 11)
+  await s.expectPixel(0.5, 0.5, [0x20, 0xc0, 0x40])
+  await page.keyboard.press('k')
+})
+
 test('[PRT-06] an edit leaves the running part alone and takes back the waiting ones that no longer apply', async ({ studio: s, page }, info) => {
   test.setTimeout(90_000)
   await s.open()

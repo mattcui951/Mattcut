@@ -263,7 +263,7 @@ export async function renderExport(
     compositor = new Compositor(canvas)
   } catch (error) {
     // Some browsers offer WebGL 2 on the page only.
-    throw typeof document === 'undefined' ? new NeedsMainThread() : error
+    throw typeof document === 'undefined' ? new NeedsMainThread('Could not complete this action.') : error
   }
 
   onProgress(0)

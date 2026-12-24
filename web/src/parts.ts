@@ -113,13 +113,19 @@ export async function renderParts(start: number, end: number, report: (message: 
   const touched = parts.filter((part) => part.start < end - 1e-6 && part.end > start + 1e-6)
   if (touched.some(({ index }) => !names[index])) report(offline)
   const plain = exportScene(scene), height = heightOf(scene), bitrate = defaultVideoBitrate(height) * 2
+  let told = false
+  const failed = (message: string) => {
+    if (message) report(message)
+    else if (!told) report('This part has media that cannot be rendered ahead. It still plays.')
+    told ||= !message
+  }
   addJobs(touched.flatMap(({ index, start, end, frames }) => {
     const name = names[index], bytes = ((bitrate * (end - start)) / 8) * 1.1
     return !name || cacheState().entries.has(name) ? [] : [{
       name, kind: 'render' as const, label: 'Rendered part · ' + clock(start), bytes,
       request: () => ({ type: 'part' as const, name, scene: plain, height, bitrate, frames, bytes }),
       applies: () => applies(name),
-      failed: (message: string) => void applies(name).then((still) => still && report(message || 'Could not complete this action.')),
+      failed: (message: string) => void applies(name).then((still) => still && failed(message)),
     }]
   }))
 }
