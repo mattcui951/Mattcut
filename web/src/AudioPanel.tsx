@@ -6,6 +6,7 @@ import type { Segment } from './model'
 import { seconds, uid, type Project } from './project'
 import { canSplit, splitItem } from './items'
 import { TrimButtons, type Trim } from './TrimButtons'
+import { openToDo } from './compounds'
 import { isLocked } from './tracks'
 import './audio.css'
 
@@ -126,7 +127,8 @@ export function AudioPanel({ p, time, selected, edit, activeId, select, report, 
   const [busy, work] = useState('')
   const audio = p.audio ?? []
   const current = audio.find((track) => track.id === activeId)
-  const camera = p.clips.find((clip) => clip.id === selected?.clipId && clip.kind === 'video')
+  const camera = p.clips.find((clip) => clip.id === selected?.clipId && clip.kind !== 'image')
+  const compound = camera?.kind === 'compound'
 
   useEffect(() => {
     active.current = true
@@ -455,7 +457,7 @@ export function AudioPanel({ p, time, selected, edit, activeId, select, report, 
 
       <section className="audio-section" aria-label="Camera audio">
         <h3>Camera audio</h3>
-        {selected && camera?.file ? (
+        {selected && camera && (camera.file || compound) ? (
           <fieldset className="itemSettings" disabled={isLocked(p, selected)}>
             <p className="audio-source" title={camera.name}>
               {camera.name}
@@ -469,7 +471,8 @@ export function AudioPanel({ p, time, selected, edit, activeId, select, report, 
             <button
               className="soft audio-extract"
               type="button"
-              disabled={Boolean(busy)}
+              disabled={compound || Boolean(busy)}
+              title={compound ? openToDo : undefined}
               onClick={() => void extract()}
             >
               <AudioLines size={15} /> Extract to audio clip

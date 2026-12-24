@@ -3,7 +3,9 @@ import { createPortal } from 'react-dom'
 import { Ellipsis } from 'lucide-react'
 import { besideAnchor } from './popover'
 
-export type Command = { label: string; keys?: string; off?: boolean; run: () => void }
+/** `why` says in the tooltip what stands against a command that is off. */
+export type Command = { label: string; keys?: string; off?: boolean; why?: string; run: () => void }
+export const tip = ({ label, keys, off, why }: Command) => (off && why ? why : keys ? `${label} (${keys})` : label)
 export type ItemMenuHandle = { open: (anchor: Pick<DOMRect, 'left' | 'top' | 'bottom'>) => void }
 
 /** The More button, and the menu it shares with a right-click and the menu key. */
@@ -56,12 +58,13 @@ export function ItemMenu({ groups, ref }: { groups: Command[][]; ref: Ref<ItemMe
         >
           {groups.map((commands, index) => (
             <div key={index} role="group">
-              {commands.map(({ label, keys, off, run }) => (
+              {commands.map(({ label, keys, off, why, run }) => (
                 <button
                   key={label}
                   type="button"
                   role="menuitem"
                   disabled={off}
+                  title={off ? why : undefined}
                   onClick={() => {
                     menu.current?.hidePopover()
                     run()

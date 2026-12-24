@@ -19,6 +19,24 @@
   display: block;
 }
 
+/* The bar of an open compound clip, where the switcher is otherwise. Its names give way first. */
+.tools:has(> .sequence-back) {
+  min-width: 0;
+}
+.tools button.sequence-back {
+  flex: 0 1 auto;
+  min-width: 64px;
+}
+.sequence-open {
+  flex: 0 1 auto;
+  min-width: 40px;
+  max-width: 110px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+}
+
 .sequence-menu {
   position: fixed;
   inset: auto;

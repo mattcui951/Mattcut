@@ -1,12 +1,15 @@
-import { followMain, patchShot, shortestShot, timed } from './editing'
-import { exportDimensions, type Clip, type Segment } from './model'
-import { blank, uid, type Media, type Project, type Sequence, type SequenceInfo, type TimelineData } from './project'
+import type { AudioItem } from './audio'
+import { followMain, patchShot, shortestShot, timed, withEnds, withoutFade } from './editing'
+import { exportDimensions, type Clip, type Segment, type Track } from './model'
+import { blank, clamp, uid, type Media, type Project, type Sequence, type SequenceInfo, type TimelineData } from './project'
 import { speedOf } from './render-composition'
 import { allItems, isAudio, isShot, isText, removeItems, type AnyItem } from './selection'
 import { currentSequence, sequenceNameLimit, switchSequence, timelineData } from './sequences'
 import { mainTrack, meets, newTrack, protect, settle, tolerance, trackEnd } from './tracks'
 
 export const nestingLimit = 4
+/** Why a command does not work on a compound shot. */
+export const openToDo = 'Open the compound clip to do this.'
 
 type Shots = Pick<TimelineData, 'segments' | 'overlays'>
 export const shotsOf = ({ segments, overlays }: Shots): Segment[] => [...segments, ...(overlays ?? [])]
@@ -236,4 +239,116 @@ export function makeCompound(p: Project, ids: string[]): { project: Project; id:
   })
   checkDepth(project)
   return { project, id: made.id }
+}
+
+/** The thumbnail of the first shot or overlay inside, for an angle on its own track. */
+export function thumbOf(p: Project, { clipId, angle }: Pick<Segment, 'clipId' | 'angle'>): string {
+  const clip = p.clips.find(({ id }) => id === clipId)
+  if (clip?.kind !== 'compound') return clip?.thumb ?? ''
+  const inside = timelines(p).find(({ id }) => id === clip.sequence)
+  const shots = inside ? shotsOf(inside.timeline).filter(({ track }) => !angle || track === angle) : []
+  const first = shots.reduce<Segment | undefined>((best, shot) => (!best || shot.start < best.start ? shot : best), undefined)
+  return first ? thumbOf(p, first) : ''
+}
+
+/** Opens the timeline of a compound shot at the place that was under the playhead. */
+export function openCompound(p: Project, shot: Segment, time: number): Project {
+  const from = currentSequence(p), clip = p.clips.find(({ id }) => id === shot.clipId)!
+  const next = switchSequence(p, clip.sequence!, time)
+  const playhead = clamp(shot.offset + (clamp(time, shot.start, shot.end) - shot.start) * speedOf(shot), 0, next.duration)
+  return { ...next, activeSequence: { ...currentSequence(next), playhead, path: [...(from.path ?? []), { sequence: from.id, shot: shot.id }] } }
+}
+/** Leaves a compound to where it was opened. The playhead goes to the same picture if the shot still shows it. */
+export function leaveCompound(p: Project, time: number): { project: Project; shot?: Segment } {
+  const path = currentSequence(p).path ?? [], way = path.at(-1)
+  if (!way) return { project: outside(p) }
+  const next = switchSequence(p, way.sequence, time), active = currentSequence(next)
+  const shot = shotsOf(next).find(({ id }) => id === way.shot)
+  const place = shot ? shot.start + (time - shot.offset) / speedOf(shot) : -1
+  const playhead = shot && place >= shot.start - tolerance && place < shot.end ? place : active.playhead
+  return { project: { ...next, activeSequence: { ...active, playhead: clamp(playhead, 0, next.duration), ...(path.length > 1 && { path: path.slice(0, -1) }) } }, shot }
+}
+
+/** Puts the items of a compound back in the place of a shot, cut to the part it showed. */
+export function breakApart(p: Project, shotId: string): { project: Project; ids: string[]; notes: string[] } {
+  const shot = shotsOf(p).find(({ id }) => id === shotId)!, clip = p.clips.find(({ id }) => id === shot.clipId)!
+  const { timeline, multicam } = timelines(p).find(({ id }) => id === clip.sequence)!
+  if (speedOf(shot) !== 1) throw Error('Set the speed of this compound clip to 1x first.')
+  // Another shot may still show the compounds inside.
+  const shared = usedElsewhere(p, clip.id) || shotsOf(p).some((other) => other !== shot && other.clipId === clip.id)
+  const inner = shotsOf(timeline).map(({ clipId }) => clipId).filter((id) => isCompound(p, { clipId: id }))
+  const own = shared ? copyCompounds(p, p, inner) : { project: p, ids: new Map<string, string>() }
+
+  const { angle } = shot, by = shot.start - shot.offset, groups = new Map<string, string>()
+  const wanted = angle && new Set([angle, multicam?.sound])
+  const taken = <T extends AnyItem>(list: T[] = []) =>
+    list.flatMap((old): T[] => {
+      if (wanted && !wanted.has(old.track ?? 'main')) return []
+      let item: T = { ...old, id: uid(), start: Math.max(0, old.start + by), end: old.end + by }
+      const from = Math.max(item.start, shot.start), to = Math.min(item.end, shot.end)
+      if (to - from < 0.001) return []
+      if (from > item.start + tolerance) item = withoutFade(withEnds(p, item, from, item.end), 'fadeIn')
+      if (to < item.end - tolerance) item = withoutFade(withEnds(p, item, item.start, to), 'fadeOut')
+      if (old.group && !groups.has(old.group)) groups.set(old.group, uid())
+      return [{
+        ...item, ...(old.group && { group: groups.get(old.group) }), ...(shot.disabled && { disabled: true }),
+        ...(isShot(item) && own.ids.has(item.clipId) && { clipId: own.ids.get(item.clipId) }),
+        ...(angle && old.track === angle && angle !== multicam?.sound && { mix: { ...(old as Segment).mix, mute: true } }),
+      }]
+    })
+
+  const base = timeline.tracks.find(({ kind }) => kind === 'main'), ids = new Map<string, string>()
+  const fresh = (track: Track): Track => {
+    const id = uid()
+    ids.set(track.id, id)
+    return { ...track, id }
+  }
+  // The camera with the sound goes below the one that is shown.
+  const rows = timeline.tracks.filter(({ id, kind }) => kind !== 'main' && (!wanted || wanted.has(id))).sort((a, b) => (angle ? Number(a.id === angle) - Number(b.id === angle) : 0))
+  const added = rows.map(fresh)
+  let segments = taken(timeline.segments), lowered: Segment[] = []
+  if (!shot.track) {
+    segments = segments.map((one, i): Segment => {
+      const first = !i && one.start < shot.start + tolerance
+      return {
+        ...one, ...(base?.locked && { locked: true }), ...(base?.hidden && { disabled: true }), ...(base?.muted && { mix: { ...one.mix, mute: true } }),
+        transition: first ? shot.transition : (one.transition ?? (timeline.transition === p.transition ? undefined : timeline.transition)),
+        transitionDuration: first ? shot.transitionDuration : one.transitionDuration,
+      }
+    })
+  } else if (segments.length) {
+    const track = { ...base, ...newTrack('overlay') }
+    added.unshift(track)
+    lowered = segments.map(({ transition: _, transitionDuration: __, ...one }) => ({ ...one, track: track.id }))
+    segments = []
+  }
+  const placed = <T extends AnyItem>(list: T[] | undefined) => taken(list).map((item) => ({ ...item, track: ids.get(item.track!) }))
+  const overlays = [...lowered, ...placed(timeline.overlays)], texts = placed(timeline.texts), audio = placed(timeline.audio)
+  const { song } = timeline
+  if (song?.file && !angle) {
+    const { duration } = song.buffer
+    const [music] = taken<AudioItem>([{ id: '', name: song.name, file: song.file, start: 0, end: Math.min(duration, timeline.duration), offset: 0, sourceDuration: duration, mix: timeline.musicMix }])
+    if (music) {
+      const track = newTrack('audio')
+      added.push(track)
+      audio.push({ ...music, track: track.id })
+    }
+  }
+
+  const index = p.segments.indexOf(shot), at = p.tracks.findIndex(({ id }) => id === (shot.track ?? 'main'))
+  const main = index < 0 ? p.segments : p.segments.toSpliced(index, 1, ...segments)
+  const gaps = main.some((one, i) => Math.abs(one.start - (main[i - 1]?.end ?? 0)) > tolerance)
+  const join = <T extends AnyItem>(list: T[] | undefined, more: T[]) => (more.length || list?.some(({ id }) => id === shotId) ? [...(list ?? []).filter(({ id }) => id !== shotId), ...more] : list)
+  const project = timed({
+    ...own.project, segments: main, tracks: p.tracks.toSpliced(at + 1, 0, ...added), magnet: p.magnet && !gaps,
+    overlays: join(p.overlays, overlays), texts: join(p.texts, texts), audio: join(p.audio, audio),
+  })
+  const set = (settings: object | undefined) => Object.values(settings ?? {}).some((value) => value !== undefined)
+  return {
+    project, ids: [...audio, ...texts, ...overlays, ...segments].map(({ id }) => id),
+    notes: [
+      ...(p.magnet && gaps ? ['The main track magnet was turned off, because the clip has gaps.'] : []),
+      ...(set(shot.visual) || shot.visualKeyframes?.length || set(shot.mix) ? ["The compound clip's own look and sound settings were removed."] : []),
+    ],
+  }
 }

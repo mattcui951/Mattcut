@@ -34,7 +34,7 @@ import { LinkedMedia } from './LinkedMedia'
 import { Capture } from './Capture'
 import { useDraftFolder } from './DraftFolder'
 import { followMain, timed, assertEditable, patchShot, stepLayer } from './editing'
-import { followCompound, footage, isCompound, opened } from './compounds'
+import { breakApart, followCompound, footage, isCompound, leaveCompound, makeCompound, openCompound, opened, openToDo } from './compounds'
 import { copyItems, duplicateItems, pasteAttributes, pasteItems, sharedGroups, type AttributeGroup, type Copied } from './clipboard'
 import { AttributesDialog } from './AttributesDialog'
 import { ScenesDialog } from './ScenesDialog'
@@ -97,7 +97,6 @@ import { previewDimensions, previewQualities, type PreviewQuality } from './rend
 
 import { exportDimensions, resolutions, type Resolution, type Segment } from './model'
 
-const openToDo = 'Open the compound clip to do this.'
 const offlineMedia = 'Video unavailable here. Relink it in Media or try Chrome. Only a still preview is shown.'
 const clickKey = isMac ? '⌘' : 'Ctrl'
 
@@ -624,6 +623,7 @@ export default function App() {
     } else edit(next)
   }
   const some = targets.map((id) => items.get(id)!)
+  const inCompounds = some.some((item) => isShot(item) && isCompound(p, item))
   const blocked = !some.length || some.some((item) => isLocked(p, item))
   const ownTrack = p.tracks.find(({ id }) => some.length && id === (some.at(-1)!.track ?? 'main'))
   const flip = (key: 'hidden' | 'muted' | 'locked') => () => edit(patchTrack(p, ownTrack!.id, { [key]: !ownTrack![key] }))
@@ -664,14 +664,30 @@ export default function App() {
       ...others.filter(({ id }) => outside.includes(id)).map((item) => `"${name(item)}" would end before the start of the timeline.`),
     ].join(' '))
   }
+  const focusOn = (selector: string) => requestAnimationFrame(() => document.querySelector<HTMLButtonElement>(selector)?.focus({ preventScroll: true }))
+  function openShot(shot: Segment) {
+    stop()
+    const next = openCompound(p, shot, time)
+    if (edit(next, currentSequence(next).playhead)) focusOn('.sequence-back')
+  }
+  function leave() {
+    stop()
+    const { project, shot } = leaveCompound(p, time)
+    if (!edit(project, currentSequence(project).playhead) || !shot) return
+    setIds([shot.id])
+    focusOn(`[data-item="${CSS.escape(shot.id)}"] > button`)
+  }
+  const compound = selected && isCompound(p, selected) ? selected : undefined
+  /** The one compound shot to open or to break apart. */
+  const single = chosen.length < 2 && !activeId ? compound : undefined
   const commands = {
     split: { label: 'Split', keys: keyOf('split'), off: !some.some((item) => canSplit(item, time)) || some.some((item) => isLocked(p, item) && canSplit(item, time)), run: split },
     splitAll: {
       label: 'Split all tracks', keys: keyOf('splitAll'), off: !underPlayhead(p, time).length, run: () => cut(time),
     },
-    freeze: { label: 'Freeze frame', keys: keyOf('freeze'), off: !items.size, run: freezeFrame },
+    freeze: { label: 'Freeze frame', keys: keyOf('freeze'), off: !!compound || !items.size, why: compound && openToDo, run: freezeFrame },
     scenes: {
-      label: 'Split at scene changes', keys: keyOf('scenes'), off: !sceneShot || isLocked(p, sceneShot),
+      label: 'Split at scene changes', keys: keyOf('scenes'), off: !!compound || !sceneShot || isLocked(p, sceneShot), why: compound && openToDo,
       run: () => {
         stop()
         if (clipOf(sceneShot!).offline) say(offlineMedia)
@@ -679,7 +695,7 @@ export default function App() {
       },
     },
     sync: {
-      label: 'Sync by sound', keys: keyOf('sync'), off: blocked || sounding(p, some).length < 2,
+      label: 'Sync by sound', keys: keyOf('sync'), off: blocked || inCompounds || sounding(p, some).length < 2, why: inCompounds ? openToDo : undefined,
       run: () => safe(() => {
         const list = syncing(p, some)
         stop()
@@ -704,6 +720,25 @@ export default function App() {
     ungroup: {
       label: 'Ungroup', keys: keyOf('ungroup'), off: blocked || !some.some(({ group }) => group),
       run: () => edit(ungroupItems(p, targets)),
+    },
+    makeCompound: {
+      label: 'Make compound clip', keys: keyOf('makeCompound'), off: !some.length,
+      run: () => safe(() => {
+        const { project, id } = makeCompound(p, targets)
+        if (!edit(project)) return
+        setIds([id])
+        setTool('Clip')
+      }),
+    },
+    openCompound: { label: 'Open compound clip', keys: keyOf('openCompound'), off: !single, run: () => openShot(single!) },
+    breakApart: {
+      label: 'Break apart compound clip', keys: keyOf('breakApart'), off: !single,
+      run: () => safe(() => {
+        const { project, ids, notes } = breakApart(p, single!.id)
+        if (!edit(project)) return
+        setIds(ids)
+        if (notes.length) say(notes.join(' '))
+      }),
     },
     disable: {
       label: some.length && some.every(({ disabled }) => disabled) ? 'Enable' : 'Disable', keys: keyOf('disable'), off: blocked,
@@ -861,6 +896,9 @@ export default function App() {
     all: () => perform(commands.all),
     group: () => some.length > 1 && commands.group.run(),
     ungroup: () => commands.ungroup.run(),
+    makeCompound: () => perform(commands.makeCompound),
+    openCompound: () => perform(commands.openCompound),
+    breakApart: () => perform(commands.breakApart),
     nudgeBack: (e) => nudge(e, -1),
     nudgeOn: (e) => nudge(e, 1),
     nudgeBackFar: (e) => nudge(e, -step),
@@ -897,8 +935,10 @@ export default function App() {
       if (modal || busy || typing(e.target) || e.key === 'Tab') return
       const id = commandAt(e, currentShortcuts())
       if (!id || (id === 'itemMenu' && (e.target as HTMLElement).closest('.flag'))) return
+      // Enter opens the compound shot that has the focus. Elsewhere it presses the button.
+      if (id === 'openCompound' && e.key === 'Enter' && (!single || (e.target as HTMLElement).closest<HTMLElement>('[data-item]')?.dataset.item !== single.id)) return
       // Space and Enter press the button that has the focus.
-      if (e.target instanceof HTMLButtonElement && keyboardFocus.current && [' ', 'Enter'].includes(e.key) && !e.ctrlKey && !e.metaKey && !e.altKey) return
+      if (id !== 'openCompound' && e.target instanceof HTMLButtonElement && keyboardFocus.current && [' ', 'Enter'].includes(e.key) && !e.ctrlKey && !e.metaKey && !e.altKey) return
       e.preventDefault()
       if (!e.repeat || !shortcuts.find((command) => command.id === id)!.once) actions[id](e)
     }
@@ -1078,7 +1118,10 @@ export default function App() {
         isLayer,
         trim,
         move,
-        tools: [commands.freeze, commands.scenes],
+        tools: [
+          ...(single ? [{ ...commands.openCompound, label: 'Open' }, { ...commands.breakApart, label: 'Break apart' }] : []),
+          commands.freeze, commands.scenes,
+        ],
       }}
       lock={() => selected && lock([selected.id])}
       select={select}
@@ -1091,7 +1134,7 @@ export default function App() {
           <SelectionBar
             count={chosen.length}
             commands={[
-              commands.group, commands.ungroup, commands.disable, commands.lock, commands.duplicate, commands.remove,
+              commands.group, commands.ungroup, commands.makeCompound, commands.disable, commands.lock, commands.duplicate, commands.remove,
               commands.copyAttributes, commands.pasteAttributes, commands.sync,
             ]}
           />
@@ -1269,6 +1312,8 @@ export default function App() {
           beat,
           replace,
           openMenu,
+          leave,
+          openCompound: openShot,
         }}
         split={commands.split}
         {...{ blade, setBlade, cut, peek, hear, layout }}
@@ -1282,7 +1327,7 @@ export default function App() {
             groups={[
               [commands.split, commands.splitAll, commands.freeze, commands.scenes, commands.sync],
               [commands.cut, commands.copy, commands.paste, commands.duplicate, commands.copyAttributes, commands.pasteAttributes],
-              [commands.group, commands.ungroup, commands.disable, commands.lock],
+              [commands.group, commands.ungroup, commands.makeCompound, commands.openCompound, commands.breakApart, commands.disable, commands.lock],
               [commands.all, commands.before, commands.after],
               [commands.hide, commands.mute, commands.lockTrack],
               [commands.remove],

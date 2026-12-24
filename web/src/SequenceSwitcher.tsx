@@ -1,6 +1,6 @@
 import { useId, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { Check, ChevronDown, Copy, Pencil, Plus, Rows3, Trash2 } from 'lucide-react'
+import { ArrowLeft, Check, ChevronDown, Copy, Pencil, Plus, Rows3, Trash2 } from 'lucide-react'
 import type { Project } from './project'
 import {
   createSequence,
@@ -20,6 +20,8 @@ type Props = {
   time: number
   edit: (p: Project, t?: number) => boolean
   report: (message: string) => void
+  /** Goes back from an open compound clip. */
+  leave: () => void
 }
 type Action = 'create' | 'rename' | 'duplicate' | 'delete'
 
@@ -30,7 +32,7 @@ const labels = {
   delete: ['Delete timeline', 'Delete timeline'],
 }
 
-export function Sequences({ p, time, edit, report }: Props) {
+export function Sequences({ p, time, edit, report, leave }: Props) {
   const popupId = useId()
   const titleId = useId()
   const deleteNoteId = useId()
@@ -40,6 +42,7 @@ export function Sequences({ p, time, edit, report }: Props) {
   const initialFocus = useRef<HTMLInputElement>(null)
   const active = currentSequence(p)
   const choices = sequenceList(p)
+  const from = p.otherSequences?.find(({ id }) => id === active.path?.at(-1)?.sequence)?.name ?? choices[0]?.name
   const [action, setAction] = useState<Action | null>(null)
   const [name, setName] = useState('')
 
@@ -66,7 +69,7 @@ export function Sequences({ p, time, edit, report }: Props) {
 
   function focusTrigger() {
     requestAnimationFrame(() => {
-      const button = trigger.current ?? document.querySelector<HTMLButtonElement>('.sequence-trigger')
+      const button = trigger.current ?? document.querySelector<HTMLButtonElement>('.sequence-trigger, .sequence-rename')
       button?.focus({ preventScroll: true })
     })
   }
@@ -111,7 +114,18 @@ export function Sequences({ p, time, edit, report }: Props) {
 
   return (
     <>
-      <button
+      {active.compound ? (
+        <>
+          <button type="button" className="sequence-trigger sequence-back" title={'Back to ' + from} onClick={leave}>
+            <ArrowLeft size={15} aria-hidden="true" />
+            <span className="sequence-name">Back to {from}</span>
+          </button>
+          <b className="sequence-open" title={active.name}>{active.name}</b>
+          <button ref={trigger} type="button" className="sequence-rename" title="Rename" aria-label="Rename" onClick={() => launch('rename')}>
+            <Pencil size={14} />
+          </button>
+        </>
+      ) : (<button
         ref={trigger}
         type="button"
         className="sequence-trigger"
@@ -123,10 +137,10 @@ export function Sequences({ p, time, edit, report }: Props) {
         <Rows3 size={15} aria-hidden="true" />
         <span className="sequence-name">{active.name}</span>
         <ChevronDown size={13} aria-hidden="true" />
-      </button>
+      </button>)}
       {createPortal(
         <>
-          <div
+          {!active.compound && <div
             id={popupId}
             ref={menu}
             popover="auto"
@@ -167,7 +181,7 @@ export function Sequences({ p, time, edit, report }: Props) {
                 <Trash2 size={15} /> Delete timeline
               </button>
             </div>
-          </div>
+          </div>}
           {action && (
             <dialog
               ref={dialog}

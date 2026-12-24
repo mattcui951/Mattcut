@@ -7,6 +7,7 @@ import {
   Copy,
   ChevronDown,
   ChevronRight,
+  Combine,
   Film,
   FolderPlus,
   FolderOpen,
@@ -20,13 +21,14 @@ import {
   ScanLine,
   Shuffle,
   Snowflake,
+  SquareSplitHorizontal,
   Trash2,
   Upload,
   Waves,
   X,
 } from 'lucide-react'
 import { clock, seconds, type Project } from './project'
-import { footage, isCompound } from './compounds'
+import { footage, isCompound, thumbOf } from './compounds'
 import { TitlePanel } from './TitlePanel'
 import { CanvasFill } from './CanvasFill'
 import { AudioPanel } from './AudioPanel'
@@ -34,11 +36,13 @@ import { VisualEditor, pipDefaults } from './visual'
 import type { Segment } from './model'
 import { overlapsLayer } from './editing'
 import { TrimButtons, type Trim } from './TrimButtons'
-import type { Command } from './ItemMenu'
+import { tip, type Command } from './ItemMenu'
 import { isLocked, mainLocked, tolerance } from './tracks'
 import { keyOf } from './shortcuts'
 
-const toolIcons: Record<string, typeof Copy> = { 'Freeze frame': Snowflake, 'Split at scene changes': ScanLine }
+const toolIcons: Record<string, typeof Copy> = {
+  'Freeze frame': Snowflake, 'Split at scene changes': ScanLine, Open: Combine, 'Break apart': SquareSplitHorizontal,
+}
 
 function TransitionOptions() {
   return (
@@ -344,7 +348,8 @@ export function Inspector({
 }: EditorProps) {
   const [more, expand] = useState(false)
   const analysis = p.song?.analysis,
-    clip = p.clips.find((c) => c.id === selected?.clipId)
+    source = p.clips.find((c) => c.id === selected?.clipId),
+    clip = source?.kind === 'compound' ? { ...source, thumb: thumbOf(p, selected!) } : source
   const opts = (v: Partial<Project['options']>) => edit({ ...p, options: { ...p.options, ...v } })
   // Beat Cut leaves compound clips where they are, like locked shots.
   const count = p.segments.filter((s) => s.locked || isCompound(p, s)).length
@@ -393,7 +398,7 @@ export function Inspector({
                 <div>
                   <b title={clip.name}>{clip.name}</b>
                   <small>
-                    {isLayer ? 'Overlay' : 'Video'} · {clip.width} × {clip.height} ·{' '}
+                    {clip.kind === 'compound' ? 'Compound clip' : `${isLayer ? 'Overlay' : 'Video'} · ${clip.width} × ${clip.height}`} ·{' '}
                     {seconds(selected.end - selected.start)}
                   </small>
                 </div>
@@ -417,7 +422,7 @@ export function Inspector({
                       commit={(start) => change({ start, end: start + selected.end - selected.start })}
                     />
                   )}
-                  {clip.kind === 'video' && (
+                  {clip.kind !== 'image' && (
                     <TimeField
                       label="Source in"
                       max={clip.duration - 0.01}
@@ -431,7 +436,7 @@ export function Inspector({
                     value={selected.end - selected.start}
                     commit={(duration) => change({ end: selected.start + duration })}
                   />
-                  {clip.kind === 'video' && (
+                  {clip.kind !== 'image' && (
                     <label>
                       Speed
                       <select
@@ -457,10 +462,11 @@ export function Inspector({
                 </div>
                 <TrimButtons trim={trim} />
                 <div className="compactRow">
-                  {tools.map(({ label, keys, off, run }) => {
+                  {tools.map((command) => {
+                    const { label, off, run } = command
                     const Icon = toolIcons[label]
                     return (
-                      <button key={label} type="button" className="soft" title={keys ? `${label} (${keys})` : label} disabled={off} onClick={run}>
+                      <button key={label} type="button" className="soft" title={tip(command)} disabled={off} onClick={run}>
                         <Icon size={14} />
                         {label}
                       </button>

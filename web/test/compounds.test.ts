@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { duplicateItems, copyItems, pasteItems } from '../src/clipboard'
-import { checkDepth, followCompound, footage, makeCompound, opened, outside, shownClips } from '../src/compounds'
+import { breakApart, checkDepth, followCompound, footage, leaveCompound, makeCompound, openCompound, opened, outside, shownClips, thumbOf } from '../src/compounds'
 import { patchShot, timed, withEnds } from '../src/editing'
 import { moveCut, splitItem, trimEdge, trimTo } from '../src/items'
 import type { Clip, Segment, Track } from '../src/model'
@@ -12,6 +12,7 @@ import {
 } from '../src/sequences'
 import { Composition, mediaLayers } from '../src/render-composition'
 import { createTemplate } from '../src/templates'
+import { settle } from '../src/tracks'
 
 const media = (id: string, kind: Clip['kind'], duration: number, more: Partial<Media> = {}): Media =>
   ({ id, kind, duration, name: id, url: 'blob:' + id, thumb: '', width: 640, height: 360, ...more })
@@ -374,4 +375,86 @@ test('a shot with an angle shows only the track of that camera, and cuts between
   const composition = new Composition(p), keys = (time: number) => mediaLayers(composition.frame(time)).map(({ key }) => key)
   assert.deepEqual([keys(1)[0].endsWith('/vx'), keys(2.5)[0].endsWith('/py'), keys(5)], [true, true, []])
   assert.equal(keys(1)[0], keys(3.5)[0])
+})
+
+/** An item without its id, group and track, which change on the way. */
+const bare = (list: { id: string; group?: string; track?: string }[] | undefined) => list?.map(({ id: _, group: __, track: ___, ...item }) => JSON.parse(JSON.stringify(item)))
+test('breaking apart brings everything back to its place', () => {
+  const p = timed({
+    ...blank(), transition: 'dissolve', clips: [media('photo', 'image', 5), media('video', 'video', 9)],
+    tracks: [track('main', 'main'), track('o1', 'overlay'), track('o2', 'overlay', { hidden: true }), track('t1', 'title'), track('a1', 'audio', { muted: true })],
+    segments: [shot('a', 'photo', 0, 2), shot('b', 'video', 2, 4, { transition: 'dip', transitionDuration: 0.5 }), shot('c', 'photo', 4, 5), shot('d', 'photo', 5, 8)],
+    overlays: [shot('late', 'photo', 6, 7, { track: 'o1' }), shot('o', 'photo', 2.5, 3, { track: 'o1', group: 'g' }), shot('h', 'video', 3, 5, { track: 'o2', group: 'g' })],
+    texts: [{ id: 't', kind: 'title', text: 't', start: 2, end: 5, track: 't1' }],
+  })
+  const compound = makeCompound(p, ['b', 'c', 'o', 'h', 't']), made = { ...compound, project: settle(p, compound.project) }
+  const { project, ids, notes } = breakApart(made.project, made.id)
+  assert.deepEqual([bare(project.segments), bare(project.overlays), bare(project.texts), notes], [bare(p.segments), bare(p.overlays), bare(p.texts), []])
+  assert.deepEqual([project.magnet, ids.length, project.duration], [true, 5, 8])
+  assert.deepEqual(project.tracks.map(({ kind, hidden }) => [kind, !!hidden]), [['main', false], ['overlay', false], ['overlay', true], ['title', false], ['overlay', false]])
+  assert.equal(new Set(project.overlays!.map(({ group }) => group)).size, 2)
+  const all = new Set(project.tracks.map(({ id }) => id))
+  assert.ok([...project.overlays!, ...project.texts!].every(({ track }) => all.has(track!)))
+})
+
+test('breaking apart cuts to the part that was shown, and says what it changes', () => {
+  const song = { name: 'song', file: new File([], 'song'), buffer: { duration: 5 } as AudioBuffer, analysis: emptyAnalysis }
+  const inner = sequence('A', {
+    tracks: [track('main', 'main'), track('o', 'overlay'), track('s', 'audio')], magnet: false, song, musicMix: { volume: 0.5, fadeIn: 1 },
+    segments: [shot('v', 'video', 0, 2, { mix: { fadeIn: 1, fadeOut: 1 } }), shot('b', 'B', 4, 6, { transition: 'dip' })],
+    overlays: [shot('gone', 'photo', 0, 1, { track: 'o' })],
+    audio: [{ id: 'a', name: 'a', file: new File([], 'a'), start: 1.5, end: 6, offset: 1, track: 's' }],
+  })
+  const p = example({ otherSequences: [inner, sequence('B', { segments: [shot('h', 'hidden', 0, 2)] })], segments: [shot('p1', 'photo', 0, 2), shot('a', 'A', 2, 6, { offset: 1, transition: 'wipe-left' }), shot('p2', 'photo', 6, 7)], overlays: [shot('o', 'A', 0, 6, { track: 'o1', visual: { scale: 0.5 } })], texts: [] })
+  const main = breakApart(p, 'a').project
+  const [, v, b] = main.segments
+  assert.deepEqual([v.start, v.end, v.offset, v.mix, v.transition], [2, 3, 1, { fadeIn: 0, fadeOut: 1 }, 'wipe-left'])
+  assert.deepEqual([b.start, b.end, b.offset, b.transition], [5, 6, 0, 'dip'])
+  assert.deepEqual([main.magnet, breakApart(p, 'a').notes], [false, ['The main track magnet was turned off, because the clip has gaps.']])
+  assert.deepEqual([main.overlays!.length, main.audio!.map(({ start, end, offset }) => [start, end, offset])], [1, [[2.5, 6, 1], [2, 6, 1]]])
+  assert.deepEqual([main.audio![1].mix, main.audio![1].sourceDuration, main.song], [{ volume: 0.5, fadeIn: 0 }, 5, null])
+  // The other shot keeps its compound, so the one inside is copied.
+  assert.notEqual(b.clipId, 'B')
+  const alone = breakApart({ ...p, overlays: [] }, 'a').project
+  assert.equal(alone.segments[2].clipId, 'B')
+
+  const over = breakApart(p, 'o')
+  assert.deepEqual([over.notes, over.project.magnet], [["The compound clip's own look and sound settings were removed."], true])
+  const lowest = over.project.tracks[2]
+  assert.deepEqual(over.project.tracks.map(({ kind }) => kind), ['main', 'overlay', 'overlay', 'overlay', 'audio', 'audio', 'title'])
+  assert.deepEqual(over.project.overlays!.map(({ track }) => track === lowest.id), [true, true, false])
+  assert.equal(over.project.overlays![1].transition, undefined)
+  assert.throws(() => breakApart(example(), 'a2'), /^Error: Set the speed of this compound clip to 1x first\.$/)
+})
+
+test('breaking a multicamera clip apart brings the shown camera and the one with the sound', () => {
+  const tracks = [track('main', 'main'), track('x', 'overlay'), track('y', 'overlay'), track('z', 'overlay')]
+  const overlays = ['x', 'y', 'z'].map((id, i) => shot('v' + id, 'video', i, 4, { track: id }))
+  const p = example({
+    clips: [media('video', 'video', 9), media('photo', 'image', 5), compound('A', 4)], overlays: [], texts: [], magnet: false,
+    segments: [shot('1', 'A', 0, 2, { angle: 'x' }), shot('2', 'A', 2, 4, { angle: 'y', offset: 2 }), shot('early', 'A', 4, 4.8, { angle: 'x' })],
+    otherSequences: [sequence('A', { tracks, overlays }, { multicam: { sound: 'y' } })],
+  })
+  const parts = (id: string) => {
+    const { project } = breakApart(p, id), order = project.tracks.map(({ id }) => id)
+    return project.overlays!.toSorted((a, b) => order.indexOf(a.track!) - order.indexOf(b.track!)).map(({ start, end, offset, mix }) => [start, end, offset, !!mix?.mute])
+  }
+  assert.deepEqual(parts('1'), [[1, 2, 0, false], [0, 2, 0, true]])
+  assert.deepEqual(parts('2'), [[2, 4, 1, false]])
+  assert.deepEqual(parts('early'), [[4, 4.8, 0, true]])
+})
+
+test('opening and leaving a compound keep the place under the playhead', () => {
+  const p = example()
+  const a = openCompound(p, p.segments[2], 8.25)
+  assert.deepEqual([currentSequence(a).id, currentSequence(a).playhead, currentSequence(a).path], ['s-A', 4.5, [{ sequence: 'main', shot: 'a2' }]])
+  const b = openCompound(a, a.segments[1], 1)
+  assert.deepEqual([currentSequence(b).playhead, currentSequence(b).path?.length], [0, 2])
+  const back = leaveCompound(b, 1.5)
+  assert.deepEqual([currentSequence(back.project).playhead, back.shot?.id, currentSequence(back.project).path], [5.5, 'b', currentSequence(a).path])
+  const out = leaveCompound(back.project, 5.5)
+  assert.deepEqual([currentSequence(out.project).playhead, out.shot?.id, currentSequence(out.project).path, out.project.segments], [8.75, 'a2', undefined, p.segments])
+  // Outside of the shot the playhead stays where it was.
+  assert.equal(currentSequence(leaveCompound(a, 1).project).playhead, 8.25)
+  assert.equal(thumbOf({ ...p, clips: p.clips.map((clip) => (clip.kind === 'compound' ? clip : { ...clip, thumb: clip.id })) }, { clipId: 'A' }), 'video')
 })

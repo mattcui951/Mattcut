@@ -2,6 +2,10 @@ import { keysOf, shortcuts } from '../../web/src/shortcuts'
 import { layers, openProject } from '../project'
 import { test, expect, type Studio } from '../studio'
 
+async function makeCompound(s: Studio) {
+  await s.page.getByTitle('More').click()
+  await s.page.getByRole('menuitem', { name: /^Make compound clip/ }).click()
+}
 /** How to get ready for a command, when the common start is not enough for it. */
 const prepare: Record<string, (s: Studio) => Promise<unknown>> = {
   zoomFit: (s) => s.page.getByLabel('Preview zoom').selectOption('2'),
@@ -20,6 +24,13 @@ const prepare: Record<string, (s: Studio) => Promise<unknown>> = {
     await s.page.getByTitle('More').click()
     await s.page.getByRole('menuitem', { name: /^Copy attributes/ }).click()
   },
+  // The playhead stands at its start, where Enter on any other item leaves it.
+  openCompound: async (s) => {
+    await makeCompound(s)
+    await s.seek(0.5)
+    await s.page.locator('.item.selected button').focus()
+  },
+  breakApart: makeCompound,
   trackDown: (s) => s.item('o-top').click({ position: { x: 40, y: 8 } }),
 }
 const pressable = (key: string) => key.replace('ctrl', 'Control').replace('meta', 'Meta').replace('alt', 'Alt').replace('shift', 'Shift')
@@ -44,7 +55,8 @@ async function look(s: Studio) {
 let opened = 0
 const changeable = shortcuts.filter(({ fixed }) => !fixed)
 const defaults = keysOf({}, false)
-const spare = changeable.map((_, i) => 'alt+shift+' + (i < 26 ? String.fromCharCode(97 + i) : i < 36 ? i - 26 : 'f' + (i - 35)))
+const spare = ['alt+shift+', 'ctrl+alt+shift+', 'ctrl+alt+'].flatMap((held) => [...'abcdefghijklmnopqrstuvwxyz0123456789'].map((key) => held + key))
+  .filter((key) => !Object.values(defaults).flat().includes(key)).slice(0, changeable.length)
 
 /** Presses a key for every command and says which ones did something. */
 async function acting(s: Studio, info: Parameters<typeof openProject>[1], ids: number[], keys: (index: number) => string[]) {

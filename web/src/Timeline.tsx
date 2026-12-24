@@ -22,6 +22,7 @@ import {
 } from 'lucide-react'
 import { atTime, clamp, clock, seconds, type Project } from './project'
 import type { Segment } from './model'
+import { thumbOf } from './compounds'
 import { Sequences } from './SequenceSwitcher'
 import { MarkerMenu, type MarkerMenuHandle } from './MarkerMenu'
 import { defaultMarkerColor } from './markers'
@@ -83,6 +84,8 @@ type Props = {
   move: (n: 1 | -1) => void
   beat: () => void
   replace: (target: string, id: string) => void
+  openCompound: (shot: Segment) => void
+  leave: () => void
 }
 export function Timeline({
   report,
@@ -112,6 +115,8 @@ export function Timeline({
   move,
   beat,
   replace,
+  openCompound,
+  leave,
 }: Props) {
   const [zoom, setZoom] = useState(1),
     [snap, setSnap] = useState(true)
@@ -346,7 +351,7 @@ export function Timeline({
   return (
     <section className="timeline">
       <div className="tools">
-        <Sequences p={p} time={time} edit={edit} report={report} />
+        <Sequences p={p} time={time} edit={edit} report={report} leave={leave} />
         <i className="divider" />
         <div className="toolpair" role="group" aria-label="Tool">
           <button title={hint('Select', 'select')} aria-label="Select" aria-pressed={!blade} className={blade ? '' : 'lit'} onClick={() => setBlade(false)}>
@@ -520,6 +525,10 @@ export function Timeline({
               const item = !e.detail && itemAt(e)
               if (item) pick(item, item.start)
             }}
+            onDoubleClick={(e) => {
+              const item = !blade && itemAt(e)
+              if (item && 'clipId' in item && visual.get(item.clipId)?.kind === 'compound') openCompound(item)
+            }}
             onContextMenu={(e) => {
               if ((e.target as HTMLElement).closest('.flag')) return
               e.preventDefault()
@@ -594,12 +603,14 @@ export function Timeline({
                   {items.map((item, i) => {
                     const locked = !!(item.locked || track.locked)
                     const cut = main && isCut(items, i, locked)
+                    const clip = 'clipId' in item ? visual.get(item.clipId) : undefined
                     return (
                       <TimelineItem
                         key={item.id}
                         item={item}
                         main={main}
-                        clip={'clipId' in item ? visual.get(item.clipId) : undefined}
+                        clip={clip}
+                        thumb={main && clip ? thumbOf(p, item as Segment) : undefined}
                         left={(item.start / len) * 100}
                         width={((item.end - item.start) / len) * 100}
                         selected={picked.has(item.id) || (!chosen.length && selected?.id === item.id)}

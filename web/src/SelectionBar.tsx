@@ -1,8 +1,8 @@
-import { AudioLines, ClipboardCopy, ClipboardPaste, Eye, EyeOff, Group, LockKeyhole, LockKeyholeOpen, Trash2, Copy, Ungroup } from 'lucide-react'
-import type { Command } from './ItemMenu'
+import { AudioLines, ClipboardCopy, ClipboardPaste, Combine, Eye, EyeOff, Group, LockKeyhole, LockKeyholeOpen, Trash2, Copy, Ungroup } from 'lucide-react'
+import { tip, type Command } from './ItemMenu'
 
 const icons: Record<string, typeof Copy> = {
-  Group, Ungroup, Disable: EyeOff, Enable: Eye, Lock: LockKeyhole, Unlock: LockKeyholeOpen, Duplicate: Copy, Delete: Trash2,
+  Group, Ungroup, 'Make compound clip': Combine, Disable: EyeOff, Enable: Eye, Lock: LockKeyhole, Unlock: LockKeyholeOpen, Duplicate: Copy, Delete: Trash2,
   'Copy attributes': ClipboardCopy, 'Paste attributes': ClipboardPaste, 'Sync by sound': AudioLines,
 }
 
@@ -12,10 +12,11 @@ export function SelectionBar({ count, commands }: { count: number; commands: Com
     <section className="selection" aria-label="Selected items">
       <b>{count} items selected</b>
       <div>
-        {commands.map(({ label, keys, off, run }) => {
+        {commands.map((command) => {
+          const { label, off, run } = command
           const Icon = icons[label]
           return (
-            <button key={label} className="soft" title={keys ? `${label} (${keys})` : label} disabled={off} onClick={run}>
+            <button key={label} className="soft" title={tip(command)} disabled={off} onClick={run}>
               {Icon && <Icon size={14} />}
               {label}
             </button>

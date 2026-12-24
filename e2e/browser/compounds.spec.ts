@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process'
-import { test, expect, frameBytes, type RGB } from '../studio'
-import { cue, openProject, project, shot, small, tone } from '../project'
+import type { Page } from '@playwright/test'
+import { test, expect, frameBytes, type Draft, type RGB, type Studio } from '../studio'
+import { cue, layers, openProject, project, shot, small, tone } from '../project'
 
 /** Two compounds inside each other. The outer one lasts 4 s, and 660 Hz sound from 0 to 2 s. */
 const nested = [
@@ -74,4 +75,219 @@ test('[CMP-05][CMP-06] speed, offset, crop, keyframes, transition and fades of a
   expect([loud(0, 0.95), loud(1.85, 4)].every((one) => one < 0.001)).toBe(true)
   expect(loud(1, 1.05) / loud(1.3, 1.6)).toBeLessThan(0.3)
   expect(loud(1.3, 1.6)).toBeGreaterThan(0.02)
+})
+
+const menu = (page: Page) => page.getByRole('menu', { name: 'Selected items' })
+const entry = (page: Page, name: string) => menu(page).getByRole('menuitem', { name })
+const inner = (d: Draft, name = 'Compound 1') => d.otherSequences.find((one: Draft) => one.name === name)?.timeline
+const spans = (list: Draft[]) => list.map(({ start, end }) => [+start.toFixed(3), +end.toFixed(3)])
+const chosen = (page: Page) => page.locator('[data-item].selected')
+/** Every new command is one step, and undo and redo bring back exactly the states around it. */
+async function oneStep(s: Studio, before: Draft) {
+  const strip = ({ activeSequence: _, updated: __, ...d }: Draft) => d
+  const after = await s.draft()
+  await s.page.keyboard.press('Control+z')
+  await s.saved()
+  expect(strip(await s.draft())).toEqual(strip(before))
+  await s.page.keyboard.press('Control+y')
+  await s.saved()
+  expect(strip(await s.draft())).toEqual(strip(after))
+}
+
+test('[CMP-07][CMP-08] Alt+G makes a compound clip and Alt+Shift+G breaks it apart, each in one step', async ({ studio: s, page }, info) => {
+  await s.open()
+  await openProject(s, info, layers())
+  await s.item('m2').click()
+  for (const id of ['m3', 'Second caption', 'o-late', 's2']) await s.item(id).click({ modifiers: ['Control'], position: { x: 12, y: 8 } })
+  await expect(s.button('Make compound clip', page.locator('.selection'))).toHaveAttribute('title', 'Make compound clip (Alt+G)')
+  let before = await s.draft()
+  await page.keyboard.press('Alt+g')
+  await s.expectDraft((d) => spans(d.segments), [[0, 3], [3, 10]])
+  await s.expectDraft((d) => [inner(d).segments, inner(d).overlays, inner(d).texts, inner(d).audio].map(spans), [[[0, 3], [3, 7]], [[2, 4]], [[0, 2]], [[1, 3]]])
+  await expect(chosen(page)).toHaveCount(1)
+  await expect(chosen(page)).toContainText('Compound 1')
+  await expect(chosen(page).getByLabel('Compound clip')).toBeVisible()
+  // The picture of the first shot inside, not an empty one.
+  expect(await chosen(page).locator('.stripframes').evaluate((el) => getComputedStyle(el).backgroundImage)).toMatch(/^url\("(data|blob):/)
+  await oneStep(s, before)
+
+  await page.locator('.filmstrip', { hasText: 'Compound 1' }).click()
+  before = await s.draft()
+  await expect(page.locator('.shotTitle')).toContainText('Compound clip · 7')
+  await expect(s.button('Break apart', page.locator('.shotPanel'))).toHaveAttribute('title', 'Break apart (Alt+Shift+G)')
+  await page.keyboard.press('Alt+Shift+G')
+  await s.expectDraft((d) => [d.segments, d.overlays, d.texts, d.audio].map((list) => spans(list).sort((a, b) => a[0] - b[0])), [
+    [[0, 3], [3, 6], [6, 10]], [[0.5, 2.5], [1, 4], [5, 7]], [[0, 2], [0, 3], [1, 3], [2, 5], [3, 5]], [[0.5, 2.5], [1, 3], [4, 6]],
+  ])
+  await expect(chosen(page)).toHaveCount(5)
+  await oneStep(s, before)
+})
+
+test('[CMP-07][CMP-08] what stands against making or breaking apart is said', async ({ studio: s, page }, info) => {
+  await s.open()
+  await openProject(s, info, layers({
+    compounds: [{ id: 'Gaps', duration: 4, scene: { magnet: false, segments: [shot('in a', 'quad', 0, 1), shot('in b', 'brown', 2, 4)] } }],
+    segments: [shot('m1', 'clip', 0, 3), shot('m2', 'quad', 3, 6, { locked: true }), shot('m3', 'brown', 6, 7), shot('gaps', 'Gaps', 7, 10, { speed: 0.5, visual: { scale: 0.5 } }), shot('last', 'quad', 10, 11)],
+  }))
+  const pick = async (first: string, ...rest: string[]) => {
+    await s.item(first).click({ position: { x: 12, y: 8 } })
+    for (const id of rest) await s.item(id).click({ modifiers: ['Control'], position: { x: 12, y: 8 } })
+  }
+  for (const [ids, message] of [
+    [['m1', 'm3'], 'Select shots that follow each other.'],
+    [['m3', 'o-low'], 'The selected items must lie within the time of the selected shots.'],
+    [['s1'], 'Select at least one shot, overlay or text.'],
+    [['m2'], 'Unlock this item first.'],
+  ] as const) {
+    await pick(ids[0], ...ids.slice(1))
+    await page.keyboard.press('Alt+g')
+    await expect(s.notice).toHaveText(message)
+  }
+  await pick('gaps')
+  await page.keyboard.press('Alt+Shift+G')
+  await expect(s.notice).toHaveText('Set the speed of this compound clip to 1x first.')
+  await page.locator('.shotPanel').getByLabel('Speed').selectOption('1')
+  await s.expectDraft((d) => d.segments[3].speed, 1)
+  await page.keyboard.press('Alt+Shift+G')
+  await expect(s.notice).toHaveText("The main track magnet was turned off, because the clip has gaps. The compound clip's own look and sound settings were removed.")
+  await s.expectDraft((d) => d.magnet, false)
+})
+
+test('[CMP-09][CMP-10] a compound opens with Enter, a double-click and from the menu, and going back keeps the place', async ({ studio: s, page }, info) => {
+  await s.open()
+  await openProject(s, info, project({ compounds: nested, segments: [shot('start', 'brown', 0, 1), shot('main', 'Outer', 1, 3, { offset: 0.5 }), shot('end', 'quad', 3, 4)], markers: [2.2] }))
+  const back = page.locator('.sequence-back'), open = page.locator('.sequence-open')
+  await s.seek(1.8)
+  await s.item('main').focus()
+  await page.keyboard.press('Enter')
+  await expect(open).toHaveText('Outer')
+  await expect(back).toBeFocused()
+  await expect(back).toHaveText('Back to Timeline 1')
+  await expect(page.getByRole('button', { name: /^Timelines/ })).toHaveCount(0)
+  await s.expectTime(1.3)
+  // One level deeper, with a double-click.
+  await s.item('in inner').dblclick()
+  await expect(open).toHaveText('Inner')
+  await expect(back).toHaveText('Back to Outer')
+  await s.seek(1.5)
+  await back.click()
+  await expect(open).toHaveText('Outer')
+  await s.expectTime(2.5)
+  await expect(s.item('in inner')).toHaveAttribute('aria-pressed', 'true')
+  await expect(s.item('in inner')).toBeFocused()
+  // Outside of what the shot shows, the playhead of the outer timeline stays.
+  await s.seek(3.5)
+  await back.press('Enter')
+  await expect(page.getByRole('button', { name: /^Timelines/ })).toBeVisible()
+  await s.expectTime(1.8)
+  await expect(s.item('main')).toBeFocused()
+
+  await page.keyboard.press('Shift+F10')
+  await expect(entry(page, 'Open compound clip')).toContainText('Enter')
+  await entry(page, 'Open compound clip').press('Enter')
+  await expect(open).toHaveText('Outer')
+  await page.locator('.sequence-rename').click()
+  await page.getByLabel('Timeline name').fill('Opening')
+  await page.keyboard.press('Enter')
+  await expect(open).toHaveText('Opening')
+  await expect(page.locator('.sequence-rename')).toBeFocused()
+  // A project opens outside of its compounds.
+  await s.saved()
+  await page.reload()
+  await s.idle()
+  await expect(s.item('main')).toContainText('Opening')
+  await expect(back).toHaveCount(0)
+})
+
+test('[CMP-11] an edit inside changes the length of whole shots, in one step across opening and going back', async ({ studio: s, page }, info) => {
+  const segments = [shot('whole', 'Outer', 0, 4), shot('part', 'Outer', 4, 7, { offset: 1 }), shot('end', 'quad', 7, 8)]
+  const file = (more: Draft = {}) => project({ compounds: [{ ...nested[0], scene: { ...nested[0].scene, texts: [] } }, nested[1]], segments, ...more })
+  await s.open()
+  await openProject(s, info, file())
+  const before = await s.draft()
+  await s.item('whole').dblclick()
+  await s.item('in brown').click()
+  await page.keyboard.press('Delete')
+  await s.expectDraft((d) => spans(d.segments), [[0, 3], [3, 5], [5, 6]], 'the whole one and the one past the end')
+  await page.keyboard.press('Control+z')
+  await s.expectDraft((d) => d.segments, before.segments)
+  await expect(page.locator('.sequence-open'), 'still inside').toHaveText('Outer')
+  await page.keyboard.press('Control+y')
+  await page.locator('.sequence-back').click()
+  await expect(s.shots).toHaveCount(3)
+  // Back out of the compound, the steps lead through it again.
+  await page.keyboard.press('Control+z')
+  await expect(page.locator('.sequence-open')).toHaveText('Outer')
+  await page.keyboard.press('Control+z')
+  await page.keyboard.press('Control+z')
+  await expect(page.locator('.sequence-open')).toHaveCount(0)
+  await s.expectDraft((d) => d.segments, before.segments)
+
+  await openProject(s, info, file({ segments: [{ ...segments[0], locked: true }, ...segments.slice(1)] }))
+  await s.item('part').dblclick({ position: { x: 40, y: 8 } })
+  await s.item('in brown').click()
+  await page.keyboard.press('Delete')
+  await expect(s.notice).toHaveText('Unlock this shot first.')
+  await expect(s.item('in brown')).toBeVisible()
+})
+
+test('[CMP-12] commands that need a file are off for a compound, and say why', async ({ studio: s, page }, info) => {
+  await s.open()
+  await openProject(s, info, project({ compounds: nested, segments: [shot('a', 'Outer', 0, 4), shot('b', 'clip', 4, 6)] }))
+  await s.item('a').click()
+  const reason = 'Open the compound clip to do this.'
+  for (const name of ['Freeze frame', 'Split at scene changes']) {
+    await expect(s.button(name, page.locator('.shotPanel'))).toBeDisabled()
+    await expect(s.button(name, page.locator('.shotPanel'))).toHaveAttribute('title', reason)
+  }
+  await s.tool('Audio')
+  await expect(s.button('Extract to audio clip')).toBeDisabled()
+  await expect(s.button('Extract to audio clip')).toHaveAttribute('title', reason)
+  await s.item('a').click({ button: 'right' })
+  for (const name of ['Freeze frame', 'Split at scene changes', 'Sync by sound']) await expect(entry(page, name)).toHaveAttribute('title', reason)
+  await page.keyboard.press('Escape')
+  await s.item('b').click({ modifiers: ['Control'] })
+  await expect(s.button('Sync by sound', page.locator('.selection'))).toHaveAttribute('title', reason)
+  // Compounds are not among the sources.
+  await expect(page.locator('footer')).toContainText('3 sources')
+})
+
+test('[CMP-13] a copy is independent, and both halves of a split compound share their timeline', async ({ studio: s, page }, info) => {
+  await s.open()
+  await openProject(s, info, project({ compounds: nested, segments: [shot('a', 'Outer', 0, 4)] }))
+  await s.item('a').click()
+  await page.keyboard.press('Control+d')
+  await s.expectDraft((d) => [new Set(d.segments.map((one: Draft) => one.clipId)).size, d.otherSequences.map((one: Draft) => one.name)], [2, ['Outer', 'Inner', 'Inner copy', 'Outer copy']])
+  await s.item('a').click()
+  await s.seek(2)
+  await page.keyboard.press('b')
+  await s.expectDraft((d) => d.segments.map((one: Draft) => one.clipId === 'Outer'), [true, true, false])
+  await s.item('a').dblclick()
+  await s.item('in quad').click()
+  await page.keyboard.press('v')
+  await s.saved()
+  await page.locator('.sequence-back').click()
+  await s.expectDraft((d) => ['Outer', 'Outer copy'].map((name) => !!inner(d, name).segments[0].disabled), [true, false])
+})
+
+test('[CMP-14] on a phone a compound is made, opened and left with the keyboard alone', async ({ studio: s, page }, info) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await s.open()
+  await openProject(s, info, layers())
+  await s.item('m2').focus()
+  await page.keyboard.press('Enter')
+  await page.keyboard.press('Shift+F10')
+  await entry(page, 'Make compound clip').press('Enter')
+  const made = page.locator('.filmstrip', { hasText: 'Compound 1' })
+  await made.locator('button').focus()
+  await page.keyboard.press('Enter')
+  await expect(page.locator('.sequence-back')).toBeFocused()
+  await page.keyboard.press('Tab')
+  await expect(page.locator('.sequence-rename')).toBeFocused()
+  await page.keyboard.press('Shift+Tab')
+  await page.keyboard.press('Enter')
+  await expect(made.locator('button')).toBeFocused()
+  await page.keyboard.press('Alt+Shift+G')
+  await expect(made).toHaveCount(0)
+  await expect(s.shots).toHaveCount(3)
 })
