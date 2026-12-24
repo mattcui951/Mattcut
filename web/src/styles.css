@@ -427,6 +427,7 @@ main > *,
   background: #1b1d20;
 }
 .viewer .panelhead {
+  container-type: inline-size;
   border-bottom: 0;
 }
 /* A title without room wraps to a second line, which is not seen. It gives way before the choices. */
@@ -451,6 +452,17 @@ main > *,
   flex: 0 1 auto;
   min-width: 0;
   text-overflow: ellipsis;
+}
+/* Room between the controls, where it leaves the first choice at least 85px. The Angles button needs 38px more. */
+@container (min-width: 314px) {
+  .viewer .panelhead:not(:has([aria-label='Angles'])) .grow ~ * + * {
+    margin-left: 4px;
+  }
+}
+@container (min-width: 352px) {
+  .viewer .grow ~ * + * {
+    margin-left: 4px;
+  }
 }
 .viewer select {
   flex: none;

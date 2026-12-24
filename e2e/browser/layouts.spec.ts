@@ -206,3 +206,30 @@ for (const width of [1024, 1280, 1440])
       }
     }
   })
+
+test('[LAY-09] the controls of the preview header keep 4 px of room, or none where the quality list would get too narrow', async ({ studio: s, page }, info) => {
+  await s.open()
+  const header = () => page.locator('.viewer .panelhead').evaluate((head) => {
+    const parts = [...head.querySelectorAll('select, button')].map((one) => one.getBoundingClientRect()), box = head.getBoundingClientRect()
+    return { gaps: [...new Set(parts.slice(1).map((part, i) => Math.round(part.left - parts[i].right)))], list: Math.round(parts[0].width), inside: parts[0].left >= box.left && parts.at(-1)!.right <= box.right }
+  })
+  const camera = {
+    compounds: [{ id: 'C', duration: 1, multicam: { sound: 'a' }, scene: { tracks: [{ id: 'a', kind: 'overlay' }], overlays: [shot('in', 'quad', 0, 1, { track: 'a' })] } }],
+    tracks: [{ id: 'o', kind: 'overlay' }], overlays: [shot('cam', 'C', 0, 1, { track: 'o', angle: 'a' })],
+  }
+  for (const angles of [false, true]) {
+    await page.setViewportSize({ width: 1440, height: 800 })
+    await openProject(s, info, project({ segments: [shot('m', 'quad', 0, 7)], ...(angles && camera) }), angles + '.mattcut')
+    await expect(s.button('Angles')).toHaveCount(angles ? 1 : 0)
+    for (const width of [1440, 1280, 1024]) for (const layout of names) {
+      await page.setViewportSize({ width, height: 800 })
+      await choose(page, layout)
+      const none = width === 1024 && (layout === 'Tall preview' || (angles && layout === 'Media'))
+      const { gaps, list, inside } = await header(), where = `${layout} ${width}${angles ? ' with Angles' : ''}`
+      expect([gaps, inside], where).toEqual([[none ? 0 : 4], true])
+      if (!none || !angles) expect(list, where).toBeGreaterThanOrEqual(85)
+    }
+    await page.setViewportSize({ width: 390, height: 844 })
+    await expect.poll(header, 'phone').toEqual({ gaps: [4], list: angles ? 89 : 97, inside: true })
+  }
+})
