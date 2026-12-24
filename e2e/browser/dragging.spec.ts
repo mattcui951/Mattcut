@@ -276,6 +276,54 @@ test('[DRG-14] waiting at the right edge with everything in view does not scroll
   await s.expectDraft(place('o-late'), 'o1 8.8 10.8')
 })
 
+test('[DRG-15] a drag handles the newest movement of a frame, measures the rows once and again after scrolling, and ends where it is released', async ({ studio: s, page }, info) => {
+  await start(s, info)
+  await page.setViewportSize({ width: 1440, height: 560 })
+  await page.evaluate(() => {
+    const own = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetTop')!, seen = { rows: 0, moves: 0 }
+    Object.defineProperty(HTMLElement.prototype, 'offsetTop', { ...own, get(this: HTMLElement) {
+      if (this.dataset.track) seen.rows++
+      return own.get!.call(this)
+    } })
+    new MutationObserver((list) => { seen.moves += list.length }).observe(document.querySelector('.sequence')!, { subtree: true, attributes: true, attributeFilter: ['style'] })
+    Object.assign(window, { seen })
+  })
+  const second = await perSecond(s)
+  await s.item('s3').scrollIntoViewIfNeeded()
+  const from = await middle(s.item('s3')), rows = await page.locator('[data-track]').count()
+  await page.mouse.move(from.x, from.y)
+  await page.evaluate(() => { Object.assign((window as unknown as { seen: object }).seen, { rows: 0 }) })
+  await page.mouse.down()
+  const seen = await page.evaluate(async ({ x, y, second }) => {
+    const { seen } = window as unknown as { seen: { rows: number; moves: number } }
+    const frame = () => new Promise((done) => requestAnimationFrame(done))
+    const move = (dx: number) => window.dispatchEvent(new PointerEvent('pointermove', { pointerId: 1, clientX: x + dx, clientY: y, bubbles: true }))
+    await frame()
+    seen.moves = 0
+    for (let i = 1; i <= 20; i++) move(i * 5)
+    await frame()
+    await frame()
+    const first = { ...seen, at: document.querySelector<HTMLElement>('[data-dragged]')!.style.transform }
+    for (let i = 0; i < 10; i++) {
+      move(second * 1.5 + i)
+      await frame()
+    }
+    return { first, rows: seen.rows }
+  }, { ...from, second })
+  expect(seen.first).toEqual({ rows, moves: 1, at: 'translate(100px, 0px)' })
+  expect(seen.rows).toBe(rows)
+  // The rows move under the pointer, which is then over another track.
+  const scroller = page.locator('.scroll'), before = await scroller.evaluate((el) => el.scrollTop)
+  await scroller.evaluate((el) => { el.scrollTop -= 30 })
+  expect(before - (await scroller.evaluate((el) => el.scrollTop))).toBe(30)
+  await page.evaluate(({ x, y, second }) => {
+    window.dispatchEvent(new PointerEvent('pointermove', { pointerId: 1, clientX: x + 5, clientY: y, bubbles: true }))
+    window.dispatchEvent(new PointerEvent('pointerup', { pointerId: 1, clientX: x + second * 5, clientY: y, bubbles: true }))
+  }, { ...from, second })
+  await page.mouse.up()
+  await expect.poll(async () => place('s3')(await s.draft())).toBe('a1 6 8')
+})
+
 test('[DRG-12] by touch a tap selects, and only a selected item moves and shows its edges', async ({ browser, baseURL }, info) => {
   const context = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, baseURL, serviceWorkers: 'block' })
   const s = new Studio(await context.newPage()), { page } = s

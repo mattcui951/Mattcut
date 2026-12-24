@@ -1,5 +1,5 @@
-import { useRef, useState, type PointerEvent, type RefObject } from 'react'
-import { followAndScroll } from './gesture'
+import { useRef, type PointerEvent, type RefObject } from 'react'
+import { followAndScroll, type Steps } from './gesture'
 import { followMain, shortest } from './editing'
 import { moveCut, moveItems, nearestCut, placeItems, sharedKind, snapPoints, snapTo, trimEdge, type Target } from './items'
 import { clamp, type Project } from './project'
@@ -23,14 +23,25 @@ type Options = {
   /** The element that holds all rows. Its width is the whole timeline. */
   sheet: RefObject<HTMLDivElement | null>
 }
-/** Lines drawn while dragging: times, and the height of a new track. */
-export type Guides = { snap?: number; insert?: number; track?: number }
+/** Lines drawn while dragging: times, and the height of a new track. The box selects what it touches. */
+export type Guides = { snap?: number; insert?: number; track?: number; box?: { left: number; top: number; width: number; height: number } }
+/** The components that draw a drag put their setters here. They render with every movement, and the timeline does not. */
+export type DragView = { lines: (next: Guides) => void; preview: (p: Project | null) => void }
+
+type RowPlace = { id: string; kind: TrackKind; top: number; bottom: number }
+/** Where the sheet is on the screen, and its rows from its top. */
+type Places = { left: number; top: number; width: number; rows: RowPlace[] }
+function measure(sheet: HTMLElement): Places {
+  const { left, top, width } = sheet.getBoundingClientRect()
+  const rows = [...sheet.querySelectorAll<HTMLElement>('[data-track]')].map((el) => {
+    const top = el.offsetTop
+    return { id: el.dataset.track!, kind: el.dataset.kind as TrackKind, top, bottom: top + el.offsetHeight }
+  })
+  return { left, top, width, rows }
+}
 
 /** The row under the pointer, or the place between two rows where a new track fits. Null where the item cannot go. */
-function targetAt(sheet: HTMLElement, y: number, kind: TrackKind, own: string): { target?: Target; top: number; line?: number } | null {
-  const rows = [...sheet.querySelectorAll<HTMLElement>('[data-track]')].map((el) => ({
-    id: el.dataset.track!, kind: el.dataset.kind as TrackKind, top: el.offsetTop, bottom: el.offsetTop + el.offsetHeight,
-  }))
+function targetAt(rows: RowPlace[], y: number, kind: TrackKind, own: string): { target?: Target; top: number; line?: number } | null {
   const home = rows.find(({ id }) => id === own)!
   if (y > home.top - 2 && y < home.bottom + 2) return { top: home.top }
   const added = kind === 'main' ? 'overlay' : kind
@@ -52,15 +63,40 @@ export function useDragging(options: Options) {
   // A drag outlives the render it began in, so it reads the newest values.
   const latest = useRef(options)
   latest.current = options
-  /** The project as it will be, while an edge or a cut is dragged. */
-  const [preview, setPreview] = useState<Project | null>(null)
-  const [guides, setGuides] = useState<Guides>({})
-  const show = (next: Guides) =>
-    setGuides((old) => (old.snap === next.snap && old.insert === next.insert && old.track === next.track ? old : next))
+  const view = useRef<DragView>({ lines() {}, preview() {} })
+  const show = (next: Guides) => view.current.lines(next)
   const { p, time, snap, chosen, scroller, sheet } = options
   const length = p.duration || 16
+  const measured = useRef<Places>(undefined)
+  const places = () => (measured.current ??= measure(sheet.current!))
+  /** Follows a drag. The rows are measured when it starts, after scrolling or a change of the layout, and for the release. */
+  function follow(e: PointerEvent<HTMLElement>, slack: number, { move, end }: Steps) {
+    const el = scroller.current!
+    const forget = () => {
+      measured.current = undefined
+    }
+    let watching = false
+    const watch = new ResizeObserver(() => {
+      // The first report comes at once and tells nothing new.
+      if (watching) forget()
+      watching = true
+    })
+    for (const one of [el, sheet.current!]) watch.observe(one)
+    el.addEventListener('scroll', forget)
+    followAndScroll(e, slack, el, {
+      move,
+      scrolled: forget,
+      end(moved, up) {
+        watch.disconnect()
+        el.removeEventListener('scroll', forget)
+        forget()
+        end(moved, up)
+        forget()
+      },
+    })
+  }
   const point = (e: { clientX: number; clientY: number }) => {
-    const { left, top, width } = sheet.current!.getBoundingClientRect()
+    const { left, top, width } = places()
     return { x: e.clientX - left, y: e.clientY - top, scale: length / width }
   }
   const attempt = (change: () => boolean) => {
@@ -84,7 +120,7 @@ export function useDragging(options: Options) {
     let elements: HTMLElement[] = []
     const plan = (m: globalThis.PointerEvent) => {
       const { x, y, scale } = point(m)
-      const goal = kind && targetAt(sheet.current!, y, kind, own)
+      const goal = kind && targetAt(places().rows, y, kind, own)
       const placement = goal?.target && placeItems(p, ids, item.id, goal.target)
       const refused = !!kind && (!goal || (!!goal.target && !placement))
       const shots = p.magnet ? items.filter((other) => isShot(other) && (placement?.to.get(other.id) ?? other.track ?? 'main') === 'main') : []
@@ -100,14 +136,14 @@ export function useDragging(options: Options) {
       const cut = shots.includes(item) ? x * scale : Math.min(...shots.map(({ start }) => start)) + dt
       return { dt, placement, cut, goal, refused, at, scale, inserts: shots.length > 0 }
     }
-    followAndScroll(e, 4, scroller.current!, {
+    follow(e, 4, {
       move(m) {
         if (fixed) return
         const { dt, placement, cut, goal, refused, at, scale, inserts } = plan(m)
         if (!elements.length)
           elements = [...sheet.current!.querySelectorAll<HTMLElement>('[data-item]')].filter((el) => moving.has(el.dataset.item!))
-        const home = sheet.current!.querySelector<HTMLElement>(`[data-track="${CSS.escape(own)}"]`)!
-        const dy = !placement || !goal ? 0 : goal.line === undefined ? goal.top - home.offsetTop : point(m).y - from.y
+        const home = places().rows.find(({ id }) => id === own)!
+        const dy = !placement || !goal ? 0 : goal.line === undefined ? goal.top - home.top : point(m).y - from.y
         for (const el of elements) {
           el.dataset.dragged = ''
           el.style.transform = `translate(${dt / scale}px, ${dy}px)`
@@ -145,18 +181,18 @@ export function useDragging(options: Options) {
       const best = snapTo(points, [t], range * scale)
       return { t: best?.at ?? t, at: best?.at }
     }
-    followAndScroll(e, 2, scroller.current!, {
+    follow(e, 2, {
       move(m) {
         const { t, at } = goal(m)
         try {
-          setPreview(change(latest.current.p, t))
+          view.current.preview(change(latest.current.p, t))
         } catch {
           // The release reports why this cannot be done.
         }
         show({ snap: at })
       },
       end(moved, up) {
-        setPreview(null)
+        view.current.preview(null)
         show({})
         if (!up) return
         if (moved) done(goal(up).t)
@@ -183,5 +219,5 @@ export function useDragging(options: Options) {
       if (attempt(() => latest.current.edit(moveCut(latest.current.p, index, t), at))) latest.current.choose([right.id])
     })
   }
-  return { preview, guides, dragItem, dragEdge, dragCut }
+  return { view, dragItem, dragEdge, dragCut }
 }

@@ -23,14 +23,13 @@ import {
 import { atTime, clamp, clock, seconds, type Project } from './project'
 import type { Segment } from './model'
 import type { Switch } from './angles'
-import { thumbOf } from './compounds'
 import { Sequences } from './SequenceSwitcher'
 import { MarkerMenu, type MarkerMenuHandle } from './MarkerMenu'
 import { defaultMarkerColor } from './markers'
 import { arrange } from './editing'
 import { LinkMenu } from './LinkMenu'
-import { mainLocked, tolerance, trackRows } from './tracks'
-import { TimelineItem } from './TimelineItem'
+import { mainLocked, trackRows } from './tracks'
+import { DragLines, TrackRows } from './TimelineRows'
 import type { Command } from './ItemMenu'
 import { followAndScroll, followPointer } from './gesture'
 import { useWheel } from './wheel'
@@ -41,14 +40,6 @@ import { allItems, selectBox, selectRange, toggleSelected, wholeGroups, type Any
 import { TrackLabel } from './TrackLabel'
 import { hint } from './shortcuts'
 import './timeline.css'
-
-const lists = { overlay: 'overlays', title: 'texts', caption: 'texts', audio: 'audio' } as const
-const byStart = (a: AnyItem, b: AnyItem) => a.start - b.start
-/** Whether a shot touches the next one, and both may be changed. */
-const isCut = (shots: AnyItem[], i: number, locked: boolean) => {
-  const shot = shots[i], next = shots[i + 1]
-  return !!shot && !!next && !locked && !shot.locked && !next.locked && next.start - shot.end < tolerance
-}
 
 type Props = {
   report: (s: string) => void
@@ -128,8 +119,7 @@ export function Timeline({
     ruler = useRef<HTMLDivElement>(null)
   const body = useRef<HTMLDivElement>(null)
   useWheel(body, scroller, zoom, setZoom)
-  const { preview, guides, dragItem, dragEdge, dragCut } = useDragging({ p, time, snap, chosen, choose, pick, edit, editMain, report, scroller, sheet: ruler })
-  const { tracks, segments, overlays, texts, audio } = preview ?? p
+  const { view, dragItem, dragEdge, dragCut } = useDragging({ p, time, snap, chosen, choose, pick, edit, editMain, report, scroller, sheet: ruler })
   const markerMenu = useRef<MarkerMenuHandle>(null)
   const len = p.duration || 16
   const pos = (s: number) => (s / len) * 100 + '%'
@@ -159,15 +149,7 @@ export function Timeline({
   // Moving a shot along the main track works on one shot at a time.
   const single = selected && !selected.track && (chosen.length ? chosen.length === 1 && chosen[0] === selected.id : true) ? selected : undefined
   const allLocked = lock.label === 'Unlock'
-  const rows = useMemo(() => {
-    const items = new Map<string, AnyItem[]>([['main', segments]])
-    for (const item of [...(overlays ?? []), ...(texts ?? []), ...(audio ?? [])] as AnyItem[]) {
-      const row = items.get(item.track!)
-      if (row) row.push(item)
-      else items.set(item.track!, [item])
-    }
-    return trackRows(tracks).map(({ track, name }) => ({ track, name, items: [...(items.get(track.id) ?? [])].sort(byStart) }))
-  }, [tracks, segments, overlays, texts, audio])
+  const rows = useMemo(() => trackRows(p.tracks), [p.tracks])
   const mainRow = rows.findIndex(({ track }) => track.kind === 'main')
   const extra = rows.length - 1
   const labels = useRef<HTMLDivElement>(null)
@@ -212,7 +194,6 @@ export function Timeline({
     if (x > el.scrollLeft + el.clientWidth || x < el.scrollLeft) el.scrollLeft = Math.max(0, x - 50)
   }, [playing, time, len])
   const segmentIndex = p.segments.findIndex((s) => s === single)
-  const [box, setBox] = useState<{ left: number; top: number; width: number; height: number } | null>(null)
   function jumpToMarker(t: number) {
     seek(t)
     const el = scroller.current
@@ -244,16 +225,17 @@ export function Timeline({
     const add = withCommand(e), touch = e.pointerType === 'touch'
     const bounds = () => ruler.current!.getBoundingClientRect()
     const from = { x: e.clientX - bounds().left, y: e.clientY - bounds().top }
-    let rect = { left: 0, top: 0, width: 0, height: 0 }
+    const area = (m: { clientX: number; clientY: number }) => {
+      const { left, top } = bounds()
+      const x = m.clientX - left, y = m.clientY - top
+      return { left: Math.min(x, from.x), top: Math.min(y, from.y), width: Math.abs(x - from.x), height: Math.abs(y - from.y) }
+    }
     followAndScroll(e, 4, scroller.current!, {
       move(m) {
-        const { left, top } = bounds()
-        const x = m.clientX - left, y = m.clientY - top
-        rect = { left: Math.min(x, from.x), top: Math.min(y, from.y), width: Math.abs(x - from.x), height: Math.abs(y - from.y) }
-        if (!touch) setBox(rect)
+        if (!touch) view.current.lines({ box: area(m) })
       },
       end(moved, up) {
-        setBox(null)
+        view.current.lines({})
         if (!up || (moved && touch)) return
         if (!moved) {
           if (add) return
@@ -261,6 +243,7 @@ export function Timeline({
           seek(pointerTime(up.clientX))
           return
         }
+        const rect = area(up)
         const tracks = [...ruler.current!.querySelectorAll<HTMLElement>('[data-track]')]
           .filter((row) => row.offsetTop < rect.top + rect.height && row.offsetTop + row.offsetHeight > rect.top)
           .map((row) => row.dataset.track!)
@@ -355,9 +338,7 @@ export function Timeline({
     }
   }
   const quiet = !!p.musicMix?.mute
-  const line = (index: number) => ({ gridArea: index + 2 + '/1' })
-  // The music row sits between the main track and the sound tracks.
-  const lineOf = (index: number) => line(index > mainRow ? index + 1 : index)
+  const music = { gridArea: mainRow + 3 + '/1' }
   const template = ['var(--ruler)', ...rows.flatMap((_, index) => (index === mainRow ? ['var(--film)', 'var(--sound)'] : ['var(--lane)']))].join(' ')
   const shotAt = (e: { target: EventTarget }) => (e.target as HTMLElement).closest<HTMLElement>('.filmstrip')?.dataset.item
   const near = beats.some((b) => Math.abs(b.time - time) < 0.055)
@@ -602,46 +583,8 @@ export function Timeline({
                 )
               })}
             </div>
-            {rows.map(({ track, items }, index) => {
-              const main = track.kind === 'main'
-              return (
-                <div
-                  key={track.id}
-                  className={main ? 'filmrow' : 'lane ' + lists[track.kind as keyof typeof lists]}
-                  data-track={track.id}
-                  data-kind={track.kind}
-                  style={lineOf(index)}
-                >
-                  {main && !items.length && <span className="emptyrow">Import a video or photo to start</span>}
-                  {items.map((item, i) => {
-                    const locked = !!(item.locked || track.locked)
-                    const cut = main && isCut(items, i, locked)
-                    const clip = 'clipId' in item ? visual.get(item.clipId) : undefined
-                    return (
-                      <TimelineItem
-                        key={item.id}
-                        item={item}
-                        main={main}
-                        clip={clip}
-                        thumb={main && clip ? thumbOf(p, item as Segment) : undefined}
-                        left={(item.start / len) * 100}
-                        width={((item.end - item.start) / len) * 100}
-                        selected={picked.has(item.id) || (!chosen.length && selected?.id === item.id)}
-                        current={current?.id === item.id}
-                        faded={!!(item.disabled || track.hidden)}
-                        locked={locked}
-                        cut={cut}
-                        joined={main && isCut(items, i - 1, locked)}
-                      />
-                    )
-                  })}
-                  {switches.filter((one) => (one.track ?? 'main') === track.id).map((one) => (
-                    <i key={one.time} className="switchline" style={{ left: pos(one.time) }} />
-                  ))}
-                </div>
-              )
-            })}
-            <div className="soundrow" style={line(mainRow + 1)}>
+            <TrackRows {...{ p, len, view, chosen, switches }} selected={selected?.id} current={current?.id} />
+            <div className="soundrow" style={music}>
               {p.song ? (
                 <>
                   <div className="wavelabel">
@@ -663,7 +606,7 @@ export function Timeline({
                 <span className="emptyrow">Add music to detect beats</span>
               )}
             </div>
-            <div className="markers" style={line(mainRow + 1)}>
+            <div className="markers" style={music}>
               {beats.map((beat, i) => (
                 <button
                   key={i}
@@ -678,10 +621,7 @@ export function Timeline({
             {/* It stays in the page, so that turning this off can still return the preview to the playhead. */}
             <div ref={glance} className="guide glance" hidden />
             {blade && <div ref={knife} className="guide snapline bladeline" hidden />}
-            {box && <div className="selectbox" style={box} />}
-            {guides.snap !== undefined && <div className="guide snapline" style={{ left: pos(guides.snap) }} />}
-            {guides.insert !== undefined && <div className="insertline" style={{ ...line(mainRow), left: pos(guides.insert) }} />}
-            {guides.track !== undefined && <div className="guide trackline" style={{ top: guides.track }} />}
+            <DragLines {...{ view, len, mainRow }} />
             <div className="cursor" style={{ left: pos(Math.min(time, len)) }}>
               <div />
             </div>

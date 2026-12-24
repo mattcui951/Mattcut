@@ -1,10 +1,12 @@
 import type { PointerEvent } from 'react'
 
-type Steps = {
+export type Steps = {
   /** Runs for every movement once the pointer has left the spot where it went down. */
   move: (e: globalThis.PointerEvent) => void
   /** `e` is missing when Escape, scrolling or the system ended the gesture. */
   end: (moved: boolean, e?: globalThis.PointerEvent) => void
+  /** Runs before `move` when `followAndScroll` has scrolled. */
+  scrolled?: () => void
 }
 
 /** Follows the pointer from a press to its release. A movement under `slack` pixels still counts as a click. */
@@ -37,25 +39,28 @@ export function followPointer(down: PointerEvent<HTMLElement>, slack: number, { 
   }, { signal, capture: true })
 }
 
-/** Follows the pointer like `followPointer`, and scrolls while it is near an edge that it moved towards. */
-export function followAndScroll(down: PointerEvent<HTMLElement>, slack: number, el: HTMLElement, { move, end }: Steps) {
+/** Follows the pointer like `followPointer`, once per frame, and scrolls while it is near an edge that it moved towards. */
+export function followAndScroll(down: PointerEvent<HTMLElement>, slack: number, el: HTMLElement, { move, end, scrolled }: Steps) {
   const zone = 40
-  let last: globalThis.PointerEvent | undefined, frame = 0
+  let last: globalThis.PointerEvent | undefined, fresh = false, frame = 0
   const speed = (at: number, from: number, low: number, high: number) => {
     if (at < low + zone && at < from) return Math.max(at - low - zone, -zone) / 3
     return at > high - zone && at > from ? Math.min(at - high + zone, zone) / 3 : 0
   }
-  const scroll = () => {
-    frame = requestAnimationFrame(scroll)
+  const step = () => {
+    frame = requestAnimationFrame(step)
     const { left, right, top, bottom } = el.getBoundingClientRect(), before = [el.scrollLeft, el.scrollTop]
     el.scrollBy(speed(last!.clientX, down.clientX, left, right), speed(last!.clientY, down.clientY, top, bottom))
-    if (el.scrollLeft !== before[0] || el.scrollTop !== before[1]) move(last!)
+    const away = el.scrollLeft !== before[0] || el.scrollTop !== before[1]
+    if (away) scrolled?.()
+    if (away || fresh) move(last!)
+    fresh = false
   }
   followPointer(down, slack, {
     move(e) {
       last = e
-      frame ||= requestAnimationFrame(scroll)
-      move(e)
+      fresh = true
+      frame ||= requestAnimationFrame(step)
     },
     end(moved, e) {
       cancelAnimationFrame(frame)
