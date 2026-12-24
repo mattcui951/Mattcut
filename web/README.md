@@ -71,6 +71,22 @@ Select a shot, open **Clip > Color** and browse Natural, Film or Black & white. 
 - **Split at scene changes** reads every frame of the selected shot and looks for hard cuts. Choose the sensitivity, check the number and choose **Split**. A camera flash can count as a cut. Cross-fades and fast pans do not, but a cut right beside a fast pan can be missed at Low.
 - **Sync by sound** lines up several recordings of one event. Select at least two videos or audio items and choose it in the panel or under **More**. The selected main shot stays in place, or else the item that starts first. Put other cameras on overlay tracks, and set the speed to 1x first. An item without a clear match stays where it is. The clocks of two devices can drift apart in long recordings. Sync finds one shift for the whole file and does not stretch the sound.
 
+### Compound clips
+
+- **Make compound clip** turns the selected items into one clip that you trim, move and style like a shot. Selected shots of the main track must follow each other, and everything else must lie within their time. Compound clips can be nested up to 4 levels.
+- **Open compound clip**, a double-click or Enter shows its own timeline. **Back to** above the timeline leaves it. When its length changes, shots that showed all of it take the new length. Both halves of a split compound clip share one timeline. A copy gets its own.
+- **Break apart compound clip** puts the items back, cut to the part that was shown. Set the speed to 1x first. The clip's own look, keyframes and sound settings are removed.
+- Background blur and beat zoom treat a compound clip as one picture, and the incoming transition applies to the whole picture of the compound. At its end, a transition goes on with the last main shot inside.
+- Freeze frame, Split at scene changes, Sync by sound, Extract audio and replacing media work inside a compound clip, not on it.
+
+### Switch between cameras
+
+- Select two to nine videos of one event and choose **Make multicamera clip**. Line them up by their sound or by their place on the timeline, and choose the camera whose sound is heard. Set the speed to 1x first.
+- **Angles** above the preview shows all cameras beside the program. When stopped, click an angle or press 1 to 9 to change the part under the playhead. Hold Shift to cut there and change only what follows.
+- During playback the same keys switch at once. The switches become cuts when playback stops, in one undo step. Escape stops and throws them away. After the last switch, that angle stays until playback stops.
+- The cuts are ordinary cuts: drag them or add transitions. The sound runs on without a break. **Clip** has the angle of a part and the camera for the sound.
+- Open the clip to line a camera up by hand, trim it or change its color. The track of an angle in use cannot be removed. Breaking a part of a multicamera clip apart brings back the shown camera and the one with the sound.
+
 ### See the picture better
 
 - **Preview zoom** enlarges the picture without changing its resolution or the export. Hold Ctrl or Command and turn the wheel, or use two fingers. Scroll an enlarged picture with the wheel, the middle mouse button, one finger or the arrow keys.
@@ -129,6 +145,9 @@ These are the defaults. Change them in **Settings > Shortcuts**.
 | Ctrl or Command + A | Select all |
 | Ctrl or Command + click, Shift + click | Add or take out an item, select everything between two items |
 | Ctrl or Command + G | Group, with Shift ungroup |
+| Alt or Option + G | Make compound clip, with Shift break apart |
+| Enter | Open the selected compound clip |
+| 1 to 9 | Switch to an angle while the angles are shown, with Shift cut there |
 | Menu key or Shift + F10 | Open the item menu |
 | Delete or Backspace | Delete the selection |
 | S | Preview under pointer |

@@ -1656,6 +1656,14 @@ export default function App() {
                   more room, and <b>Settings</b> has your shortcuts, playback and new projects. Deleted
                   projects stay in <b>Projects</b> for 30 days.
                 </p>
+                <p>
+                  Make several items one <b>compound clip</b> and trim, move and style it like a shot.
+                  Double-click it to edit what is inside, or break it apart again. Background blur and beat
+                  zoom treat a compound clip as one picture, and the incoming transition applies to the whole
+                  picture of the compound. Make several cameras a <b>multicamera clip</b>, show its{' '}
+                  <b>Angles</b> and click one or press its number to switch, also during playback. Escape
+                  throws the switches of this playback away.
+                </p>
                 <div className="keys">
                   {[
                     ...shortcuts.map(({ id, label }) => [allKeysOf(id), label]),
