@@ -73,7 +73,9 @@ async function demuxAudio(file: File, cameraDuration?: number): Promise<AudioBuf
     const track = await input.getPrimaryAudioTrack()
     if (!track) return null
     const firstTimestamp = await track.getFirstTimestamp()
-    const origin = cameraDuration == null ? firstTimestamp : Math.min(0, await input.getFirstTimestamp())
+    // A camera's sound begins with its picture, at time 0 of the file. What the codec stores before that is not heard.
+    const origin = cameraDuration == null ? firstTimestamp : 0
+    const lead = Math.max(0, origin - firstTimestamp)
 
     try {
       if (await track.canDecode()) {
@@ -100,19 +102,23 @@ async function demuxAudio(file: File, cameraDuration?: number): Promise<AudioBuf
     output.addAudioTrack(source)
     try {
       await output.start()
-      let first = true
+      let first = true, stored = 0
       for await (const packet of new EncodedPacketSink(track).packets()) {
         await source.add(
-          packet.clone({ timestamp: Math.max(0, packet.timestamp - firstTimestamp) }),
+          // With its own time the browser knows what lies before the start.
+          packet.clone({ timestamp: lead ? packet.timestamp : Math.max(0, packet.timestamp - firstTimestamp) }),
           first ? { decoderConfig: config } : undefined,
         )
         first = false
+        stored += packet.duration
       }
       source.close()
       await output.finalize()
       if (!target.buffer?.byteLength) throw Error('The audio track is empty.')
       const decoded = await nativeDecode(target.buffer)
-      return alignCamera(decoded, cameraDuration, Math.max(0, firstTimestamp - origin))
+      // What is missing from the length was already cut from the front.
+      const left = between(lead - (stored - decoded.duration), 0, lead)
+      return alignCamera(decoded, cameraDuration, lead ? -left : firstTimestamp - origin)
     } finally {
       if (output.state !== 'finalized') await output.cancel().catch(() => undefined)
     }
@@ -121,6 +127,7 @@ async function demuxAudio(file: File, cameraDuration?: number): Promise<AudioBuf
   }
 }
 
+/** Gives the sound the length of its video, later by `delay` seconds, or without its beginning when that is negative. */
 function alignCamera(buffer: AudioBuffer, duration?: number, delay = 0) {
   const offset = Math.round(delay * buffer.sampleRate)
   const length = Math.max(offset + buffer.length, Math.ceil((duration ?? 0) * buffer.sampleRate))
@@ -131,7 +138,7 @@ function alignCamera(buffer: AudioBuffer, duration?: number, delay = 0) {
     sampleRate: buffer.sampleRate,
   })
   for (let channel = 0; channel < buffer.numberOfChannels; channel++) {
-    result.copyToChannel(buffer.getChannelData(channel), channel, offset)
+    result.copyToChannel(buffer.getChannelData(channel).subarray(Math.max(0, -offset)), channel, Math.max(0, offset))
   }
   return result
 }
@@ -153,6 +160,7 @@ export function decodeCameraAudio(file: File, duration: number): Promise<AudioBu
   if (cached) return cached
   const pending = demuxAudio(file, duration).catch(async (error: unknown) => {
     try {
+      // Reading the whole file, the browser leaves out what lies before the start by itself.
       return alignCamera(await nativeDecode(file), duration)
     } catch {
       throw error

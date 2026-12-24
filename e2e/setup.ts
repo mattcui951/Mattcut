@@ -6,7 +6,7 @@ import { fixtures, oldApp, root, results } from './paths'
 const ffmpeg = (...args: string[]) => execFileSync('ffmpeg', ['-v', 'error', '-y', ...args], { cwd: fixtures })
 
 // Change this name when the fixtures change, so that they are made again.
-const done = 'done-7'
+const done = 'done-9'
 
 // A 3 second clip with sound: red left half, blue right half and a white bar that moves with time.
 const clip = [
@@ -60,6 +60,7 @@ export default function setup() {
   ffmpeg('-f', 'lavfi', '-i', 'color=0x20c0c0:s=360x360:d=1', '-frames:v', '1', 'folder/shot 9.png')
   ffmpeg('-f', 'lavfi', '-i', 'color=0xc020c0:s=360x360:d=1', '-frames:v', '1', 'folder/nested/shot 2.png')
   ffmpeg('-f', 'lavfi', '-i', 'color=black:s=64x64:d=1', '-frames:v', '1', 'folder/.hidden/secret.png')
+  flashes()
   // Kick on every half second (120 BPM) for beat detection, 8 seconds long.
   ffmpeg('-f', 'lavfi', '-i', 'aevalsrc=0.9*sin(2*PI*70*t)*exp(-18*mod(t\\,0.5)):d=8:s=44100', '-ac', '2', 'beats.wav')
   ffmpeg('-f', 'lavfi', '-i', 'sine=frequency=660:duration=2:sample_rate=48000', 'tone.wav')
@@ -79,6 +80,8 @@ export default function setup() {
   // Mediabunny reads the file, but no browser decodes this codec.
   ffmpeg('-i', 'clip.mp4', '-c:v', 'mpeg2video', '-c:a', 'copy', 'mpeg2.mp4')
 
+  // The same with uncompressed sound, without what the codec stores before the start.
+  ffmpeg('-i', 'clip.mp4', '-c:v', 'copy', '-c:a', 'pcm_f32le', 'clip exact.mov')
   recordings()
 
   for (const [name, ...codec] of [
@@ -109,6 +112,21 @@ export default function setup() {
     'Dialogue: 0,0:00:00.50,0:00:01.50,Default,,0,0,0,,{\\b1}Ass line\n')
   if (process.platform === 'win32') speech()
   writeFileSync(join(fixtures, done), '')
+}
+
+/** A white flash and a beep that begin together, at 1 and at 3 seconds. The codecs store something before the start, PCM does not. */
+function flashes() {
+  const make = (name: string, rate: number, ...codec: string[]) => ffmpeg(
+    '-f', 'lavfi', '-i', "color=c=black:s=320x180:r=30:d=4,drawbox=c=white:t=fill:enable='between(t,0.99,1.09)+between(t,2.99,3.09)'",
+    '-f', 'lavfi', '-i', `aevalsrc=0.8*sin(2*PI*1000*t)*(between(t\\,1\\,1.1)+between(t\\,3\\,3.1)):d=4:s=${rate}`, '-pix_fmt', 'yuv420p', ...codec, name)
+  make('flash 48.mp4', 48000, '-c:v', 'libx264', '-c:a', 'aac', '-b:a', '160k')
+  make('flash 44.mp4', 44100, '-c:v', 'libx264', '-c:a', 'aac', '-b:a', '160k')
+  make('flash pcm.mov', 48000, '-c:v', 'libx264', '-c:a', 'pcm_s16le')
+  make('flash opus.webm', 48000, '-c:v', 'libvpx', '-b:v', '500k', '-c:a', 'libopus')
+  // Its sound starts half a second late.
+  ffmpeg('-i', 'flash 48.mp4', '-itsoffset', '0.5', '-i', 'flash 48.mp4', '-map', '0:v', '-map', '1:a', '-c', 'copy', 'flash late.mp4')
+  // Cut without encoding, so that half a second lies before the start.
+  ffmpeg('-ss', '0.5', '-i', 'flash 48.mp4', '-c', 'copy', 'flash cut.mp4')
 }
 
 /** Recordings of one made-up scene with their own start, volume, noise 10 dB below the sound, rate and codec. */

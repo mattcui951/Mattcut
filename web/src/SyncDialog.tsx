@@ -47,8 +47,8 @@ export function SyncDialog({ items, clips, done, close }: { items: Sounding[]; c
       const sounds: Float32Array<ArrayBuffer>[] = []
       const share = (part: number) => setProgress((sounds.length + part) / (files.length + 1))
       for (const index of files) {
-        const { file, camera } = sources[index]
-        const sound = await work<Float32Array<ArrayBuffer>>(start(), { file, camera: !!camera } satisfies SyncRequest, share, signal).catch((error) => {
+        const { file } = sources[index]
+        const sound = await work<Float32Array<ArrayBuffer>>(start(), { file } satisfies SyncRequest, share, signal).catch((error) => {
           if (signal.aborted) throw error
           return readHere(sources[index]).catch(() => new Float32Array(0))
         })

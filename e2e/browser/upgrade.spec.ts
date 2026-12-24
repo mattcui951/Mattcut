@@ -3,14 +3,14 @@ import { join } from 'node:path'
 import type { Page, TestInfo } from '@playwright/test'
 import { oldApp } from '../paths'
 import { cue, openProject, pack, shot } from '../project'
-import { test, expect, type Studio } from '../studio'
+import { test, expect, Studio } from '../studio'
 
 type Json = Record<string, unknown>
 const text = (id: string, kind: 'title' | 'caption', start: number, end: number, more: Json = {}) =>
   cue(id, kind, start, end, { text: id + ' 文字', ...more })
 
 /** A project as the version before tracks could make it: things overlap within the overlays, the texts and the sound. */
-function oldProject() {
+function oldProject(video = 'clip.mp4') {
   const common = {
     ratio: '16:9', transition: 'dissolve', zoom: false, emphasis: 'all', beats: [], duration: 8,
     options: { every: 4, strongOnly: false, minDuration: 0.2, maxDuration: 8, seed: 0 },
@@ -43,7 +43,7 @@ function oldProject() {
     { id: 'a2', name: 'tone.wav', index: 3, start: 1, end: 2.5, offset: 0, mix: { volume: 0.5, fadeOut: 0.3 } },
     { id: 'a3', name: 'clip.mp4 audio', index: 0, start: 2, end: 7, offset: 1, loopDuration: 3, sourceDuration: 3 },
   ]
-  const names = ['clip.mp4', 'quad.png', 'brown.png', 'tone.wav']
+  const names = [video, 'quad.png', 'brown.png', 'tone.wav']
   return pack({
     formatVersion: 2, scene: { ...first, name: 'Old edit' }, song: null, audio: sound,
     clips: ['clip', 'quad', 'brown'].map((id, index) => ({ id, index, name: names[index] })),
@@ -71,15 +71,16 @@ async function timeline(s: Studio, name: string) {
   await expect(s.page.locator('.sequence-trigger')).toHaveText(name)
 }
 const cuts = { 'First cut': [0.6, 2.1, 3.06, 4.7, 5.8], 'Second cut': [0.3, 1.2, 2.5, 3.4, 4.6] }
-type Look = { pixels: Buffer[]; sound: Buffer }
+/** `again` holds more renders of the same sound. */
+type Look = { pixels: Buffer[]; sound: Buffer; again?: Buffer[] }
 
 /** The preview at five times and the mixed sound of both timelines. */
-async function look(s: Studio) {
+async function look(s: Studio, pictures = true) {
   const all: Record<string, Look> = {}
   for (const [name, times] of Object.entries(cuts)) {
     await timeline(s, name)
     const pixels: Buffer[] = []
-    for (const time of times) {
+    if (pictures) for (const time of times) {
       await s.page.keyboard.press('Home')
       for (let i = 0; i < Math.floor(time * 6); i++) await s.page.keyboard.press('Alt+ArrowRight')
       for (let i = 0; i < Math.round((time * 30) % 5); i++) await s.page.keyboard.press('ArrowRight')
@@ -103,7 +104,7 @@ async function look(s: Studio) {
 }
 const worst = { mean: 0, far: 0, samples: 0 }
 function same(actual: Record<string, Look>, expected: Record<string, Look>, what: string) {
-  for (const [name, { pixels, sound }] of Object.entries(expected)) {
+  for (const [name, { pixels, sound, again = [] }] of Object.entries(expected)) {
     pixels.forEach((a, index) => {
       const b = actual[name].pixels[index]
       expect(b.length).toBe(a.length)
@@ -122,12 +123,15 @@ function same(actual: Record<string, Look>, expected: Record<string, Look>, what
     expect(sound.length).toBeGreaterThan(400_000)
     const other = actual[name].sound
     expect(other.length).toBe(sound.length)
-    let steps = 0, differing = 0
-    for (let i = 44; i < sound.length; i += 2) {
-      const step = Math.abs(sound.readInt16LE(i) - other.readInt16LE(i))
-      if (step) differing++
-      steps = Math.max(steps, step)
-    }
+    const [steps, differing] = [sound, ...again].map((one) => {
+      let steps = 0, differing = 0
+      for (let i = 44; i < one.length; i += 2) {
+        const step = Math.abs(one.readInt16LE(i) - other.readInt16LE(i))
+        if (step) differing++
+        steps = Math.max(steps, step)
+      }
+      return [steps, differing]
+    }).sort((a, b) => a[0] - b[0] || a[1] - b[1])[0]
     // Chromium adds overlapping sounds in no fixed order, so two renders of one project may round a few samples differently.
     expect(steps <= 1 && differing < 20, `${what}, ${name}: ${differing} samples differ, by up to ${steps}`).toBe(true)
     worst.samples = Math.max(worst.samples, differing)
@@ -168,13 +172,21 @@ async function serveOldApp(page: Page) {
   return () => page.unroute(/\/mattcut\/(assets\/.*)?$/, handler)
 }
 
-test('[UPG-01] an old draft with several timelines opens as a copy that looks and sounds the same, and stays as it was', async ({ studio: s, page }, info) => {
+test('[UPG-01] an old draft with several timelines opens as a copy that looks and sounds the same, and stays as it was', async ({ studio: s, page, browser, baseURL }, info) => {
   test.setTimeout(240_000)
   const serveNewApp = await serveOldApp(page)
   await s.open()
   await openFile(s, info, 'made.mattcut', oldProject())
   const before = await look(s)
   same(await look(s), before, 'the old version with itself')
+  // The old version played what the codec stores before the start as well. Now only the sound of videos is earlier by that much.
+  const other = new Studio(await (await browser.newContext({ baseURL, viewport: { width: 1440, height: 900 }, serviceWorkers: 'block' })).newPage())
+  await serveOldApp(other.page)
+  await other.open()
+  await openFile(other, info, 'exact.mattcut', oldProject('clip exact.mov'))
+  const exact = [await look(other, false), await look(other, false), await look(other, false), await look(other, false)]
+  await other.page.context().close()
+  const now = Object.fromEntries(Object.entries(before).map(([name, { pixels }]) => [name, { pixels, sound: exact[0][name].sound, again: exact.slice(1).map((one) => one[name].sound) }]))
   const file = readFileSync((await s.download(() => page.keyboard.press('Control+s'))).path)
   await s.saved()
   await page.waitForTimeout(500)
@@ -189,7 +201,7 @@ test('[UPG-01] an old draft with several timelines opens as a copy that looks an
   expect([copy.formatVersion, copy.upgradedFrom, copy.id === old.id, copy.magnet]).toEqual([3, old.id, false, true])
   expect(copy.follow).toEqual({ text: false, audio: false, overlay: false })
   expect(copy.tracks.find((t: Json) => t.id === 'main').locked).toBe(true)
-  same(await look(s), before, 'draft')
+  same(await look(s), now, 'draft')
 
   await page.getByLabel('Canvas aspect ratio').selectOption('1:1')
   await s.expectDraft((d) => d.ratio, '1:1')
@@ -210,13 +222,13 @@ test('[UPG-01] an old draft with several timelines opens as a copy that looks an
   await s.saved()
   const again = await s.draft()
   expect([again.upgradedFrom, [copy.id, old.id].includes(again.id)]).toEqual([old.id, false])
-  same(await look(s), before, 'original opened again')
+  same(await look(s), now, 'original opened again')
   expect(await record(page, old.id), 'the old record after opening it again').toBe(stored)
 
   for (const [name, data] of [['version 1', asVersion1(file)], ['version 2', file]] as const) {
     await openFile(s, info, name + '.mattcut', data)
     expect((await s.draft()).upgradedFrom).toBeUndefined()
-    same(await look(s), before, name + ' file')
+    same(await look(s), now, name + ' file')
   }
   console.log(`upgrade parity: worst mean ${worst.mean}, worst share far off ${worst.far}, most samples one step off ${worst.samples}`)
 })
