@@ -7,7 +7,7 @@ async function settings(s: Studio) {
   await expect(section(s)).toBeVisible()
 }
 
-test('the Performance settings stand between Playback and New projects, and choices stay', async ({ studio: s, page }) => {
+test('[PRF-01] the Performance settings stand between Playback and New projects, and choices stay', async ({ studio: s, page }) => {
   await s.open()
   await settings(s)
   await expect(s.dialog('Settings').getByRole('heading', { level: 3 })).toHaveText(['Playback', 'Performance', 'New projects', 'Shortcuts'])
@@ -28,7 +28,7 @@ test('the Performance settings stand between Playback and New projects, and choi
   await expect(limit).toHaveValue('5')
 })
 
-test('a smaller limit removes the files used longest ago at once', async ({ studio: s, page }) => {
+test('[PRF-02] a smaller limit removes the files used longest ago at once', async ({ studio: s, page }) => {
   await s.open()
   await store(page, [{ name: 'copy-a', size: 3e9, used: 3 }, { name: 'copy-b', size: 1.5e9, used: 1 }, { name: 'render-c', kind: 'render', size: 1.2e9, used: 2 }])
   await page.reload()
@@ -42,7 +42,7 @@ test('a smaller limit removes the files used longest ago at once', async ({ stud
   expect(await stored(page)).toEqual({ files: {}, records: [] })
 })
 
-test('both remove buttons ask first, work with the keyboard, and free the space while the project uses the files', async ({ studio: s, page }) => {
+test('[PRF-03] both remove buttons ask first, work with the keyboard, and free the space while the project uses the files', async ({ studio: s, page }) => {
   test.setTimeout(90_000)
   await watchVideos(page)
   await s.start('numbers.mp4')
@@ -79,7 +79,7 @@ for (const [raw, line] of [
   ['ANGLE (NVIDIA, NVIDIA GeForce RTX 3060 (0x00002504) Direct3D11 vs_5_0 ps_5_0, D3D11)', 'Video is drawn by NVIDIA GeForce RTX 3060'],
   ['WebKit WebGL', undefined],
 ] as const)
-  test('the settings name what draws the video: ' + (line ?? 'nothing where the name is hidden'), async ({ studio: s, page }) => {
+  test('[PRF-04] the settings name what draws the video: ' + (line ?? 'nothing where the name is hidden'), async ({ studio: s, page }) => {
     await page.addInitScript((raw) => {
       const read = WebGL2RenderingContext.prototype.getParameter
       WebGL2RenderingContext.prototype.getParameter = function (name) { return name === 0x9246 ? raw : read.call(this, name) }
@@ -90,7 +90,7 @@ for (const [raw, line] of [
     else await expect(section(s)).not.toContainText('Video is drawn by')
   })
 
-test('without private storage the settings are off and say why', async ({ studio: s, page }) => {
+test('[PRF-05] without private storage the settings are off and say why', async ({ studio: s, page }) => {
   await page.addInitScript(() => Object.defineProperty(StorageManager.prototype, 'getDirectory', { value: undefined }))
   await s.open()
   await settings(s)
@@ -106,7 +106,7 @@ test('without private storage the settings are off and say why', async ({ studio
   await expect(s.button('Render the timeline', popover)).toBeDisabled()
 })
 
-test('at 390 px the controls fit and can be used', async ({ studio: s, page }) => {
+test('[PRF-06] at 390 px the controls fit and can be used', async ({ studio: s, page }) => {
   await page.setViewportSize({ width: 390, height: 844 })
   await s.open()
   await s.click('Smooth playback')

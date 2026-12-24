@@ -10,7 +10,7 @@ async function fill(page: Page, list: Parameters<typeof store>[1]) {
   await store(page, list)
 }
 
-test('the start removes files without a record and records without a file, and keeps the rest', async ({ studio: s, page }) => {
+test('[STO-01] the start removes files without a record and records without a file, and keeps the rest', async ({ studio: s, page }) => {
   await fill(page, [{ name: 'copy-left', record: false }, { name: 'render-left', record: false }, { name: 'copy-good' }])
   await page.evaluate(async () => {
     const db = await new Promise<IDBDatabase>((ok) => { const request = indexedDB.open('mattcut-cache', 1); request.onsuccess = () => ok(request.result) })
@@ -25,7 +25,7 @@ test('the start removes files without a record and records without a file, and k
   await expect.poll(async () => await stored(page)).toEqual({ files: { 'copy-good': 1 }, records: [{ name: 'copy-good', kind: 'copy', size: 1, used: 1 }] })
 })
 
-test('closing the page while a copy is made leaves nothing behind after the next start', async ({ studio: s, page, context }) => {
+test('[STO-02] closing the page while a copy is made leaves nothing behind after the next start', async ({ studio: s, page, context }) => {
   await s.start('4k.mp4')
   await copyButton(s, '4k.mp4', 'Make').click()
   await expect.poll(() => share(s, '4k.mp4'), { timeout: 20_000 }).toBeGreaterThan(5)
@@ -37,7 +37,7 @@ test('closing the page while a copy is made leaves nothing behind after the next
   await expect.poll(async () => await stored(next), { timeout: 15_000 }).toEqual({ files: {}, records: [] })
 })
 
-test('two tabs that ask for the same copy make it once', async ({ studio: s, page, context }) => {
+test('[STO-03] two tabs that ask for the same copy make it once', async ({ studio: s, page, context }) => {
   test.setTimeout(90_000)
   await s.start('4k.mp4')
   const other = await context.newPage(), t = new Studio(other)
@@ -51,7 +51,7 @@ test('two tabs that ask for the same copy make it once', async ({ studio: s, pag
   expect(await names(page)).toHaveLength(1)
 })
 
-test('the size limit removes the files used longest ago, and never one in use', async ({ studio: s, page }) => {
+test('[STO-04] the size limit removes the files used longest ago, and never one in use', async ({ studio: s, page }) => {
   await s.start('numbers.mp4', 'numbers phone.mp4')
   await makeCopy(s, 'numbers.mp4')
   const [mine] = await names(page)
@@ -89,7 +89,7 @@ for (const [why, act] of [
     await (await page.context().newCDPSession(page)).send('Storage.overrideQuotaForOrigin', { origin, quotaSize: usage! + 300_000 })
   }],
 ] as const)
-  test('a copy without room gives the message and leaves a working editor: ' + why, async ({ studio: s, page }) => {
+  test('[STO-05] a copy without room gives the message and leaves a working editor: ' + why, async ({ studio: s, page }) => {
     await s.start('numbers.mp4', '4k.mp4')
     await makeCopy(s, 'numbers.mp4')
     const before = await names(page)
@@ -103,7 +103,7 @@ for (const [why, act] of [
     await s.expectDraft((d) => d.segments.length, 3)
   })
 
-test('the work stops within half a second of playback, and goes on afterwards', async ({ studio: s, page }) => {
+test('[STO-06] the work stops within half a second of playback, and goes on afterwards', async ({ studio: s, page }) => {
   test.setTimeout(90_000)
   await s.start('4k.mp4', 'long.mp4')
   await copyButton(s, '4k.mp4', 'Make').click()
@@ -123,10 +123,40 @@ for (const [what, take] of [
   ['Web Locks', () => Object.defineProperty(Navigator.prototype, 'locks', { value: undefined })],
   ['private storage', () => Object.defineProperty(StorageManager.prototype, 'getDirectory', { value: undefined })],
 ] as const)
-  test('without ' + what + ' the button is off and says why', async ({ studio: s, page }) => {
+  test('[STO-07] without ' + what + ' the button is off and says why', async ({ studio: s, page }) => {
     await page.addInitScript(take)
     await s.start('numbers.mp4')
     const button = copyButton(s, 'numbers.mp4', 'Make')
     await expect(button).toBeDisabled()
     await expect(button).toHaveAttribute('title', 'This browser cannot store working copies.')
+  })
+
+for (const what of ['an export', 'a recording'])
+  test('[STO-08] the work waits during ' + what, async ({ studio: s, page }) => {
+    test.setTimeout(90_000)
+    await page.addInitScript(() => Object.defineProperty(navigator.mediaDevices, 'getDisplayMedia', { value: async () => {
+      const canvas = Object.assign(document.createElement('canvas'), { width: 480, height: 270 }), paint = canvas.getContext('2d')!
+      setInterval(() => paint.fillRect(0, 0, Math.random() * 480, 270), 40)
+      return canvas.captureStream(30)
+    } }))
+    await s.start('long.mp4', '4k.mp4')
+    await copyButton(s, '4k.mp4', 'Make').click()
+    await expect.poll(() => share(s, '4k.mp4'), { timeout: 20_000 }).toBeGreaterThan(3)
+    if (what === 'an export') {
+      await s.button('Export').click()
+      // Large enough to still run at the second look.
+      await page.getByLabel('Resolution').selectOption('2160')
+      await page.getByLabel('Frame rate').selectOption('60')
+    }
+    else await s.click('Record media')
+    await s.click(what === 'an export' ? 'Export video' : 'Start recording')
+    await page.waitForTimeout(500)
+    const before = await share(s, '4k.mp4')
+    await page.waitForTimeout(1500)
+    expect(await share(s, '4k.mp4')).toBe(before)
+    expect(before).toBeLessThan(100)
+    if (what === 'an export') await expect(page.getByLabel('Video export progress')).toBeVisible()
+    // Escape cancels both.
+    await page.keyboard.press('Escape')
+    await expect(copyButton(s, '4k.mp4', 'Remove')).toBeVisible({ timeout: 45_000 })
   })

@@ -18,7 +18,7 @@ async function limeAt(s: Studio, ...times: number[]) {
 }
 const two = [shot('a', 'clip', 0, 5), shot('b', 'clip', 5, 8, { offset: 5 })]
 
-test('parts are drawn in forward playback only', async ({ studio: s, page }, info) => {
+test('[PRT-01] parts are drawn in forward playback only', async ({ studio: s, page }, info) => {
   await s.open()
   await openProject(s, info, project({ segments: two }, 'numbers long.mp4'))
   await renderAll(s, 2)
@@ -42,7 +42,7 @@ test('parts are drawn in forward playback only', async ({ studio: s, page }, inf
   }
 })
 
-test('export reads the project and not its rendered parts', async ({ studio: s, page }, info) => {
+test('[PRT-02] export reads the project and not its rendered parts', async ({ studio: s, page }, info) => {
   test.setTimeout(120_000)
   await s.open()
   await openProject(s, info, project({ tracks: [{ id: 't1', kind: 'title' }], segments: [shot('a', 'clip', 0, 4)], texts: [cue('Hello', 'title', 1, 3, { track: 't1' })] }, 'numbers.mp4'))
@@ -54,9 +54,29 @@ test('export reads the project and not its rendered parts', async ({ studio: s, 
   expect(videoFrames((await s.exportVideo()).path)).toBe(before)
   await page.keyboard.press('Escape')
   expect(await limeAt(s, 1)).toEqual([true])
+  await page.keyboard.press('Shift+F')
+  await s.expectDraft((d) => d.clips.filter(({ kind }: { kind: string }) => kind === 'image').length, 3)
+  const still = await page.locator('.asset img').last().evaluate((image: HTMLImageElement) => {
+    const one = new OffscreenCanvas(16, 9).getContext('2d')!
+    one.drawImage(image, 0, 0, 16, 9)
+    return Array.from(one.getImageData(1, 6, 1, 1).data) as unknown as RGB
+  })
+  expect(isLime(still)).toBe(false)
 })
 
-test('after an edit, undo and redo in the middle of a part the playback shows the current project', async ({ studio: s, page }, info) => {
+test('[PRT-10] closing the page while a part is rendered leaves nothing behind after the next start', async ({ studio: s, page, context }, info) => {
+  await s.open()
+  await openProject(s, info, project({ segments: two }, 'numbers long.mp4'))
+  await openSmooth(s)
+  await s.button('Render the timeline', smooth(s)).click()
+  await expect.poll(async () => Object.keys((await stored(page)).files).length).toBe(1)
+  await page.close()
+  const next = await context.newPage()
+  await next.goto(s.url)
+  await expect.poll(async () => await stored(next), { timeout: 15_000 }).toEqual({ files: {}, records: [] })
+})
+
+test('[PRT-03] after an edit, undo and redo in the middle of a part the playback shows the current project', async ({ studio: s, page }, info) => {
   test.setTimeout(90_000)
   await s.open()
   await openProject(s, info, project({ segments: two }, 'numbers long.mp4'))
@@ -86,7 +106,7 @@ test('after an edit, undo and redo in the middle of a part the playback shows th
   await expect(renderedLines(s)).toHaveCount(2)
 })
 
-test('a part with fewer pixels than the preview is not shown', async ({ studio: s, page }, info) => {
+test('[PRT-04] a part with fewer pixels than the preview is not shown', async ({ studio: s, page }, info) => {
   test.setTimeout(90_000)
   await s.open()
   await openProject(s, info, project({ segments: [shot('a', 'clip', 0, 4)], resolution: 1440 }, 'numbers.mp4'))
@@ -99,7 +119,7 @@ test('a part with fewer pixels than the preview is not shown', async ({ studio: 
   expect(await limeAt(s, 1)).toEqual([false])
 })
 
-test('the popover renders the selected part widened to whole parts, only what is missing, and cancels all', async ({ studio: s, page }, info) => {
+test('[PRT-05] the popover renders the selected part widened to whole parts, only what is missing, and cancels all', async ({ studio: s, page }, info) => {
   test.setTimeout(90_000)
   await s.open()
   await openProject(s, info, project({
@@ -139,7 +159,7 @@ test('the popover renders the selected part widened to whole parts, only what is
   await expect(renderedLines(s).first()).toHaveAttribute('aria-hidden', 'true')
 })
 
-test('an edit leaves the running part alone and takes back the waiting ones that no longer apply', async ({ studio: s, page }, info) => {
+test('[PRT-06] an edit leaves the running part alone and takes back the waiting ones that no longer apply', async ({ studio: s, page }, info) => {
   test.setTimeout(90_000)
   await s.open()
   await openProject(s, info, project({ segments: [0, 5, 10].map((at) => shot('s' + at, 'clip', at, at + 5)), magnet: false }, 'numbers long.mp4'))
@@ -164,7 +184,7 @@ test('an edit leaves the running part alone and takes back the waiting ones that
   await expect(renderedLines(s)).toHaveCount(2)
 })
 
-test('rendering waits while the video plays, and says so', async ({ studio: s, page }, info) => {
+test('[PRT-07] rendering waits while the video plays, and says so', async ({ studio: s, page }, info) => {
   test.setTimeout(90_000)
   await s.open()
   await openProject(s, info, project({ segments: two }, 'numbers long.mp4'))
@@ -184,7 +204,7 @@ test('rendering waits while the video plays, and says so', async ({ studio: s, p
   await expect(renderedLines(s)).toHaveCount(2, { timeout: 45_000 })
 })
 
-test('compounds, transitions, overlays and texts look the same in a part', async ({ studio: s, page }, info) => {
+test('[PRT-08] compounds, transitions, overlays and texts look the same in a part', async ({ studio: s, page }, info) => {
   test.setTimeout(90_000)
   await s.open()
   await openProject(s, info, project({

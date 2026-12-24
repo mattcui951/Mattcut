@@ -9,7 +9,7 @@ for (const [name, file, edge] of [
   ['a constant frame rate', 'numbers.mp4', 720], ['an uneven frame rate', 'numbers uneven.mp4', 720], ['a phone held upright', 'numbers phone.mp4', 720],
   ['a first frame after the start', 'numbers late.mp4', 720], ['sound that is longer than the picture', 'numbers long sound.mp4', 720], ['a small video without color tags', 'numbers untagged.mp4', 544],
 ] as const)
-  test(`a preview copy shows the same frames in the same colors: ${name}`, async ({ studio: s, page }) => {
+  test(`[CPY-01] a preview copy shows the same frames in the same colors: ${name}`, async ({ studio: s, page }) => {
     await watchVideos(page)
     const sideways = file.includes('phone')
     await s.start(file)
@@ -38,7 +38,7 @@ for (const [name, file, edge] of [
     expect(seen.size).toBeGreaterThan(9)
   })
 
-test('export, freeze frame, scene detection and saving read the original, whatever a copy shows', async ({ studio: s, page }) => {
+test('[CPY-02] export, freeze frame, scene detection and saving read the original, whatever a copy shows', async ({ studio: s, page }) => {
   test.setTimeout(120_000)
   await s.start('large scenes.mp4')
   const before = videoFrames((await s.exportVideo()).path)
@@ -75,7 +75,7 @@ test('export, freeze frame, scene detection and saving read the original, whatev
   expect(again.subarray(-1_000_000)).toEqual(saved.subarray(-1_000_000))
 })
 
-test('sync by sound listens to the originals, because a copy has no sound', async ({ studio: s }, info) => {
+test('[CPY-03] sync by sound listens to the originals, because a copy has no sound', async ({ studio: s }, info) => {
   await s.open()
   const names = ['large one.mp4', 'large two.mp4']
   await openProject(s, info, pack({
@@ -96,7 +96,7 @@ test('sync by sound listens to the originals, because a copy has no sound', asyn
   await s.expectDraft((d) => Math.abs(d.overlays[0].start - d.overlays[0].offset - d.segments[0].start + d.segments[0].offset - 7.345) < 0.005, true)
 })
 
-test('a copy that cannot be played gives way to the original, and nothing is reported', async ({ studio: s, page }) => {
+test('[CPY-04] a copy that cannot be played gives way to the original, and nothing is reported', async ({ studio: s, page }) => {
   await watchVideos(page)
   await s.start('numbers.mp4')
   await makeCopy(s, 'numbers.mp4')
@@ -110,7 +110,7 @@ test('a copy that cannot be played gives way to the original, and nothing is rep
   await expectVideos(page, 540)
 })
 
-test('a transparent video has no preview copy, and small videos, pictures and the sample have no button', async ({ studio: s, page }) => {
+test('[CPY-05] a transparent video has no preview copy, and small videos, pictures and the sample have no button', async ({ studio: s, page }) => {
   await s.open()
   await expect(page.locator('.copybutton')).toHaveCount(0)
   await s.start('clear.webm', 'clip.mp4', 'quad.png')
@@ -121,7 +121,7 @@ test('a transparent video has no preview copy, and small videos, pictures and th
   await expect(copyButton(s, 'clear.webm', 'Make')).toBeEnabled()
 })
 
-test('the button makes, cancels and removes a copy with the keyboard, and stays in view on a large video', async ({ studio: s, page }) => {
+test('[CPY-06] the button makes, cancels and removes a copy with the keyboard, and stays in view on a large video', async ({ studio: s, page }) => {
   await s.start('4k.mp4', 'numbers.mp4')
   const large = copyButton(s, '4k.mp4', 'Make'), other = copyButton(s, 'numbers.mp4', 'Make')
   await page.mouse.move(700, 5)
@@ -149,7 +149,7 @@ test('the button makes, cancels and removes a copy with the keyboard, and stays 
   await expect.poll(async () => await stored(page)).toEqual({ files: {}, records: [] })
 })
 
-test('large videos get their copies by themselves after an import and when a project opens', async ({ studio: s, page }) => {
+test('[CPY-07] large videos get their copies by themselves after an import and when a project opens', async ({ studio: s, page }) => {
   test.setTimeout(120_000)
   const choose = (value: string) => page.evaluate((value) => localStorage.setItem('mattcut-preview-copies', value), value)
   await s.start('4k.mp4', 'numbers.mp4')
@@ -170,7 +170,7 @@ test('large videos get their copies by themselves after an import and when a pro
   await expect(copyButton(s, '4k.mp4', 'Remove')).toBeVisible({ timeout: 45_000 })
 })
 
-test('a project shares a copy with another project that uses the same video', async ({ studio: s, page }) => {
+test('[CPY-08] a project shares a copy with another project that uses the same video', async ({ studio: s, page }) => {
   await s.start('numbers.mp4')
   await makeCopy(s, 'numbers.mp4')
   await s.click('Projects')

@@ -93,13 +93,22 @@ Select a shot, open **Clip > Color** and browse Natural, Film or Black & white. 
 - **Rulers and guides** adds lines that help you place things. Drag one out of a ruler, or add it from the menu. A focused guide moves with the arrow keys, by 10 pixels with Shift, and Delete removes it. Guides belong to their timeline and are never exported.
 - **Layout** gives more room to the media, to the timeline, or to a tall preview. It is hidden in narrow windows.
 
+### Play heavy projects smoothly
+
+- A **preview copy** is a small version of a video that only the preview shows. The gauge button on a thumbnail makes it, shows how far it is, and removes it again. It is there for videos whose short edge is above 540 pixels, and always in view on large ones: more than Full HD, or more than 40 Mbps. Other editors call it a proxy. Transparent videos cannot have one.
+- **Smooth playback** above the preview renders the timeline ahead in parts of 5 seconds, or only the selected part. Lines on the ruler show what is ready. An edit that changes a picture makes its part invalid, and undo brings it back. Parts are used while the video plays forward. A stopped preview, scrubbing and the angles are always drawn live.
+- The work waits during playback, recording and export. **Cancel** stops all of it.
+- Export, freeze frame, scene changes and sync always read your originals. With the preview quality **Full** the preview does too.
+- Copies and rendered parts lie in the browser's private storage, not in the project. The files used longest ago go first when the limit is reached.
+
 Projects from earlier versions are upgraded in a copy when you open them. The original stays under **Projects > Originals from before the update**. Earlier versions of MattCut cannot open files saved in the new format.
 
 ## Settings
 
-**Settings** at the top has three sections. They are kept on the device, not in the project.
+**Settings** at the top has four sections. They are kept on the device, not in the project.
 
 - **Playback**: hear a short piece of the mix while you move the playhead, and choose the output device. Browsers hide the names of devices until you allow the microphone. MattCut stops the microphone at once. Browsers that cannot choose a device use the system's.
+- **Performance**: make preview copies when you ask or automatically for large videos, set the storage limit from 2 to 50 GB, and remove all copies or rendered parts. It also names the graphics card that draws the video.
 - **New projects**: ratio, resolution, frame rate, still duration, frame jump, magnet and linked items for projects you create from now on.
 - **Shortcuts**: search a command, choose **Change** and press the new keys. A command has one key. Undo, redo, cut, copy, paste, select all, delete and a few others are fixed. In the browser some keys, such as Ctrl+T, belong to the browser.
 

@@ -12,6 +12,7 @@ The hosted editor and browser check require the site password. Local development
 - Make several items one compound clip, open it to edit inside and break it apart again. Line up to nine cameras up by their sound and switch between them live or by hand.
 - Zoom the preview, place guides, freeze a frame, split a shot at its scene changes, and line cameras and recordings up by their sound.
 - Set your own keyboard shortcuts, workspace layout and defaults for new projects. Hear the sound while scrubbing and choose the output device.
+- Play heavy projects smoothly with small preview copies of large videos and parts of the timeline that are rendered ahead. Export always reads the originals.
 - Duplicate projects, and restore deleted ones for 30 days.
 - Mix original sound, local music and microphone recordings. Snap cuts to beats.
 - Search color filters with clip previews, blend them with manual adjustments, and customize caption templates, outlines, shadows and spacing.
@@ -23,6 +24,8 @@ The hosted editor and browser check require the site password. Local development
 [Download the Windows x64 installer or universal Mac disk image](https://github.com/mattcui951/Mattcut/releases/latest). The desktop app includes the editor, demo and speech, speaker and English/Chinese translation models. It opens them locally without a server. See the release notes for signing status and any platform warnings.
 
 While open, the desktop app checks GitHub for stable releases at startup and every 30 minutes. Use **Help > Check for Updates** to check manually. Choose whether to open the download page. The web editor checks its own site for updates and lets you reload after saving. Neither version restarts an edit automatically.
+
+The **Performance** menu of the desktop app turns the graphics card off for drawing or for decoding video, in case its driver causes trouble. Each change needs a restart.
 
 To build the desktop app, build the web version first, then run `npm --prefix desktop ci`, `npm --prefix desktop test` and `npm --prefix desktop run build:win` on Windows or `npm --prefix desktop run build:mac` on macOS with a Developer ID Application certificate. The Mac build creates a universal app. Notarization is a separate release step.
 

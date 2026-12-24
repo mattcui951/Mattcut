@@ -13,7 +13,7 @@ for (const [name, change] of [
   ['part to live', 7],
   ['live to part', 2],
 ] as const)
-  test('rendered parts show the same pictures as the timeline: ' + name, async ({ studio: s, page }, info) => {
+  test('[PRT-09] rendered parts show the same pictures as the timeline: ' + name, async ({ studio: s, page }, info) => {
     await s.open()
     await openProject(s, info, project({ segments: two }, 'numbers long.mp4'), name + '.mattcut')
     if (name !== 'cut without parts') await renderAll(s, 2)
@@ -40,7 +40,7 @@ for (const [name, change] of [
     expect(Math.max(...gaps)).toBeLessThanOrEqual(2)
   })
 
-test('the preview changes between copy and original during playback without an empty picture', async ({ studio: s, page }) => {
+test('[CPY-09] the preview changes between copy and original during playback without an empty picture', async ({ studio: s, page }) => {
   await watchVideos(page)
   await s.start('numbers.mp4')
   await makeCopy(s, 'numbers.mp4')
@@ -64,7 +64,7 @@ test('the preview changes between copy and original during playback without an e
   expect(Math.max(...list)).toBeGreaterThan(115)
 })
 
-test('a copy that ends before its clip holds its last picture, and a longer shot begins again', async ({ studio: s, page }, info) => {
+test('[CPY-10] a copy that ends before its clip holds its last picture, and a longer shot begins again', async ({ studio: s, page }, info) => {
   await watchVideos(page)
   await s.open()
   await openProject(s, info, project({ segments: [shot('a', 'clip', 0, 6)] }, 'numbers long sound.mp4'))

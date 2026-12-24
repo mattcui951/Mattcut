@@ -1682,8 +1682,14 @@ export default function App() {
                 <p>
                   Zoom the preview or place guides above the picture. Freeze a frame, split a shot at its scene
                   changes, or select several recordings and sync them by sound. <b>Layout</b> gives one panel
-                  more room, and <b>Settings</b> has your shortcuts, playback and new projects. Deleted
-                  projects stay in <b>Projects</b> for 30 days.
+                  more room, and <b>Settings</b> has your shortcuts, playback, performance and new projects.
+                  Deleted projects stay in <b>Projects</b> for 30 days.
+                </p>
+                <p>
+                  For a heavy project make a <b>preview copy</b> of a large video with the button on its
+                  thumbnail. Other editors call it a proxy. <b>Smooth playback</b> above the picture renders the
+                  timeline ahead, and a line on the ruler shows what is ready. Export always reads your
+                  originals. Copies and rendered parts stay on this device up to the limit in Settings.
                 </p>
                 <p>
                   Make several items one <b>compound clip</b> and trim, move and style it like a shot.
