@@ -208,3 +208,16 @@ export const heard = ({ tracks, segments, overlays, audio }: Parts<{ audio?: Aud
   overlays: live(overlays, tracks, 'muted'),
   audio: live(audio, tracks, 'muted'),
 })
+
+const trackNames: Record<TrackKind, string> = { main: 'Video', overlay: 'Overlay', title: 'Title', caption: 'Caption', audio: 'Audio' }
+/** Tracks as the timeline shows them, from the top row down. A kind with several tracks counts from the bottom, sound from the top. */
+export function trackRows(tracks: Track[]) {
+  const named = tracks.map((track) => {
+    const same = tracks.filter(({ kind }) => kind === track.kind)
+    return { track, name: trackNames[track.kind] + (same.length > 1 ? ' ' + (same.indexOf(track) + 1) : '') }
+  })
+  const only = (...kinds: TrackKind[]) => named.filter(({ track }) => kinds.includes(track.kind))
+  return [...only('title', 'caption').reverse(), ...only('overlay').reverse(), ...only('main'), ...only('audio')]
+}
+export const isLocked = (p: Pick<Scene, 'tracks'>, item: TrackItem) =>
+  !!item.locked || !!p.tracks?.find(({ id }) => id === (item.track ?? 'main'))?.locked

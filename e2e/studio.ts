@@ -75,6 +75,10 @@ export class Studio {
   get canvas() { return this.page.locator('.preview canvas') }
   get notice() { return this.page.locator('.notice') }
   lane(kind: 'overlays' | 'texts' | 'audio') { return this.page.locator(`.lane.${kind} button`) }
+  /** A row of the timeline: its label with the track buttons, by the name shown there. */
+  track(name: string) { return this.page.locator('.tracklabels').getByRole('group', { name, exact: true }) }
+  /** An item on the timeline by its id. */
+  item(id: string) { return this.page.locator(`[data-item="${id}"] > button`) }
   dialog(name: string) { return this.page.getByRole('dialog', { name }) }
 
   async idle() {

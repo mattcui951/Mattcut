@@ -31,7 +31,7 @@ test('[CLIP-01] Duplicate shot inserts a copy after the shot', async ({ studio: 
 test('[CLIP-02] Lock shot blocks editing until it is unlocked', async ({ studio: s, page }) => {
   await s.start('clip.mp4')
   await s.edits((d) => shot(d).locked, () => page.locator('.shotTitle').getByTitle('Lock shot').click(), true)
-  await expect(page.getByText('Unlock the shot or track to edit it.')).toBeVisible()
+  await expect(page.getByText('Unlock the item or track to edit it.')).toBeVisible()
   await expect(page.getByLabel('Length (s)')).toBeDisabled()
   await page.locator('.shotTitle').getByTitle('Unlock shot').click()
   await s.expectDraft((d) => shot(d).locked, false)

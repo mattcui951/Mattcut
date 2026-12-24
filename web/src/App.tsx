@@ -983,6 +983,14 @@ export default function App() {
           remove={() => remove()}
           duplicate={() => paste(true)}
         />
+        {msg && (
+          <div className="notice" role="status">
+            <span>{msg}</span>
+            <button title="Dismiss" onClick={() => say('')}>
+              <X size={14} />
+            </button>
+          </div>
+        )}
       </main>
       <Timeline
         key={p.id + ':' + currentSequence(p).id}
@@ -1004,8 +1012,6 @@ export default function App() {
           beat,
           resize,
           replace,
-          mute,
-          toggleMute,
         }}
         remove={discard}
       />
@@ -1296,14 +1302,6 @@ export default function App() {
               Drop to import
             </>
           )}
-        </div>
-      )}
-      {msg && (
-        <div className="notice" role="status">
-          <span>{msg}</span>
-          <button title="Dismiss" onClick={() => say('')}>
-            <X size={14} />
-          </button>
         </div>
       )}
     </div>

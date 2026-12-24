@@ -1,0 +1,145 @@
+/* Labels and rows are two panes that scroll together, so both take their row heights from the same place. */
+.trackbody {
+  container-type: size;
+  --ruler: 32px;
+  --lane: 26px;
+  --row-gap: 6px;
+  /* What the main track and the music share. The last part is room for the scrollbar. */
+  --free: calc(100cqh - var(--ruler) - var(--lanes) * (var(--lane) + var(--row-gap)) - 2 * var(--row-gap) - 12px);
+  --film: max(42px, calc(var(--free) * 0.535));
+  --sound: max(31px, calc(var(--free) * 0.465));
+}
+.trackbody.extra {
+  --ruler: 28px;
+  --row-gap: 4px;
+}
+.tracklabels,
+.sequence {
+  display: grid;
+  grid-template-rows: var(--rows);
+  gap: var(--row-gap);
+}
+.tracklabels {
+  min-height: 0;
+  overflow: hidden;
+  padding-right: 5px;
+  padding-bottom: 20px;
+}
+/* What gets the focus must not end up under the ruler. */
+.tracklabels,
+.scroll {
+  scroll-padding: var(--ruler) 0 6px;
+}
+.tracklabels > div > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tracklabels > div[role] {
+  padding-left: 10px;
+  gap: 5px;
+}
+.tracklabels > div > button {
+  flex: none;
+  width: 20px;
+  padding: 0;
+  margin: 0;
+}
+.tracklabels > div > button + button {
+  margin-left: -5px;
+}
+.tracklabels > div > span + button {
+  margin-left: auto;
+}
+.tracklabels button[aria-pressed='true'] svg {
+  color: var(--accent);
+}
+.scroll {
+  overflow: auto;
+}
+.ruler,
+.tracklabels .stub {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  grid-area: 1/1;
+  background-color: #1b1d21;
+}
+.cursor {
+  z-index: 6;
+}
+.cursor div {
+  position: sticky;
+  top: 0;
+  margin-left: -6px;
+  left: auto;
+}
+.filmrow,
+.lane {
+  min-width: 0;
+}
+.filmstrip,
+.item {
+  position: absolute;
+  top: 0;
+  height: 100%;
+}
+.filmstrip > button {
+  position: absolute;
+  inset: 0;
+  min-height: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: flex-start;
+  gap: 0;
+  background: none;
+  color: inherit;
+  font-weight: inherit;
+  border-radius: 4px;
+}
+.filmstrip > button:focus-visible,
+.item > button:focus-visible {
+  outline-offset: -2px;
+}
+.lane .item > button {
+  left: 0;
+  width: 100%;
+}
+.item > button > svg.lucide {
+  position: relative;
+  display: inline;
+  inset: auto;
+  width: 12px;
+  height: 12px;
+  margin-right: 4px;
+  vertical-align: -2px;
+  color: inherit;
+  opacity: 1;
+}
+.item.selected {
+  z-index: 2;
+}
+.faded {
+  opacity: 0.4;
+}
+@media (max-width: 800px) {
+  .trackbody {
+    --ruler: 28px;
+  }
+  .trackbody.extra {
+    --ruler: 26px;
+    --lane: 28px;
+    --film: 48px;
+    --sound: 42px;
+  }
+  .tracklabels > div[role] {
+    padding: 0;
+  }
+  .tracklabels > div > span,
+  .tracklabels > div > button {
+    display: none;
+  }
+}

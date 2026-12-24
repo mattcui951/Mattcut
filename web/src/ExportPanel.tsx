@@ -216,7 +216,7 @@ export function ExportPanel({
         />
       </label>
       <div className="exportOptions">
-        <label>
+        <label className={unsupported.includes(resolution) ? 'wholeRow' : ''}>
           Resolution
           <select
             disabled={disabled}

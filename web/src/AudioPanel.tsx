@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react'
 import { decodeAudioFile, decodeCameraAudio, type AudioItem, type Mix } from './audio'
 import type { Segment } from './model'
 import { seconds, uid, type Project } from './project'
+import { isLocked } from './tracks'
 import './audio.css'
 
 type Props = {
@@ -383,8 +384,9 @@ export function AudioPanel({ p, time, selected, edit, activeId, select, report }
               </button>
             ))}
           </div>
+          {current && isLocked(p, current) && <p className="tip">Unlock the item or track to edit it.</p>}
           {current && (
-            <>
+            <fieldset className="itemSettings" disabled={isLocked(p, current)}>
               <div className="audio-grid">
                 <TimeField
                   label="Start (s)"
@@ -435,7 +437,7 @@ export function AudioPanel({ p, time, selected, edit, activeId, select, report }
                   <Trash2 size={14} /> Remove
                 </button>
               </div>
-            </>
+            </fieldset>
           )}
         </section>
       )}
@@ -457,10 +459,11 @@ export function AudioPanel({ p, time, selected, edit, activeId, select, report }
       <section className="audio-section" aria-label="Camera audio">
         <h3>Camera audio</h3>
         {selected && camera?.file ? (
-          <>
+          <fieldset className="itemSettings" disabled={isLocked(p, selected)}>
             <p className="audio-source" title={camera.name}>
               {camera.name}
             </p>
+            {isLocked(p, selected) && <p className="tip">Unlock the item or track to edit it.</p>}
             <MixControls
               mix={selected.mix}
               duration={selected.end - selected.start}
@@ -474,7 +477,7 @@ export function AudioPanel({ p, time, selected, edit, activeId, select, report }
             >
               <AudioLines size={15} /> Extract to audio clip
             </button>
-          </>
+          </fieldset>
         ) : (
           <p className="audio-source">Select an imported video clip to adjust its audio.</p>
         )}

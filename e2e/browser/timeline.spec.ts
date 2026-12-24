@@ -73,8 +73,8 @@ test('[TL-07][TL-18] dragging a cut moves it, and snaps to a beat only when snap
   const nearby = (beat - 3) * perSecond + 8 // 8 px from the beat is inside the 12 px snap range.
   await s.edits((d) => round(d.segments[1].start), () => s.drag(handle, nearby), round(beat))
   await page.getByTitle('Undo (Ctrl+Z)').click()
-  await page.getByTitle('Snap cuts to beats').click()
-  await expect(page.getByTitle('Snap cuts to beats')).toHaveAttribute('aria-pressed', 'false')
+  await page.getByTitle('Snap to cuts, beats and markers').click()
+  await expect(page.getByTitle('Snap to cuts, beats and markers')).toHaveAttribute('aria-pressed', 'false')
   await s.drag(handle, nearby)
   await expect.poll(async () => Math.abs((await s.draft()).segments[1].start - (beat + 8 / perSecond))).toBeLessThan(0.02)
   const [a, b] = (await s.draft()).segments
@@ -104,7 +104,7 @@ test('[TL-08][TL-09][TL-10][TL-11] zoom controls widen the timeline and Fit rest
 
 test('[TL-12] the video track lock stops cuts and shot edits', async ({ studio: s, page }) => {
   await s.start('clip.mp4', 'quad.png')
-  await s.edits((d) => !!d.tracks[0].locked, () => page.getByTitle('Lock video track').click(), true)
+  await s.edits((d) => !!d.tracks[0].locked, () => s.track('Video').getByTitle('Lock track').click(), true)
   await s.seek(1)
   await expect(page.getByTitle('Split at playhead (B)')).toBeDisabled()
   await expect(page.locator('.handle')).toHaveCount(0)
@@ -112,7 +112,7 @@ test('[TL-12] the video track lock stops cuts and shot edits', async ({ studio: 
   await s.import('brown.png')
   await expect(s.notice).toContainText('Video track locked. Footage added to Media.')
   await expect(s.shots).toHaveCount(2)
-  await page.getByTitle('Unlock video track').click()
+  await s.track('Video').getByTitle('Unlock track').click()
   await expect(page.getByLabel('Length (s)')).toBeEnabled()
 })
 
@@ -164,7 +164,7 @@ test.describe('lanes', () => {
       await s.shots.first().click()
       await item.click()
       await expect(item).toHaveAttribute('aria-pressed', 'true')
-      await page.getByTitle('Snap cuts to beats').click()
+      await page.getByTitle('Snap to cuts, beats and markers').click()
       const before = (await s.draft())[key][0]
       const duration = await s.duration()
       const perSecond = (await width(page)) / duration

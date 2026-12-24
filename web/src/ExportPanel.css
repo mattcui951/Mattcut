@@ -7,6 +7,10 @@
 .export-panel .exportOptions label {
   min-width: 0;
 }
+/* The label of a size that does not work here is too long for half a row. */
+.export-panel .exportOptions .wholeRow {
+  grid-column: 1 / -1;
+}
 
 .export-panel .exporttitle span {
   overflow-wrap: anywhere;

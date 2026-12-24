@@ -253,28 +253,25 @@ test('[PREV-09] Play advances the picture, pauses, and stops at the end', async 
   await expect.poll(() => s.time()).toBeLessThan(1)
 })
 
-for (const [id, control] of [['PREV-11', 'transport'], ['TL-13', 'track']] as const)
-  test(`[${id}] the ${control} speaker button mutes and restores preview sound`, async ({ studio: s, page }) => {
-    await page.addInitScript(() => {
-      const create = AudioContext.prototype.createGain
-      AudioContext.prototype.createGain = function () {
-        const node = create.call(this)
-        ;((window as unknown as { gains: GainNode[] }).gains ??= []).push(node)
-        return node
-      }
-    })
-    const gain = () => page.evaluate(() => Math.round((window as unknown as { gains: GainNode[] }).gains[0].gain.value * 100) / 100)
-    await s.start('quad.png', 'beats.wav')
-    const toggle = control === 'track' ? page.locator('.tracklabels').getByTitle(/ute preview/) : page.getByTitle('Toggle audio')
-    await page.getByTitle('Play (Space)').click()
-    await expect.poll(gain).toBe(1)
-    await toggle.click()
-    await expect(page.getByTitle('Unmute preview')).toBeVisible()
-    await expect.poll(gain).toBe(0)
-    await toggle.click()
-    await expect(page.getByTitle('Mute preview', { exact: true })).toBeVisible()
-    await expect.poll(gain).toBe(1)
+test('[PREV-11] the transport speaker button mutes and restores preview sound', async ({ studio: s, page }) => {
+  await page.addInitScript(() => {
+    const create = AudioContext.prototype.createGain
+    AudioContext.prototype.createGain = function () {
+      const node = create.call(this)
+      ;((window as unknown as { gains: GainNode[] }).gains ??= []).push(node)
+      return node
+    }
   })
+  const gain = () => page.evaluate(() => Math.round((window as unknown as { gains: GainNode[] }).gains[0].gain.value * 100) / 100)
+  await s.start('quad.png', 'beats.wav')
+  const toggle = page.getByTitle('Toggle audio')
+  await page.getByTitle('Play (Space)').click()
+  await expect.poll(gain).toBe(1)
+  await toggle.click()
+  await expect.poll(gain).toBe(0)
+  await toggle.click()
+  await expect.poll(gain).toBe(1)
+})
 
 test('[PREV-12] Full screen enters and leaves', async ({ studio: s, page }) => {
   await s.start('quad.png')

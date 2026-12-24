@@ -7,7 +7,7 @@ function unreachable(page: Page) {
     const scope = document.querySelector('dialog[open],.modal') ?? document.body
     const bad: string[] = []
     for (const el of scope.querySelectorAll<HTMLElement>('button,a[href],input:not([type=file]),select,textarea,summary,[role=switch]')) {
-      if (!el.checkVisibility({ visibilityProperty: true }) || el.closest('.lane,.capture-visually-hidden')) continue
+      if (!el.checkVisibility({ visibilityProperty: true }) || el.closest('.lane,.filmrow,.capture-visually-hidden')) continue
       const target = el instanceof HTMLInputElement && /checkbox|radio/.test(el.type) ? el.labels?.[0] ?? el : el
       const scrollers: HTMLElement[] = []
       for (let up = target.parentElement; up; up = up.parentElement)

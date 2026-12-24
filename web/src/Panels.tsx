@@ -30,7 +30,7 @@ import { AudioPanel } from './AudioPanel'
 import { VisualEditor, pipDefaults } from './visual'
 import type { Segment } from './model'
 import { overlapsLayer } from './editing'
-import { mainLocked, tolerance } from './tracks'
+import { isLocked, mainLocked, tolerance } from './tracks'
 
 function TransitionOptions() {
   return (
@@ -330,7 +330,7 @@ export function Inspector({
     clip = p.clips.find((c) => c.id === selected?.clipId)
   const opts = (v: Partial<Project['options']>) => edit({ ...p, options: { ...p.options, ...v } })
   const count = p.segments.filter((s) => s.locked).length
-  const readOnly = selected?.locked || (!isLayer && mainLocked(p))
+  const readOnly = !!selected && isLocked(p, selected)
   // Only a shot that follows another one directly can have a transition.
   const follows = !isLayer && p.segments.some((s) => Math.abs(s.end - (selected?.start ?? 0)) < tolerance)
   return (
@@ -389,8 +389,8 @@ export function Inspector({
                   {selected.locked ? <LockKeyhole /> : <LockKeyholeOpen />}
                 </button>
               </div>
-              {readOnly && <p className="tip">Unlock the shot or track to edit it.</p>}
-              <fieldset disabled={!!readOnly}>
+              {readOnly && <p className="tip">Unlock the item or track to edit it.</p>}
+              <fieldset disabled={readOnly}>
                 <div className="timeFields">
                   {isLayer && (
                     <TimeField

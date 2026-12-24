@@ -18,6 +18,7 @@ import { CaptionTools } from './CaptionTools'
 import { CaptionTemplates } from './CaptionTemplates'
 import { captionTemplates, type CaptionTemplateId } from './caption-templates'
 import { renameSpeaker } from './caption-track'
+import { isLocked } from './tracks'
 
 type Props = {
   p: Project
@@ -225,7 +226,7 @@ export function TitlePanel({ p, time, edit, activeId, select, seek, report }: Pr
       <CaptionTemplates
         value={templateId}
         choose={(id) => setTemplateSelection({ project: p.id, id })}
-        apply={active?.kind === 'caption' ? () => {
+        apply={active?.kind === 'caption' && !isLocked(p, active) ? () => {
           if (update(templateStyle)) report(`Applied ${captionTemplates[templateId].name}.`)
         } : undefined}
       />
@@ -268,7 +269,8 @@ export function TitlePanel({ p, time, edit, activeId, select, seek, report }: Pr
       )}
 
       {active && style ? (
-        <div className="title-fields" key={active.id}>
+        <fieldset className="itemSettings title-fields" key={active.id} disabled={isLocked(p, active)}>
+          {isLocked(p, active) && <p className="tip">Unlock the item or track to edit it.</p>}
           {active.kind === 'caption' && (
             <>
               <label className="title-field">
@@ -563,7 +565,7 @@ export function TitlePanel({ p, time, edit, activeId, select, seek, report }: Pr
               <Trash2 size={14} /> Remove
             </button>
           </div>
-        </div>
+        </fieldset>
       ) : (
         <p className="title-empty">
           {texts.length
