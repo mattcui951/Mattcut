@@ -254,8 +254,11 @@ test('[DSK-11][DSK-14][DSK-15] the window can be minimized, resized, maximized a
 test('[DSK-12] the Window menu holds only Minimize and Close on Windows', async ({ app: s }) => {
   expect(await s.app.evaluate(({ Menu }) => Menu.getApplicationMenu()!.items.find((i) => i.label === 'Window')!.submenu!.items.map((i) => i.label)))
     .toEqual(['Minimize', 'Close'])
-  await s.key('m', 'control')
-  await expect.poll(() => s.window('isMinimized')).toBe(true)
+  // The window of another test can take the focus before the menu gets the key.
+  await expect(async () => {
+    await s.key('m', 'control')
+    await expect.poll(() => s.window('isMinimized'), { timeout: 1500 }).toBe(true)
+  }).toPass({ timeout: 15_000 })
   await s.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].restore())
   const closed = s.app.waitForEvent('close')
   await s.menu('Window', 'Close').catch(() => {})
