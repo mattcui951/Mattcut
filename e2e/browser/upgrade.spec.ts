@@ -200,11 +200,11 @@ test('[UPG-01] an old draft with several timelines opens as a copy that looks an
   await expect(page.getByLabel('Canvas aspect ratio')).toHaveValue('1:1')
   await s.click('Projects')
   const list = page.locator('.recent:not(details)'), originals = page.locator('details.recent')
-  await expect(list.getByRole('button', { name: 'Old edit' })).toHaveCount(1)
+  await expect(list.getByRole('button', { name: /^Old edit/ })).toHaveCount(1)
   await expect(originals.locator('summary')).toHaveText('Originals from before the update')
   await expect(originals).not.toHaveAttribute('open')
   await originals.locator('summary').click()
-  await originals.getByRole('button', { name: 'Old edit' }).click()
+  await originals.getByRole('button', { name: /^Old edit/ }).click()
   await s.idle()
   await expect(page.getByLabel('Canvas aspect ratio')).toHaveValue('16:9')
   await s.saved()
@@ -261,7 +261,7 @@ test('[UPG-02] an old draft kept as one packed file is upgraded in the same way'
   expect((await s.draft()).id, 'the copy opens as itself').toBe(copy.id)
   expect(await record(page, old.id)).toBe(stored)
   await s.click('Projects')
-  await expect(page.locator('details.recent').getByRole('button', { name: 'Old edit', includeHidden: true })).toHaveCount(1)
+  await expect(page.locator('details.recent').getByRole('button', { name: /^Old edit/, includeHidden: true })).toHaveCount(1)
 })
 
 test('[UPG-03] a draft of a newer version asks for an update', async ({ studio: s, page }) => {

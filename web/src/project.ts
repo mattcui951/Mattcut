@@ -4,6 +4,7 @@ import type { AudioItem, Mix } from './audio'
 import { formatVersion, newerVersion, packageProject, unpackProject } from './portable'
 import { mainTrack, tolerance, upgradeTimeline, type OldTimeline } from './tracks'
 import { mediaForStorage, restoreMedia } from './links'
+import { deletedAt, keptFor, takeBack, throwAway } from './trash'
 
 export type Media = Clip & {
   file?: File
@@ -261,7 +262,10 @@ function db() {
 const saves = new Map<string, Promise<void>>()
 const queued = new Map<string, Project>()
 let binaryOnly = false
-export function saveProject(p: Project): Promise<void> {
+/** Projects deleted here. A late save must not bring them back. */
+const gone = new Set<string>()
+export async function saveProject(p: Project): Promise<void> {
+  if (gone.has(p.id)) return
   queued.set(p.id, p)
   const running = saves.get(p.id)
   if (running) return running
@@ -338,11 +342,66 @@ export async function projects() {
     }
     req.onerror = () => bad(req.error)
   })
-  const originals = new Set(drafts.map(({ upgradedFrom }) => upgradedFrom))
-  return drafts.map((draft) => ({ ...draft, original: originals.has(draft.id) }))
+  const originals = new Set(drafts.map(({ upgradedFrom }) => upgradedFrom)), trash = await deletedAt()
+  return drafts.map((draft) => ({ ...draft, original: originals.has(draft.id), deleted: isDeleted(draft, trash.get(draft.id)) }))
+}
+export type Draft = Awaited<ReturnType<typeof projects>>[number]
+/** A save after the deletion can only come from another tab where the project is open. It counts again then, so that no work is lost. */
+const isDeleted = ({ updated }: DraftInfo, at?: number) => at !== undefined && updated <= at
+
+/** Stops saving a project here, and waits for a save that is already running. */
+async function stopSaving(id: string) {
+  gone.add(id)
+  queued.delete(id)
+  await saves.get(id)?.catch(() => {})
+}
+/** Moves a project to Recently deleted. Its record stays as it is. */
+export async function deleteProject(id: string) {
+  await stopSaving(id)
+  try {
+    await throwAway(id)
+  } catch (error) {
+    gone.delete(id)
+    throw error
+  }
+}
+export async function undelete(id: string) {
+  await takeBack(id)
+}
+/** Removes deleted projects for good, unless another tab has saved them since. */
+export async function removeForGood(ids: string[]) {
+  const base = await db(), trash = await deletedAt()
+  for (const id of ids) {
+    await stopSaving(id)
+    await new Promise<void>((ok, bad) => {
+      const tx = base.transaction('projects', 'readwrite'), store = tx.objectStore('projects'), request = store.get(id)
+      request.onsuccess = () => {
+        if (request.result && isDeleted(request.result, trash.get(id))) store.delete(id)
+      }
+      tx.oncomplete = () => ok()
+      tx.onabort = () => bad(tx.error)
+    })
+    await takeBack(id)
+  }
+}
+export async function removeExpired() {
+  const old = [...(await deletedAt())].filter(([, at]) => Date.now() - at > keptFor)
+  await removeForGood(old.map(([id]) => id))
+}
+/** Saves a copy without opening it. An old draft becomes an upgraded copy. */
+export async function duplicateProject(id: string) {
+  await saves.get(id)
+  const p = await restore(id)
+  try {
+    await saveProject({ ...p, id: uid(), upgradedFrom: undefined, name: p.name + ' copy' })
+  } finally {
+    for (const { url } of p.clips) if (url.startsWith('blob:')) URL.revokeObjectURL(url)
+  }
 }
 /** A draft from before the update opens as an upgraded copy. Its own record is never written again. */
 export async function restore(id: string): Promise<Project> {
+  // What is opened is not deleted, or another tab brought it back.
+  gone.delete(id)
   const base = await db()
   const p = await new Promise<Saved | BinaryDraft | undefined>((ok, bad) => {
     const req = base.transaction('projects').objectStore('projects').get(id)

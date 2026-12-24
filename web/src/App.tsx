@@ -26,7 +26,6 @@ import {
   Copy,
   Save,
   FolderOpen as OpenFile,
-  ChevronRight,
 } from 'lucide-react'
 import { Placement, pipDefaults } from './visual'
 import { readCaptions } from './caption-files'
@@ -61,6 +60,7 @@ import {
   loadSong,
   projects,
   recut,
+  removeExpired,
   restore,
   saveProject,
   uid,
@@ -87,6 +87,7 @@ import {
   allItems, groupItems, isShot, isText, removeItems, selectAll, toggleItems, ungroupItems, wholeGroups, type AnyItem,
 } from './selection'
 import { SelectionBar } from './SelectionBar'
+import { ProjectList } from './ProjectList'
 import { canHide, canMute } from './TrackLabel'
 import { isLocked, mainLocked, patchTrack, protect, settle } from './tracks'
 import { previewDimensions, previewQualities, type PreviewQuality } from './render'
@@ -275,8 +276,8 @@ export default function App() {
   }
   useEffect(() => {
     void run('Opening your studio…', async () => {
-      const last = (await projects().catch(() => [])).find(({ original }) => !original)
       try {
+        const last = await latestDraft().catch(() => undefined)
         project(last ? await restore(last.id) : await demo())
       } catch (e) {
         project(newProject())
@@ -287,7 +288,20 @@ export default function App() {
         )
       }
     })
+    void removeExpired().catch(() => {})
   }, [])
+  const latestDraft = async () => (await projects()).find(({ original, deleted }) => !original && !deleted)
+  /** After the open project was deleted. The dialog stays open. */
+  async function leaveDeleted() {
+    try {
+      const next = await latestDraft()
+      project(next ? await restore(next.id) : newProject())
+    } catch (e) {
+      project(newProject())
+      error(e)
+    }
+    open('files')
+  }
   useEffect(() => {
     if (!msg) return
     const timer = setTimeout(() => say(''), 5200)
@@ -902,13 +916,6 @@ export default function App() {
     const frame = Math.floor(t * fps + 1e-6)
     return clock(Math.floor(frame / fps)) + ':' + String(frame % fps).padStart(2, '0')
   }
-  const draft = (r: (typeof recent)[number]) => (
-    <button key={r.id} onClick={() => void run('Opening draft…', async () => project(await restore(r.id)))}>
-      <FolderOpen />
-      <span>{r.name || 'Untitled edit'}</span>
-      {r.id === p.id ? <Check /> : <ChevronRight />}
-    </button>
-  )
   const upload = () =>
     document.querySelector<HTMLInputElement>('[aria-label="Import footage and music"]')?.click()
   const viewer = (
@@ -1420,15 +1427,16 @@ export default function App() {
                   Drafts stay in this browser. Save a .mattcut file to move the edit to another computer. It
                   includes all original media, even unused clips.
                 </p>
-                {draftFolder}
+                {draftFolder.panel}
                 <Templates p={p} project={project} report={say} />
-                <div className="recent">{recent.filter((r) => !r.original).map(draft)}</div>
-                {recent.some((r) => r.original) && (
-                  <details className="recent originals">
-                    <summary>Originals from before the update</summary>
-                    {recent.filter((r) => r.original).map(draft)}
-                  </details>
-                )}
+                <ProjectList
+                  drafts={recent}
+                  current={p.id}
+                  inFolder={draftFolder.connected}
+                  open={(id) => void run('Opening draft…', async () => project(await restore(id)))}
+                  leave={leaveDeleted}
+                  refresh={async () => list(await projects())}
+                />
               </>
             )}
             {modal === 'settings' && (

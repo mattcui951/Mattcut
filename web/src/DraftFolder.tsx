@@ -168,7 +168,7 @@ export function useDraftFolder(p: Project, ready: boolean) {
     void flush()
   }
 
-  return (
+  const panel = (
     <section className="draft-folder" aria-label="Drafts folder">
       <h3>Drafts folder</h3>
       {supported ? (
@@ -217,4 +217,5 @@ export function useDraftFolder(p: Project, ready: boolean) {
       )}
     </section>
   )
+  return { panel, connected }
 }

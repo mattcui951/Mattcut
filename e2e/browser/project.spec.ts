@@ -270,7 +270,7 @@ test.describe('Projects dialog', () => {
     await expect(s.shots).toHaveCount(0)
     await expect(page.locator('.projectname')).toHaveText('Untitled edit')
     await s.click('Projects')
-    await page.locator('.recent').getByRole('button', { name: 'First draft' }).click()
+    await page.locator('.recent').getByRole('button', { name: /^First draft/ }).click()
     await expect(s.shots).toHaveCount(1)
     await expect(page.locator('.projectname')).toHaveText('First draft')
   })
