@@ -3,7 +3,7 @@ import { ArrowUpRight, CircleCheck, CircleAlert, Copy } from 'lucide-react'
 import { blank, loadMedia, loadSong, uid, type Project } from './project'
 import { decodeCameraAudio, mixdown } from './audio'
 import { packageProject, unpackProject } from './portable'
-import { splitShot } from './editing'
+import { splitItem } from './items'
 import { newTrack } from './tracks'
 import { dismissExport, exportVideo } from './render'
 import './browser-check.css'
@@ -141,7 +141,7 @@ export default function BrowserCheck() {
           },
         ],
       }
-      const edit = splitShot(project, shot, beat.time)
+      const edit = splitItem(project, shot, beat.time)
       edit.right.clipId = photo.id
       edit.right.offset = 0
       done('Cut at ' + beat.time.toFixed(2) + 's')

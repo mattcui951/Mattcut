@@ -170,6 +170,18 @@
 .guide {
   position: absolute;
 }
+.guide[hidden] {
+  display: none;
+}
+.sequence.blade [data-item] * {
+  cursor: crosshair;
+}
+.sequence.blade :is(.edge, .handle) {
+  display: none;
+}
+.toolpair {
+  display: flex;
+}
 .snapline {
   top: 0;
   bottom: 0;

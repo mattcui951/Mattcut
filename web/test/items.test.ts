@@ -3,12 +3,13 @@ import { test } from 'node:test'
 import type { AudioItem } from '../src/audio'
 import type { Clip, Segment, Track } from '../src/model'
 import {
-  moveCut, moveItems, nearestCut, nudgeItems, placeItems, snapPoints, snapTo, stepItems, swapShots, trimEdge, type Target,
+  moveCut, moveItems, nearestCut, nudgeItems, placeItems, snapPoints, snapTo, splitItem, splitItems, stepItems, swapShots, trimEdge, trimTo,
+  underPlayhead, type Target,
 } from '../src/items'
 import { blank, type Project } from '../src/project'
 import { allItems } from '../src/selection'
 import type { TextCue } from '../src/titles'
-import { patchTrack, settle } from '../src/tracks'
+import { patchTrack, protect, settle } from '../src/tracks'
 
 const clip = (id: string, kind: Clip['kind'], duration: number) => ({ id, kind, duration, name: id }) as Clip
 const shot = (id: string, start: number, end: number, more: Partial<Segment> = {}): Segment =>
@@ -170,4 +171,50 @@ test('snapping brings the nearer edge to the nearest point in range', () => {
   assert.ok(!points.includes(6))
   assert.deepEqual(snapTo([1, 5], [0.8, 4.9], 0.3), { shift: 5 - 4.9, at: 5 })
   assert.equal(snapTo([1], [2], 0.3), undefined)
+})
+
+const find = (p: Project, id: string) => allItems(p).find((item) => item.id === id)!
+
+test('a cut keeps track, group, look and text, and has no fade', () => {
+  const mix = { volume: 0.5, fadeIn: 0.3, fadeOut: 0.4 }
+  const p = {
+    ...example(), segments: [shot('m', 0, 4, { speed: 2, offset: 1, mix, transition: 'flash', group: 'g', visual: { rotation: 3 } })],
+    texts: [{ ...title('t', 1, 4, 't1'), color: '#ff0000', group: 'g' }], audio: [sound('s', 0, 4, 'a1', { offset: 0.5, speed: 1.5, mix, group: 'g' })],
+  }
+  const { project, rights } = splitItems(p, ['m', 't', 's'], 2)
+  const right = (id: string) => find(project, rights.get(id)!)
+  assert.deepEqual(find(project, 'm'), { ...p.segments[0], end: 2, visualKeyframes: undefined, mix: { ...mix, fadeOut: 0 } })
+  assert.deepEqual(right('m'), { ...p.segments[0], id: rights.get('m'), start: 2, offset: 1, visualKeyframes: undefined, mix: { ...mix, fadeIn: 0 }, transition: 'cut' })
+  assert.deepEqual(find(project, 't'), { ...p.texts[0], end: 2 })
+  assert.deepEqual(right('t'), { ...p.texts[0], id: rights.get('t'), start: 2 })
+  assert.deepEqual(right('s'), { ...p.audio[0], id: rights.get('s'), start: 2, offset: 3.5, mix: { ...mix, fadeIn: 0 } })
+  assert.equal((find(project, 's') as AudioItem).mix!.fadeOut, 0)
+  assert.equal(splitItem(example(), shot('m1', 0, 2), 1).right.mix, undefined)
+})
+
+test('cuts leave out items too close to an edge and locked ones', () => {
+  const p = example(), locked = patchTrack(p, 'o2', { locked: true })
+  assert.deepEqual(underPlayhead(p, 1.5), ['m1', 'x', 'z', 'low', 's1'])
+  assert.deepEqual(underPlayhead(locked, 1.95), ['s1'])
+  assert.deepEqual([...splitItems(p, ['m1', 's1'], 1.95).rights.keys()], ['s1'])
+  assert.throws(() => splitItems(p, ['m1'], 1.95), /Place the playhead inside the shot\./)
+  assert.throws(() => splitItems(p, [], 1), /Nothing to split at the playhead\./)
+  assert.throws(() => splitItems(p, ['low'], 7), /Nothing to split at the playhead\./)
+  assert.ok(splitItems(p, ['m1'], 1.94))
+})
+
+test('a trim to the playhead leaves a gap, and a ripple trim closes it on the track', () => {
+  const p = { ...example(false), texts: [title('a', 1, 3, 't1'), title('b', 4, 6, 't1'), title('c', 0, 9, 't2')] }
+  const trim = (id: string, edge: 'start' | 'end', time: number, ripple: boolean, q: Project = p) => moved(q, trimTo(q, find(q, id), edge, time, ripple))
+  assert.deepEqual(trim('a', 'start', 2, false), { a: 't1 2 3' })
+  assert.deepEqual(trim('a', 'start', 2, true), { a: 't1 1 2', b: 't1 3 5' })
+  assert.deepEqual(trim('a', 'end', 2, true), { a: 't1 1 2', b: 't1 3 5' })
+  assert.deepEqual(trim('m2', 'start', 3, false), { m2: 'main 3 5' })
+  assert.deepEqual(trim('m2', 'start', 3, true), { m2: 'main 2 4', m3: 'main 4 8' })
+  assert.deepEqual(trim('m2', 'end', 3, true), { m2: 'main 2 3', m3: 'main 3 7' })
+  assert.deepEqual(trim('m2', 'end', 3, false, example()), { m2: 'main 2 3', m3: 'main 3 7' }, 'the magnet closes the gap')
+  assert.throws(() => trim('a', 'start', 5, true), /Move the playhead inside the selected item\./)
+  const next = trimTo(p, find(p, 's1'), 'start', 2, true)
+  assert.equal((find(next, 's1') as AudioItem).offset, 1)
+  assert.throws(() => protect({ ...p, texts: p.texts.map((t) => ({ ...t, locked: t.id === 'b' })) }, trimTo(p, find(p, 'a'), 'start', 2, true)), /Unlock this item first\./)
 })

@@ -114,29 +114,7 @@ export function stepLayer(p: Project, s: Segment, direction: 1 | -1): Project {
   }
   return { ...p, tracks, overlays: p.overlays!.map((o) => (o === s ? { ...s, track: target.id } : o)) }
 }
-export function splitShot(p: Project, s: Segment, t: number) {
-  assertEditable(p, s)
-  if (t - s.start < 0.06 || s.end - t < 0.06) throw Error('Place the playhead inside the shot.')
-  const c = p.clips.find((c) => c.id === s.clipId)!
-  const right = {
-    ...s,
-    id: uid(),
-    start: t,
-    offset: c.kind === 'image' ? 0 : (s.offset + (t - s.start) * speedOf(s)) % c.duration,
-    visualKeyframes: retimeVisualKeyframes(s, t, s.end),
-    transition: 'cut' as const,
-  }
-  const field = p.overlays?.includes(s) ? 'overlays' : 'segments'
-  return {
-    project: {
-      ...p,
-      [field]: p[field]!.flatMap((v) =>
-        v === s ? [{ ...s, end: t, visualKeyframes: retimeVisualKeyframes(s, s.start, t) }, right] : [v],
-      ),
-    },
-    right,
-  }
-}
+
 export function pasteShot(
   p: Project,
   s: Segment,

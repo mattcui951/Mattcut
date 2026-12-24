@@ -30,6 +30,7 @@ import { AudioPanel } from './AudioPanel'
 import { VisualEditor, pipDefaults } from './visual'
 import type { Segment } from './model'
 import { overlapsLayer } from './editing'
+import { TrimButtons, type Trim } from './TrimButtons'
 import { isLocked, mainLocked, tolerance } from './tracks'
 
 function TransitionOptions() {
@@ -266,7 +267,7 @@ type EditorProps = {
   previewCut: (shot: Segment) => void
   change: (patch: Partial<Segment>) => void
   isLayer: boolean
-  trim: (edge: 'in' | 'out') => void
+  trim: Trim
   duplicate: () => void
   move: (n: 1 | -1) => void
 }
@@ -361,11 +362,11 @@ export function Inspector({
       {selection}
       {tool === 'Text' ? (
         <div className="inspector" key="text">
-          <TitlePanel {...{ p, time, edit, activeId, select, seek, report }} />
+          <TitlePanel {...{ p, time, edit, activeId, select, seek, report, trim }} />
         </div>
       ) : tool === 'Audio' ? (
         <div className="inspector" key="mix">
-          <AudioPanel {...{ p, time, selected, edit, activeId, select, report }} />
+          <AudioPanel {...{ p, time, selected, edit, activeId, select, report, trim }} />
         </div>
       ) : tool === 'Clip' ? (
         <div className="inspector shotPanel" key={selected?.id || 'none'}>
@@ -440,14 +441,7 @@ export function Inspector({
                     </label>
                   )}
                 </div>
-                <div className="compactRow">
-                  <button className="soft" onClick={() => trim('in')}>
-                    Trim start
-                  </button>
-                  <button className="soft" onClick={() => trim('out')}>
-                    Trim end
-                  </button>
-                </div>
+                <TrimButtons trim={trim} />
                 {isLayer && (
                   <div className="compactRow">
                     <button className="soft" onClick={() => move(-1)} disabled={!overlapsLayer(p, selected, -1)}>

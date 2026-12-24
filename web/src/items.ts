@@ -1,9 +1,9 @@
 import type { Segment, Track, TrackKind } from './model'
-import { clamp, type Project } from './project'
-import { arrange, retimeVisualKeyframes, timed } from './editing'
+import { clamp, uid, type Project } from './project'
+import { arrange, assertEditable, retimeVisualKeyframes, timed, trimSource } from './editing'
 import { speedOf } from './render-composition'
-import { allItems, isAudio, isShot, updateItems, type AnyItem } from './selection'
-import { meets, newTrack, tolerance } from './tracks'
+import { allItems, isAudio, isShot, isText, updateItems, type AnyItem } from './selection'
+import { isLocked, meets, newTrack, tolerance } from './tracks'
 
 export const shortest = 0.06
 const noRoom = 'There is no room on the main track.'
@@ -224,6 +224,56 @@ export function moveCut(p: Project, index: number, time: number): Project {
   const t = clamp(time, left.start + shortest, right.end - shortest)
   return updateItems(p, [left.id, right.id], (item) =>
     item.id === left.id ? withEnds(p, left, left.start, t) : withEnds(p, right, t, right.end))
+}
+
+export const canSplit = (item: AnyItem, time: number) => time - item.start >= shortest - 1e-9 && item.end - time >= shortest - 1e-9
+/** The items a cut through all tracks goes through. */
+export const underPlayhead = (p: Project, time: number) =>
+  allItems(p).filter((item) => canSplit(item, time) && !isLocked(p, item)).map(({ id }) => id)
+
+/** Cuts an item of any kind in two. The cut has no fade, so it makes no dip. */
+export function splitItem<T extends AnyItem>(p: Project, item: T, time: number): { project: Project; right: T } {
+  if (isShot(item)) assertEditable(p, item)
+  if (!canSplit(item, time)) throw Error('Place the playhead inside the shot.')
+  const steady = (part: T, fade: 'fadeIn' | 'fadeOut'): T =>
+    isText(part) || !part.mix?.[fade] ? part : { ...part, mix: { ...part.mix, [fade]: 0 } }
+  const left = steady(withEnds(p, item, item.start, time), 'fadeOut')
+  const right = steady({ ...withEnds(p, item, time, item.end), id: uid(), ...(isShot(item) && { transition: 'cut' }) }, 'fadeIn')
+  const cut = <A extends AnyItem>(list: A[]) =>
+    list.some(({ id }) => id === item.id) ? list.flatMap((other) => (other.id === item.id ? ([left, right] as AnyItem[] as A[]) : [other])) : list
+  return {
+    project: { ...p, segments: cut(p.segments), overlays: p.overlays && cut(p.overlays), texts: p.texts && cut(p.texts), audio: p.audio && cut(p.audio) },
+    right,
+  }
+}
+/** Cuts several items at one time and leaves out those too close to an edge. `rights` has the new halves by their old id. */
+export function splitItems(p: Project, ids: string[], time: number) {
+  const items = chosenItems(p, ids), rights = new Map<string, string>()
+  if (items.length > 1 || !items.some(isShot))
+    if (!items.some((item) => canSplit(item, time))) throw Error('Nothing to split at the playhead.')
+  let project = p
+  for (const item of items) {
+    if (items.length > 1 && !canSplit(item, time)) continue
+    const result = splitItem(project, item, time)
+    project = result.project
+    rights.set(item.id, result.right.id)
+  }
+  return { project, rights }
+}
+
+/** Trims one end of an item to a time. A ripple trim also closes the gap that this leaves on the track. */
+export function trimTo(p: Project, item: AnyItem, edge: 'start' | 'end', time: number, ripple = false): Project {
+  let next: Project
+  if (isShot(item)) next = trimSource(p, item, edge === 'start' ? 'in' : 'out', time)
+  else {
+    if (time <= item.start + 0.04 || time >= item.end - 0.04) throw Error('Move the playhead inside the selected item.')
+    const [start, end] = edge === 'start' ? [time, item.end] : [item.start, time]
+    next = timed(updateItems(p, [item.id], (old) => withEnds(p, old, start, end)))
+  }
+  if (!ripple || (p.magnet && !item.track)) return next
+  const later = allItems(p).filter((other) => trackOf(other) === trackOf(item) && other.start >= item.end - tolerance).map(({ id }) => id)
+  const gap = edge === 'start' ? time - item.start : item.end - time
+  return timed(updateItems(next, edge === 'start' ? [item.id, ...later] : later, (other) => shifted(other, -gap)))
 }
 
 /** Swaps a shot with the one after it. Without the magnet both stay inside the time they cover together. */

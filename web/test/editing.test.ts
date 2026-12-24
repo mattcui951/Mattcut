@@ -1,6 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { arrange, overlapsLayer, patchShot, pasteShot, splitShot, stepLayer, timed, trimSource } from '../src/editing'
+import { arrange, overlapsLayer, patchShot, pasteShot, stepLayer, timed, trimSource } from '../src/editing'
+import { splitItem } from '../src/items'
 import { atTime, blank, type Project } from '../src/project'
 import { unpackProject } from '../src/portable'
 import type { Segment } from '../src/model'
@@ -34,7 +35,7 @@ test('trim source in with speed and ripple downstream shots', () => {
 })
 test('split and paste preserve source sampling and give new ids', () => {
   const { p, a, b } = example()
-  const { project, right } = splitShot(p, a, 2)
+  const { project, right } = splitItem(p, a, 2)
   assert.equal(right.offset, 4)
   assert.equal(project.duration, 6)
   const dup = pasteShot(project, right, b, 3, false)
@@ -51,7 +52,7 @@ test('independent layers keep absolute time, locked shots prevent timing shifts'
   b.locked = true
   assert.throws(() => arrange(p, [b]))
   assert.throws(() => patchShot(p, a, { end: 1 }))
-  assert.throws(() => splitShot(patchTrack(p, 'main', { locked: true }), a, 1))
+  assert.throws(() => splitItem(patchTrack(p, 'main', { locked: true }), a, 1))
 })
 
 test('split and trims preserve the motion path on both sides of non-keyed cuts', () => {
@@ -63,7 +64,7 @@ test('split and trims preserve the motion path on both sides of non-keyed cuts',
     { time: 4, opacity: 0 },
   ]
   const sample = (s: Segment, time: number) => resolveVisual(s.visual, s.visualKeyframes, time)
-  const { project, right } = splitShot(p, a, 2)
+  const { project, right } = splitItem(p, a, 2)
   const left = project.segments[0]
   const trimmedIn = trimSource(p, a, 'in', 2).segments[0]
   const trimmedOut = trimSource(p, a, 'out', 2).segments[0]

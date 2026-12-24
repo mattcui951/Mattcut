@@ -33,14 +33,15 @@ import { ExportPanel } from './ExportPanel'
 import { LinkedMedia } from './LinkedMedia'
 import { Capture } from './Capture'
 import { useDraftFolder } from './DraftFolder'
-import { timed, assertEditable, patchShot, pasteShot, splitShot, stepLayer, trimSource } from './editing'
+import { timed, assertEditable, patchShot, pasteShot, stepLayer } from './editing'
 import { downloadBlob, newerVersion, packageProject, unpackProject } from './portable'
 import { Timeline } from './Timeline'
 import { adjacentMarker, markerNear } from './markers'
 import { Templates, Slots } from './TemplatePicker'
 import { templateSlots } from './templates'
 import { currentSequence, withSequenceTime, usesClipInOtherSequence } from './sequences'
-import { nudgeItems, stepItems, swapShots } from './items'
+import { canSplit, nudgeItems, splitItems, stepItems, swapShots, trimTo, underPlayhead } from './items'
+import type { Trim } from './TrimButtons'
 import { Inspector, Library } from './Panels'
 import {
   atTime,
@@ -89,7 +90,8 @@ export default function App() {
     [ready, init] = useState(false),
     // Selected items in the order they were selected. The last one is the primary item, which the panels edit.
     [ids, setIds] = useState<string[]>([]),
-    [tool, setTool] = useState('Clip')
+    [tool, setTool] = useState('Clip'),
+    [blade, setBlade] = useState(false)
   const draftFolder = useDraftFolder(p, ready)
   const clipboard = useRef<{ shot: Segment; overlay: boolean } | null>(null)
   const itemMenu = useRef<ItemMenuHandle>(null)
@@ -421,18 +423,23 @@ export default function App() {
   }
   const lock = (ids = targets) => edit(toggleItems(p, ids, 'locked'))
   function split() {
-    const s = isLayer ? selected : atTime(p.segments, time)
-    if (s)
-      safe(() => {
-        const result = splitShot(p, s, time)
-        if (edit(result.project)) select(result.right.id)
-      })
+    if (!targets.length) return
+    safe(() => {
+      const { project, rights } = splitItems(p, targets, time)
+      if (edit(project)) setIds(targets.map((id) => rights.get(id) ?? id))
+    })
   }
-  function trim(edge: 'in' | 'out') {
-    if (selected)
-      safe(() =>
-        edit(trimSource(p, selected, edge, time), edge === 'in' && !isLayer ? selected.start : time - 0.001),
-      )
+  /** Cuts one item, or everything that is not locked. */
+  function cut(at: number, id?: string) {
+    if (id && !canSplit(items.get(id)!, at)) return
+    safe(() => edit(splitItems(p, id ? [id] : underPlayhead(p, at), at).project))
+  }
+  const trim: Trim = (edge, ripple) => {
+    const item = primary ?? selected
+    if (!item) return
+    // The playhead stays on what is left of the item.
+    const back = edge === 'start' && (ripple || (p.magnet && !item.track))
+    safe(() => edit(trimTo(p, item, edge, time, ripple), back ? item.start : edge === 'end' ? time - 0.001 : time))
   }
   function remove(ids = targets) {
     if (!ids.length) return
@@ -557,7 +564,10 @@ export default function App() {
   const flip = (key: 'hidden' | 'muted' | 'locked') => () => edit(patchTrack(p, ownTrack!.id, { [key]: !ownTrack![key] }))
   const ctrl = isMac ? '⌘' : 'Ctrl+'
   const commands = {
-    split: { label: 'Split', keys: 'B', off: !canSplit(), run: split },
+    split: { label: 'Split', keys: 'B', off: !some.some((item) => canSplit(item, time)) || some.some((item) => isLocked(p, item) && canSplit(item, time)), run: split },
+    splitAll: {
+      label: 'Split all tracks', keys: (isMac ? '⇧⌘' : 'Ctrl+Shift+') + 'B', off: !underPlayhead(p, time).length, run: () => cut(time),
+    },
     cut: { label: 'Cut', keys: ctrl + 'X', off: blocked, run: () => copy(true) },
     copy: { label: 'Copy', keys: ctrl + 'C', off: !some.length, run: () => copy() },
     paste: { label: 'Paste', keys: ctrl + 'V', run: () => paste() },
@@ -591,10 +601,7 @@ export default function App() {
     if (id && !chosen.includes(id)) select(id)
     itemMenu.current?.open(anchor)
   }
-  function canSplit() {
-    const s = isLayer ? selected : atTime(p.segments, time)
-    return !activeId && !!s && !isLocked(p, s) && time - s.start >= 0.06 && s.end - time >= 0.06
-  }
+
   function beat() {
     if (!p.song || time >= p.duration) return
     const close = p.beats.find((b) => Math.abs(time - b.time) < 0.055)
@@ -680,6 +687,7 @@ export default function App() {
     function key(e: KeyboardEvent) {
       if (e.key === 'Tab') keyboardFocus.current = true
       if (e.key === 'Escape') {
+        setBlade(false)
         close()
         return
       }
@@ -734,7 +742,8 @@ export default function App() {
           history(k === 'z' && !e.shiftKey)
         } else if (k === 'b') {
           e.preventDefault()
-          split()
+          if (e.shiftKey) commands.splitAll.run()
+          else split()
         }
         return
       }
@@ -762,8 +771,10 @@ export default function App() {
         if (e.shiftKey || !p.song) marker()
         else beat()
       }
-      if (k === '[') trim('in')
-      if (k === ']') trim('out')
+      if (k === '[' || k === 'q') trim('start', k === 'q')
+      if (k === ']' || k === 'w') trim('end', k === 'w')
+      if (k === 'a') setBlade(false)
+      if (k === 'c') setBlade(true)
       if (k === 'b') split()
       if (k === 'l' && !e.repeat) perform(commands.lock)
       if (k === 'v' && !e.repeat && some.length) commands.disable.run()
@@ -1083,13 +1094,14 @@ export default function App() {
           openMenu,
         }}
         split={commands.split}
+        {...{ blade, setBlade, cut }}
         lock={commands.lock}
         remove={commands.remove}
         menu={
           <ItemMenu
             ref={itemMenu}
             groups={[
-              [commands.split],
+              [commands.split, commands.splitAll],
               [commands.cut, commands.copy, commands.paste, commands.duplicate],
               [commands.group, commands.ungroup, commands.disable, commands.lock],
               [commands.all, commands.before, commands.after],

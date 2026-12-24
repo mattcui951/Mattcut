@@ -1,6 +1,8 @@
 import { memo, useDeferredValue, useId, useMemo, useRef, useState } from 'react'
 import { Captions, Download, Plus, Scissors, Trash2, Type, Upload } from 'lucide-react'
 import { clamp, uid, type Project } from './project'
+import { canSplit, splitItem } from './items'
+import { TrimButtons, type Trim } from './TrimButtons'
 import {
   captionText,
   formatSrt,
@@ -28,6 +30,7 @@ type Props = {
   select: (id: string) => void
   seek: (time: number) => void
   report: (s: string) => void
+  trim: Trim
 }
 
 const milliseconds = (seconds: number) => Math.round(seconds * 1000) / 1000
@@ -92,7 +95,7 @@ const CueRow = memo(function CueRow({ cue, active }: { cue: TextCue; active: boo
   )
 })
 
-export function TitlePanel({ p, time, edit, activeId, select, seek, report }: Props) {
+export function TitlePanel({ p, time, edit, activeId, select, seek, report, trim }: Props) {
   const picker = useRef<HTMLInputElement>(null)
   const headingId = useId()
   const latest = useRef({ p, edit, select, seek, report })
@@ -108,7 +111,7 @@ export function TitlePanel({ p, time, edit, activeId, select, seek, report }: Pr
   const active = texts.find((cue) => cue.id === activeId)
   const style = active && titleStyle(active)
   const splitTime = milliseconds(time)
-  const canSplit = active && splitTime > active.start && splitTime < active.end
+
   const captions = texts.filter((cue) => cue.kind === 'caption' && cue.text.trim())
   const speakers = Array.from(new Set(captions.map((c) => c.speaker).filter((s): s is string => !!s)))
   const translated = captions.find((c) => c.translation)?.translation
@@ -133,10 +136,9 @@ export function TitlePanel({ p, time, edit, activeId, select, seek, report }: Pr
   }
 
   function split() {
-    if (!active || !canSplit) return
-    const tail = { ...active, start: splitTime, id: uid() }
-    const next = texts.flatMap((cue) => (cue.id === activeId ? [{ ...cue, end: splitTime }, tail] : cue))
-    if (edit({ ...p, texts: next })) select(tail.id)
+    if (!active) return
+    const { project, right } = splitItem(p, active, splitTime)
+    if (edit(project)) select(right.id)
   }
 
   async function importSubtitles(file: File) {
@@ -570,8 +572,9 @@ export function TitlePanel({ p, time, edit, activeId, select, seek, report }: Pr
               </button>
             )}
           </details>
+          <TrimButtons trim={trim} />
           <div className="title-actions title-edit-actions">
-            <button className="soft" type="button" disabled={!canSplit} onClick={split}>
+            <button className="soft" type="button" disabled={!canSplit(active, splitTime)} onClick={split}>
               <Scissors size={14} /> Split
             </button>
             <button

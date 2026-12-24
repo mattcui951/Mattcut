@@ -3,6 +3,8 @@ import { useEffect, useRef, useState } from 'react'
 import { decodeAudioFile, decodeCameraAudio, type AudioItem, type Mix } from './audio'
 import type { Segment } from './model'
 import { seconds, uid, type Project } from './project'
+import { canSplit, splitItem } from './items'
+import { TrimButtons, type Trim } from './TrimButtons'
 import { isLocked } from './tracks'
 import './audio.css'
 
@@ -14,6 +16,7 @@ type Props = {
   activeId: string
   select: (id: string) => void
   report: (message: string) => void
+  trim: Trim
 }
 
 function TimeField({
@@ -111,7 +114,7 @@ function setCameraMix(p: Project, id: string, mix: Mix) {
   return { ...p, segments: p.segments.map(update), overlays: p.overlays?.map(update) }
 }
 
-export function AudioPanel({ p, time, selected, edit, activeId, select, report }: Props) {
+export function AudioPanel({ p, time, selected, edit, activeId, select, report, trim }: Props) {
   const input = useRef<HTMLInputElement>(null)
   const recorder = useRef<MediaRecorder | null>(null)
   const stream = useRef<MediaStream | null>(null)
@@ -287,17 +290,8 @@ export function AudioPanel({ p, time, selected, edit, activeId, select, report }
   }
 
   function split(item: AudioItem) {
-    const left = { ...item, end: time, mix: { ...item.mix, fadeOut: 0 } }
-    const right = {
-      ...item,
-      id: uid(),
-      start: time,
-      offset: item.offset + (time - item.start) * (item.speed ?? 1),
-      mix: { ...item.mix, fadeIn: 0 },
-    }
-    if (right.loopDuration) right.offset %= right.loopDuration
-    if (edit({ ...p, audio: audio.flatMap((track) => (track.id === item.id ? [left, right] : [track])) }))
-      select(right.id)
+    const { project, right } = splitItem(p, item, time)
+    if (edit(project)) select(right.id)
   }
 
   const duration = current ? current.end - current.start : 0
@@ -418,11 +412,12 @@ export function AudioPanel({ p, time, selected, edit, activeId, select, report }
                 duration={duration}
                 change={(mix) => updateTrack({ ...current, mix })}
               />
+              <TrimButtons trim={trim} />
               <div className="audio-actions">
                 <button
                   type="button"
                   className="soft"
-                  disabled={time <= current.start + 0.009 || time >= current.end - 0.009}
+                  disabled={!canSplit(current, time)}
                   onClick={() => split(current)}
                 >
                   <Scissors size={14} /> Split at playhead

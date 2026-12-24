@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { splitShot } from '../src/editing'
+import { splitItem } from '../src/items'
 import { packageProject, unpackProject } from '../src/portable'
 import { blank, emptyAnalysis, type Media, type Project } from '../src/project'
 import {
@@ -39,7 +39,7 @@ function editWithMedia() {
 
 test('separate cuts and playheads share one relinkable bin', () => {
   const { project, clip, shot } = editWithMedia()
-  const first = splitShot(project, shot, 2).project
+  const first = splitItem(project, shot, 2).project
   const firstId = currentSequence(first).id
   const blankTimeline = createSequence(first, 'Short version', 2.25)
   const secondId = currentSequence(blankTimeline).id
@@ -52,7 +52,7 @@ test('separate cuts and playheads share one relinkable bin', () => {
   assert.equal(currentSequence(blankTimeline).playhead, 0)
   assert.equal(usesClipInOtherSequence(blankTimeline, clip.id), true)
 
-  const second = splitShot({ ...blankTimeline, duration: 5, segments: [shot] }, shot, 3).project
+  const second = splitItem({ ...blankTimeline, duration: 5, segments: [shot] }, shot, 3).project
   const replacement = { ...clip, file: new File(['replacement'], clip.name), url: 'blob:replacement' }
   const switched = switchSequence({ ...second, clips: [replacement] }, firstId, 3.25)
   assert.equal(switched.clips[0], replacement)
@@ -147,7 +147,7 @@ test('portable projects round-trip cuts and cross-sequence media references', as
 
   const { project, shot } = editWithMedia()
   const copy = duplicateSequence(project, 'Alternate', 1)
-  const edited = splitShot(copy, copy.segments[0], 3).project
+  const edited = splitItem(copy, copy.segments[0], 3).project
   const packed = await packageProject(withSequenceTime(edited, 3.5))
   const data = await manifestOf(packed)
   assert.equal(data.files.length, 3)

@@ -16,6 +16,8 @@ import {
   Volume2,
   VolumeX,
   Magnet,
+  MousePointer2,
+  Slice,
 } from 'lucide-react'
 import { atTime, clamp, clock, seconds, type Project } from './project'
 import type { Segment } from './model'
@@ -28,6 +30,7 @@ import { TimelineItem } from './TimelineItem'
 import type { Command } from './ItemMenu'
 import { followAndScroll, followPointer } from './gesture'
 import { useDragging } from './dragging'
+import { snapPoints, snapTo } from './items'
 import { withCommand } from './popover'
 import { allItems, selectBox, selectRange, toggleSelected, wholeGroups, type AnyItem } from './selection'
 import { TrackLabel } from './TrackLabel'
@@ -56,6 +59,11 @@ type Props = {
   split: Command
   lock: Command
   remove: Command
+  /** Whether a click cuts instead of selecting. */
+  blade: boolean
+  setBlade: (on: boolean) => void
+  /** Cuts one item, or everything that is not locked. */
+  cut: (time: number, id?: string) => void
   menu: ReactNode
   openMenu: (anchor: Pick<DOMRect, 'left' | 'top' | 'bottom'>, id?: string) => void
   move: (n: 1 | -1) => void
@@ -76,6 +84,9 @@ export function Timeline({
   split,
   lock,
   remove,
+  blade,
+  setBlade,
+  cut: cutAt,
   menu,
   openMenu,
   move,
@@ -214,6 +225,11 @@ export function Timeline({
       return
     }
     const item = itemAt(e)
+    if (blade) {
+      const { clientX, shiftKey } = e
+      if (item || shiftKey) followPointer(e, 6, { move() {}, end: (moved, up) => up && !moved && cutAt(bladeTime(clientX), shiftKey ? undefined : item!.id) })
+      return
+    }
     if (!item) {
       drawBox(e)
       return
@@ -227,6 +243,20 @@ export function Timeline({
       // A finger scrolls. Only a tap selects.
       followPointer(e, 10, { move() {}, end: (moved, up) => up && !moved && pick(item, pointerTime(up.clientX)) })
     } else dragItem(e, item)
+  }
+  const knife = useRef<HTMLDivElement>(null)
+  /** Where the blade cuts: on a frame, or on a point to snap to. */
+  function bladeTime(x: number) {
+    const t = pointerTime(x), fps = p.fps ?? 30
+    const near = snap && snapTo(snapPoints(p, [], time), [t], (8 * len) / ruler.current!.clientWidth)
+    return near ? near.at : Math.round(t * fps) / fps
+  }
+  /** The line moves without a render, because it follows every movement of the pointer. */
+  function showBlade(e: PointerEvent<HTMLElement>) {
+    const el = knife.current
+    if (!el) return
+    el.hidden = e.pointerType === 'touch' || !itemAt(e)
+    if (!el.hidden) el.style.left = pos(bladeTime(e.clientX))
   }
   function itemAt(e: { target: EventTarget }) {
     const id = (e.target as HTMLElement).closest<HTMLElement>('[data-item]')?.dataset.item
@@ -257,6 +287,14 @@ export function Timeline({
       <div className="tools">
         <Sequences p={p} time={time} edit={edit} report={report} />
         <i className="divider" />
+        <div className="toolpair" role="group" aria-label="Tool">
+          <button title="Select (A)" aria-label="Select" aria-pressed={!blade} className={blade ? '' : 'lit'} onClick={() => setBlade(false)}>
+            <MousePointer2 />
+          </button>
+          <button title="Blade (C)" aria-label="Blade" aria-pressed={blade} className={blade ? 'lit' : ''} onClick={() => setBlade(true)}>
+            <Slice />
+          </button>
+        </div>
         <button
           title="Split at playhead (B)"
           onClick={split.run}
@@ -383,10 +421,12 @@ export function Timeline({
         </div>
         <div ref={scroller} className="scroll" onScroll={follow(labels)}>
           <div
-            className="sequence"
+            className={'sequence' + (blade ? ' blade' : '')}
             ref={ruler}
             style={{ width: zoom * 100 + '%' }}
             onPointerDown={press}
+            onPointerMove={blade ? showBlade : undefined}
+            onPointerLeave={blade ? () => knife.current && (knife.current.hidden = true) : undefined}
             onClick={(e) => {
               // The keyboard. The pointer already selected on the way down.
               const item = !e.detail && itemAt(e)
@@ -520,6 +560,7 @@ export function Timeline({
                 />
               ))}
             </div>
+            {blade && <div ref={knife} className="guide snapline bladeline" hidden />}
             {box && <div className="selectbox" style={box} />}
             {guides.snap !== undefined && <div className="guide snapline" style={{ left: pos(guides.snap) }} />}
             {guides.insert !== undefined && <div className="insertline" style={{ ...line(mainRow), left: pos(guides.insert) }} />}
