@@ -1,5 +1,5 @@
 import { Compositor } from './compositor'
-import type { Clip, Resolution, Scene } from './model'
+import { exportDimensions, type Clip, type Resolution, type Scene } from './model'
 import {
   Composition,
   disposeVideo,
@@ -27,6 +27,19 @@ export async function exportVideo(
 ): Promise<Blob> {
   const { renderExport } = await import('./render-export')
   return renderExport(scene, audio, height, onProgress, signal, options)
+}
+
+export const previewQualities = { auto: 'Automatic', full: 'Full', half: 'Half', quarter: 'Quarter' }
+export type PreviewQuality = keyof typeof previewQualities
+
+export function previewDimensions(ratio: Scene['ratio'], resolution: Resolution, quality: PreviewQuality) {
+  const shortEdge = {
+    auto: Math.min(resolution, 1080),
+    full: resolution,
+    half: Math.max(180, resolution / 2),
+    quarter: Math.max(180, resolution / 4),
+  }[quality]
+  return exportDimensions(ratio, shortEdge)
 }
 
 class PreviewAsset {
@@ -140,7 +153,11 @@ export class Preview {
   private redrawRequest = 0
   private paintedShot: string | undefined
 
-  constructor(canvas: HTMLCanvasElement) {
+  /** `report` gets the reason when a frame cannot be drawn, and an empty text when it can. */
+  constructor(
+    canvas: HTMLCanvasElement,
+    private readonly report: (problem: string) => void,
+  ) {
     this.compositor = new Compositor(canvas, this.scheduleRedraw)
   }
 
@@ -207,7 +224,13 @@ export class Preview {
       frame.overlays.length ||
       frame.texts.length
     ) {
-      this.compositor.paint(frame, current, previous, overlays)
+      try {
+        this.compositor.paint(frame, current, previous, overlays)
+        this.report('')
+      } catch (error) {
+        this.report(error instanceof Error ? error.message : String(error))
+        return
+      }
       this.paintedShot = (current ? frame.current : previous ? frame.previous : undefined)?.segment.id
     }
   }

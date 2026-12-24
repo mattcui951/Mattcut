@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
 import { prepareAudio, scheduleAudio } from './audio'
-import { Preview } from './render'
+import { Preview, type PreviewQuality } from './render'
 import { clamp, type Project } from './project'
 
-export function usePlayer(p: Project, onError?: (error: unknown) => void) {
+export function usePlayer(p: Project, quality: PreviewQuality, onError?: (error: unknown) => void) {
   const canvas = useRef<HTMLCanvasElement>(null),
     preview = useRef<Preview | null>(null)
   const ctx = useRef<AudioContext | null>(null),
@@ -11,7 +11,8 @@ export function usePlayer(p: Project, onError?: (error: unknown) => void) {
     stopAudio = useRef<(() => void) | undefined>(undefined)
   const [time, show] = useState(0),
     [playing, setPlaying] = useState(false),
-    [mute, setMute] = useState(false)
+    [mute, setMute] = useState(false),
+    [problem, setProblem] = useState('')
   const pos = useRef(0),
     running = useRef(false),
     pending = useRef(false),
@@ -21,7 +22,11 @@ export function usePlayer(p: Project, onError?: (error: unknown) => void) {
   const scene = useRef(p)
   const reversing = useRef(false)
   useEffect(() => {
-    if (canvas.current) preview.current = new Preview(canvas.current)
+    try {
+      if (canvas.current) preview.current = new Preview(canvas.current, setProblem)
+    } catch (error) {
+      setProblem(error instanceof Error ? error.message : String(error))
+    }
     return () => {
       preview.current?.dispose()
       preview.current = null
@@ -34,7 +39,7 @@ export function usePlayer(p: Project, onError?: (error: unknown) => void) {
   useEffect(() => {
     scene.current = p
     preview.current?.draw(p, pos.current, running.current && !reversing.current)
-  }, [p])
+  }, [p, quality])
   function cancelPlayback() {
     ++version.current
     running.current = false
@@ -152,5 +157,5 @@ export function usePlayer(p: Project, onError?: (error: unknown) => void) {
       gain.current.gain.setTargetAtTime(muted.current ? 0 : 1, ctx.current.currentTime, 0.008)
     setMute(muted.current)
   }
-  return { canvas, play, reverse, stop, seek, time, playing, mute, toggleMute }
+  return { canvas, play, reverse, stop, seek, time, playing, mute, toggleMute, problem }
 }

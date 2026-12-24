@@ -48,7 +48,7 @@ export type VisualKeyframe = { time: number } & Partial<Pick<Visual, VisualChann
 export const resolutions = [480, 720, 1080, 1440, 2160] as const
 export type Resolution = (typeof resolutions)[number]
 
-export function exportDimensions(ratio: Scene['ratio'], height: Resolution) {
+export function exportDimensions(ratio: Scene['ratio'], height: number) {
   const longEdge = Math.round((height * 8) / 9) * 2
   return {
     width: ratio === '16:9' ? longEdge : height,

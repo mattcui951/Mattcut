@@ -5,6 +5,9 @@ import { fixtures, results } from './paths'
 
 const ffmpeg = (...args: string[]) => execFileSync('ffmpeg', ['-v', 'error', '-y', ...args], { cwd: fixtures })
 
+// Change this name when the fixtures change, so that they are made again.
+const done = 'done-2'
+
 // A 3 second clip with sound: red left half, blue right half and a white bar that moves with time.
 const clip = [
   '-f', 'lavfi', '-i', 'color=red:s=640x360:r=30:d=3',
@@ -19,12 +22,14 @@ const clip = [
 export default function setup() {
   if (!process.env.E2E_RUN) rmSync(join(results, 'controls'), { recursive: true, force: true })
   mkdirSync(join(results, 'controls'), { recursive: true })
-  if (existsSync(join(fixtures, 'done'))) return
+  if (existsSync(join(fixtures, done))) return
   mkdirSync(join(fixtures, 'folder', 'nested'), { recursive: true })
   mkdirSync(join(fixtures, 'folder', '.hidden'), { recursive: true })
 
   ffmpeg(...clip, 'clip.mp4')
   ffmpeg(...clip, '测试 视频 clip.mp4')
+  // Recorded sideways with rotation metadata, as phones do. Shown upright, red is at the top and blue at the bottom.
+  ffmpeg('-display_rotation', '-90', '-i', 'clip.mp4', '-c', 'copy', 'phone.mp4')
   ffmpeg('-f', 'lavfi', '-i', 'color=green:s=640x360:r=30:d=3', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', 'silent.mp4')
   // Quadrants: red, green / blue, yellow. Each transform moves a known colour to a known place.
   ffmpeg('-f', 'lavfi', '-i', 'color=red:s=640x360:d=1', '-vf',
@@ -53,7 +58,7 @@ export default function setup() {
     '[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n' +
     'Dialogue: 0,0:00:00.50,0:00:01.50,Default,,0,0,0,,{\\b1}Ass line\n')
   if (process.platform === 'win32') speech()
-  writeFileSync(join(fixtures, 'done'), '')
+  writeFileSync(join(fixtures, done), '')
 }
 
 // Offline Windows voices, as in web/test/speech-fixtures.ps1. Caption tests skip without them.

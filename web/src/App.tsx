@@ -59,6 +59,8 @@ import {
   type Media,
 } from './project'
 import { usePlayer } from './player'
+import { useStoredChoice } from './choice'
+import { previewDimensions, previewQualities, type PreviewQuality } from './render'
 
 import { exportDimensions, resolutions, type Resolution, type Segment } from './model'
 
@@ -99,7 +101,8 @@ export default function App() {
   const past = useRef<Project[]>([]),
     future = useRef<Project[]>([]),
     abort = useRef<AbortController | null>(null)
-  const { canvas, play, reverse, stop, seek, time, playing, mute, toggleMute } = usePlayer(p, error)
+  const [quality, setQuality] = useStoredChoice<PreviewQuality>('mattcut-preview-quality', previewQualities, 'auto')
+  const { canvas, play, reverse, stop, seek, time, playing, mute, toggleMute, problem } = usePlayer(p, quality, error)
   const selected =
     p.overlays?.find((s) => s.id === id) ?? p.segments.find((s) => s.id === id) ?? atTime(p.segments, time)
   const isLayer = !!selected && !!p.overlays?.includes(selected)
@@ -693,7 +696,7 @@ export default function App() {
     return () => window.removeEventListener('keydown', key)
   })
   const [rw, rh] = p.ratio.split(':').map(Number)
-  const { width, height } = exportDimensions(p.ratio, p.resolution ?? 720)
+  const { width, height } = previewDimensions(p.ratio, p.resolution ?? 720, quality)
   const frameCode = (t: number) => clock(t) + ':' + String(Math.floor(t * fps + 1e-6) % fps).padStart(2, '0')
   const upload = () =>
     document.querySelector<HTMLInputElement>('[aria-label="Import footage and music"]')?.click()
@@ -832,6 +835,18 @@ export default function App() {
             <h2>Preview</h2>
             <div className="grow" />
             <select
+              aria-label="Preview quality"
+              title="Preview quality. Export always uses its own resolution."
+              value={quality}
+              onChange={(e) => setQuality(e.target.value as PreviewQuality)}
+            >
+              {Object.entries(previewQualities).map(([value, name]) => (
+                <option key={value} value={value}>
+                  {name}
+                </option>
+              ))}
+            </select>
+            <select
               aria-label="Canvas aspect ratio"
               value={p.ratio}
               onChange={(e) => edit({ ...p, ratio: e.target.value as Project['ratio'] })}
@@ -845,7 +860,7 @@ export default function App() {
             <div
               className="frame"
               style={{ width: 'min(100cqw, ' + (100 * rw) / rh + 'cqh)', aspectRatio: rw + '/' + rh }}
-              hidden={!visible}
+              hidden={!visible || !!problem}
             >
               <canvas
                 ref={canvas}
@@ -866,6 +881,11 @@ export default function App() {
                   <Placement segment={selected} time={time} clip={selectedClip} onChange={change} />
                 )}
             </div>
+            {problem && (
+              <p className="preview-problem" role="alert">
+                {problem}
+              </p>
+            )}
             {!visible && (
               <button className="none" onClick={upload}>
                 <FileVideo size={32} />

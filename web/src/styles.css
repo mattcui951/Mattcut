@@ -461,6 +461,13 @@ main > *,
   width: 100cqw;
   height: 100cqh;
 }
+.preview-problem {
+  max-width: 46ch;
+  margin: 0;
+  padding: 16px;
+  text-align: center;
+  color: white;
+}
 .none {
   flex-direction: column;
   min-height: 160px;

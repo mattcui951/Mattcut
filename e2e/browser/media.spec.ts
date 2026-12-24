@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test'
-import { test, expect, fixture, type Draft } from '../studio'
+import { test, expect, fixture, framePixel, type Draft, type Studio } from '../studio'
 
 const names = (d: Draft) => d.clips.map((c: Draft) => c.name)
 const shotNames = (d: Draft) => d.segments.map((x: Draft) => d.clips.find((c: Draft) => c.id === x.clipId).name)
@@ -283,4 +283,76 @@ test('[PREV-12] Full screen enters and leaves', async ({ studio: s, page }) => {
   await expect.poll(full).toBe('viewer')
   await page.getByTitle('Full screen').click()
   await expect.poll(full).toBe('')
+})
+
+test.describe('Preview quality', () => {
+  const size = (s: Studio) => s.canvas.evaluate((c: HTMLCanvasElement) => [c.width, c.height])
+  test('[PREV-13] each choice sets the canvas size, keeps the picture and survives a reload', async ({ studio: s, page }) => {
+    await s.start('quad.png')
+    const choice = page.getByLabel('Preview quality')
+    await expect(choice).toHaveValue('auto')
+    await s.click('Projects')
+    await page.getByLabel('Canvas resolution').selectOption('2160')
+    await page.getByTitle('Close').click()
+    await s.saved()
+    const saved = JSON.stringify(await s.draft())
+    for (const [value, dimensions] of [['auto', [1920, 1080]], ['full', [3840, 2160]], ['half', [1920, 1080]], ['quarter', [960, 540]]] as const) {
+      await choice.selectOption(value)
+      expect(await size(s)).toEqual(dimensions)
+      await s.expectPixel(0.1, 0.1, [254, 0, 0])
+      await s.expectPixel(0.9, 0.9, [255, 255, 0])
+    }
+    expect(JSON.stringify(await s.draft()), 'the project is unchanged').toBe(saved)
+    await page.reload()
+    await s.idle()
+    await expect(choice).toHaveValue('quarter')
+    expect(await size(s)).toEqual([960, 540])
+    await s.click('Export')
+    await expect(s.dialog('Export video').getByLabel('Resolution')).toHaveValue('2160')
+    await page.evaluate(() => localStorage.setItem('mattcut-preview-quality', 'constructor'))
+    await page.reload()
+    await s.idle()
+    await expect(choice).toHaveValue('auto')
+  })
+  test('[STATE-09] a lost graphics context comes back with the same frame', async ({ studio: s }) => {
+    await s.start('clip.mp4')
+    await s.seek(1)
+    const before = await s.picture()
+    await s.canvas.evaluate((canvas: HTMLCanvasElement) => {
+      const lose = canvas.getContext('webgl2')!.getExtension('WEBGL_lose_context')!
+      Object.assign(window, { lose })
+      lose.loseContext()
+    })
+    await expect.poll(() => s.picture()).not.toBe(before)
+    await s.page.evaluate(() => (window as unknown as { lose: WEBGL_lose_context }).lose.restoreContext())
+    await expect.poll(() => s.picture()).toBe(before)
+  })
+  test('[STATE-10] without WebGL 2 the preview explains it and the project can still be edited and saved', async ({ studio: s, page }) => {
+    await page.addInitScript(() => {
+      for (const { prototype } of [HTMLCanvasElement, OffscreenCanvas]) {
+        const { getContext } = prototype as HTMLCanvasElement
+        ;(prototype as HTMLCanvasElement).getContext = function (this: HTMLCanvasElement, type: string, ...rest: unknown[]) {
+          return type === 'webgl2' ? null : getContext.call(this, type, ...rest)
+        } as typeof getContext
+      }
+    })
+    await s.start('quad.png')
+    await expect(page.locator('.preview').getByRole('alert')).toHaveText(
+      'MattCut needs WebGL 2 to draw video. Turn on graphics acceleration in your browser settings, or update your browser.')
+    await s.section('Color')
+    await page.getByRole('button', { name: 'Vivid', exact: true }).click()
+    await s.expectDraft((d) => d.segments[0].visual?.filter, 'vivid')
+    await s.click('Projects')
+    expect((await s.download(() => s.click('Save file'))).name).toBe('Untitled edit.mattcut')
+  })
+  test('a phone video with rotation metadata stands upright, also in the export', async ({ studio: s }) => {
+    await s.start('phone.mp4')
+    const upright = async (read: (x: number, y: number) => Promise<number[]> | number[]) => {
+      const [top, bottom] = [await read(0.5, 0.25), await read(0.5, 0.75)]
+      return top[0] > 200 && top[2] < 60 && bottom[2] > 200 && bottom[0] < 60
+    }
+    await expect.poll(() => upright((x, y) => s.pixel(x, y))).toBe(true)
+    const file = await s.exportVideo()
+    expect(await upright((x, y) => framePixel(file.path, 1, x, y))).toBe(true)
+  })
 })
