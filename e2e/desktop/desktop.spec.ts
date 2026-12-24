@@ -1,0 +1,322 @@
+import { spawn } from 'node:child_process'
+import { copyFileSync, existsSync } from 'node:fs'
+import { join } from 'node:path'
+import { expect, fixture, probe, type Draft, type Studio } from '../studio'
+import { journeys } from '../journeys'
+import { root } from '../paths'
+import { electronPath, test, type DesktopStudio } from './app'
+
+for (const [name, journey] of Object.entries(journeys))
+  test(`[journey] desktop: ${name}`, async ({ app, launch }) => {
+    await journey(app, async () => {
+      await app.app.close()
+      return launch(app.profile)
+    })
+  })
+
+const release = (version: string) => ({ tag_name: 'v' + version, draft: false, prerelease: false })
+const boxes = async (s: DesktopStudio) => (await s.native()).messageBoxes.map((b) => b.message)
+test.describe('Updates (GitHub mocked)', () => {
+  test('[DSK-01] Check for Updates reports the latest version and an unreachable server', async ({ app: s }) => {
+    await s.menu('Help', 'Check for Updates…')
+    await expect.poll(() => boxes(s)).toEqual(['You have the latest version of MattCut.'])
+    await s.reply({ status: 0 })
+    await s.menu('Help', 'Check for Updates…')
+    await expect.poll(() => boxes(s)).toEqual(['You have the latest version of MattCut.', 'Could not check for updates. Try again later.'])
+    const { fetches, opened } = await s.native()
+    expect(new Set(fetches.map((f) => f.url))).toEqual(new Set(['https://api.github.com/repos/mattcui951/Mattcut/releases/latest']))
+    expect(fetches.every((f) => f.method === 'GET')).toBe(true)
+    expect(opened).toEqual([])
+  })
+  test('[DSK-02][DSK-03] a newer release can be opened or postponed', async ({ app: s }) => {
+    await s.reply({ status: 200, release: release('99.0.0'), box: 1 })
+    await s.menu('Help', 'Check for Updates…')
+    await expect.poll(() => boxes(s)).toEqual(['MattCut 99.0.0 is available.'])
+    const [box] = (await s.native()).messageBoxes
+    expect([box.buttons, box.defaultId, box.cancelId]).toEqual([['Open release', 'Later'], 1, 1])
+    expect((await s.native()).opened).toEqual([])
+    await s.reply({ box: 0 })
+    await s.menu('Help', 'Check for Updates…')
+    await expect.poll(async () => (await s.native()).opened).toEqual(['https://github.com/mattcui951/Mattcut/releases/tag/v99.0.0'])
+  })
+})
+
+const typed = async (s: Studio) => {
+  await s.start('quad.png')
+  await s.tool('Text')
+  await s.click('Title')
+  const field = s.page.getByLabel('Title text', { exact: true })
+  await field.click()
+  await field.press('End')
+  await s.page.keyboard.type(' plus')
+  await expect(field).toHaveValue('Your title plus')
+  return field
+}
+test('[DSK-04][DSK-05][DSK-06][DSK-07][DSK-08][DSK-09][DSK-10] the Edit menu works in a text field', async ({ app: s }) => {
+  const field = await typed(s)
+  await s.menu('Edit', 'Select All')
+  await expect.poll(() => field.evaluate((t: HTMLTextAreaElement) => t.selectionEnd - t.selectionStart)).toBe(15)
+  await s.menu('Edit', 'Delete')
+  await expect(field).toHaveValue('')
+  await s.page.keyboard.type('abc')
+  await s.menu('Edit', 'Select All')
+  // The system clipboard belongs to the user: keep its text and put it back.
+  const kept = await s.app.evaluate(({ clipboard }) => clipboard.readText())
+  try {
+    await s.menu('Edit', 'Copy')
+    await expect.poll(() => s.app.evaluate(async ({ clipboard }) => (await clipboard.readText()) === 'abc')).toBe(true)
+    await s.menu('Edit', 'Cut')
+    await expect(field).toHaveValue('')
+    await s.menu('Edit', 'Paste')
+    await expect(field).toHaveValue('abc')
+    await s.menu('Edit', 'Paste')
+    await expect(field).toHaveValue('abcabc')
+  } finally {
+    await s.app.evaluate(({ clipboard }, value) => clipboard.writeText(value), kept)
+  }
+})
+test('[DSK-04][DSK-05] Edit Undo and Redo change text that was typed', async ({ app: s }) => {
+  const field = await typed(s)
+  // Two separate edits, so that a double action would take back both.
+  await field.press('Home')
+  await s.page.keyboard.type('A')
+  await s.menu('Edit', 'Undo')
+  await expect(field).toHaveValue('Your title plus')
+  await s.page.waitForTimeout(300)
+  await expect(field).toHaveValue('Your title plus')
+  await s.menu('Edit', 'Redo')
+  await expect(field).toHaveValue('AYour title plus')
+})
+const shots = (d: Draft) => d.segments.length
+test('[DSK-04][DSK-05][DSK-06][DSK-07][DSK-08][DSK-09][DSK-10] the Edit menu acts exactly once on the timeline', async ({ app: s }) => {
+  await s.start('quad.png')
+  await s.shots.first().click()
+  await s.menu('Edit', 'Copy')
+  await expect(s.notice).toContainText('Shot copied')
+  const step = async (entry: string, count: number) => {
+    await s.menu('Edit', entry)
+    await s.expectDraft(shots, count, entry)
+    // A second, late action would show up here.
+    await s.page.waitForTimeout(400)
+    await s.saved()
+    expect(shots(await s.draft()), entry + ' ran once').toBe(count)
+  }
+  await step('Paste', 2)
+  await step('Paste', 3)
+  await step('Undo', 2)
+  await step('Undo', 1)
+  await step('Redo', 2)
+  await step('Redo', 3)
+  await step('Delete', 2)
+  await s.shots.first().click()
+  await step('Cut', 1)
+  await step('Paste', 2)
+  await step('Select All', 2)
+})
+test('[DSK-04][DSK-05][DSK-26] one press of an Edit shortcut is one action, with the menu listening', async ({ app: s }) => {
+  await s.start('quad.png')
+  await s.shots.first().click()
+  await s.key('c', 'control')
+  await expect(s.notice).toContainText('Shot copied')
+  const press = async (keys: Parameters<typeof s.key>, count: number) => {
+    await s.key(...keys)
+    await s.expectDraft(shots, count, keys.join())
+    await s.page.waitForTimeout(400)
+    await s.saved()
+    expect(shots(await s.draft()), keys.join() + ' ran once').toBe(count)
+  }
+  await press(['v', 'control'], 2)
+  await press(['v', 'control'], 3)
+  await press(['v', 'control'], 4)
+  await press(['z', 'control'], 3)
+  await press(['z', 'control'], 2)
+  await press(['z', 'control'], 1)
+  await press(['y', 'control'], 2)
+  await press(['z', 'control', 'shift'], 3)
+  await press(['x', 'control'], 2)
+  await s.shots.first().click()
+  await press(['Delete'], 1)
+  // Proof that an unused key does reach the menu here.
+  await s.key('m', 'control')
+  await expect.poll(() => s.window('isMinimized')).toBe(true)
+})
+test('[DSK-04][DSK-05] Undo and Redo keys in a text field leave the timeline alone', async ({ app: s }) => {
+  const field = await typed(s)
+  await field.press('Home')
+  await s.page.keyboard.type('A')
+  await s.saved()
+  const before = await s.draft()
+  for (const redo of [['y', 'control'], ['z', 'control', 'shift']] as Parameters<typeof s.key>[]) {
+    await s.key('z', 'control')
+    await expect(field).toHaveValue('Your title plus')
+    await s.page.waitForTimeout(300)
+    await expect(field).toHaveValue('Your title plus')
+    await s.key(...redo)
+    await expect(field).toHaveValue('AYour title plus')
+  }
+  await s.saved()
+  expect((await s.draft()).segments).toEqual(before.segments)
+})
+test('[DSK-04][DSK-09] an open dialog keeps the Edit menu away from the timeline', async ({ app: s }) => {
+  await s.start('quad.png')
+  await s.shots.first().click()
+  for (const [open, name] of [['Projects', 'Projects'], ['Record media', /Record media/]] as const) {
+    await s.click(open)
+    const dialog = s.page.getByRole('dialog', { name })
+    await expect(dialog).toBeVisible()
+    for (const entry of ['Undo', 'Delete', 'Cut', 'Paste']) await s.menu('Edit', entry)
+    await s.page.waitForTimeout(300)
+    await s.page.keyboard.press('Escape')
+    await expect(dialog).toBeHidden()
+    await s.saved()
+    expect(shots(await s.draft())).toBe(1)
+  }
+})
+test('[DSK-11][DSK-14][DSK-15] the window can be minimized, resized, maximized and has a smallest size', async ({ app: s }) => {
+  await s.menu('Window', 'Minimize')
+  await expect.poll(() => s.window('isMinimized')).toBe(true)
+  await s.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].restore())
+  await expect.poll(() => s.window('isMinimized')).toBe(false)
+  const labels = await s.app.evaluate(({ Menu }) => Menu.getApplicationMenu()!.items.map((i) => [i.label, i.submenu?.items.filter((x) => x.type !== 'separator').map((x) => x.label)]))
+  expect(labels.map(([top]) => top)).toEqual(['Edit', 'Window', 'Help'])
+  const size = await s.app.evaluate(({ BrowserWindow }) => {
+    const window = BrowserWindow.getAllWindows()[0]
+    window.setSize(300, 300)
+    return [window.getMinimumSize(), window.getSize()]
+  })
+  expect(size[0]).toEqual([700, 520])
+  await expect(s.button('Export')).toBeInViewport()
+  await s.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].maximize())
+  await expect.poll(() => s.window('isMaximized')).toBe(true)
+  await expect(s.button('Export')).toBeInViewport()
+})
+test('[DSK-12] the Window menu holds only Minimize and Close on Windows', async ({ app: s }) => {
+  expect(await s.app.evaluate(({ Menu }) => Menu.getApplicationMenu()!.items.find((i) => i.label === 'Window')!.submenu!.items.map((i) => i.label)))
+    .toEqual(['Minimize', 'Close'])
+  await s.key('m', 'control')
+  await expect.poll(() => s.window('isMinimized')).toBe(true)
+  await s.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].restore())
+  const closed = s.app.waitForEvent('close')
+  await s.menu('Window', 'Close').catch(() => {})
+  await closed
+})
+test('[DSK-13] Close ends the app and keeps the draft', async ({ app: s, launch }) => {
+  await s.start('quad.png')
+  const closed = s.app.waitForEvent('close')
+  await s.menu('Window', 'Close').catch(() => {})
+  await closed
+  const again = await launch(s.profile)
+  await expect(again.shots).toHaveCount(1)
+  await again.expectPixel(0.1, 0.1, [255, 0, 0])
+})
+test('[DSK-16] a second start focuses the open window instead', async ({ app: s }) => {
+  await s.menu('Window', 'Minimize')
+  await expect.poll(() => s.window('isMinimized')).toBe(true)
+  const second = spawn(electronPath, [join(root, 'desktop'), '--user-data-dir=' + s.profile],
+    { stdio: 'ignore', env: { ...process.env, ELECTRON_RUN_AS_NODE: undefined } })
+  expect(await new Promise((exited) => second.once('exit', exited))).toBe(0)
+  await expect.poll(() => s.window('isMinimized')).toBe(false)
+})
+test('[DSK-17] screen recording offers a native source menu that can be cancelled or used', async ({ app: s }) => {
+  test.slow()
+  await s.start()
+  const dialog = s.page.getByRole('dialog', { name: /Record media|Review recording/ })
+  await s.reply({ popup: 'Cancel' })
+  await s.click('Record media')
+  await s.button('Start recording', dialog).click()
+  await expect(dialog.getByRole('alert')).toBeVisible()
+  expect((await s.app.evaluate(() => globalThis.__e2e.log.popups[0].labels)).filter((l) => l && l !== 'Displays' && l !== 'Windows'))
+    .toEqual(['Choose a display or window to record', 'Cancel'])
+  // Records only MattCut's own window.
+  await s.reply({ popup: 'MattCut' })
+  await s.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setTitle('MattCut'))
+  await s.button('Start recording', dialog).click()
+  await expect(s.button('Stop recording', dialog)).toBeVisible({ timeout: 15_000 })
+  await s.page.waitForTimeout(1500)
+  await s.button('Stop recording', dialog).click()
+  await expect(dialog.getByLabel('Recorded take')).toBeVisible()
+  await s.button('Add to media library', dialog).click()
+  await s.expectDraft((d) => d.clips.length, 1)
+})
+test('[DSK-18] credits open in their own window and cannot lead elsewhere', async ({ app: s }) => {
+  await s.page.getByTitle('Keyboard shortcuts and help').click()
+  const links = s.dialog('Editor help').getByRole('link')
+  await expect(links).toHaveCount(4)
+  for (const link of await links.all()) {
+    const [credits] = await Promise.all([s.app.waitForEvent('window'), link.click()])
+    await credits.waitForLoadState()
+    expect(credits.url()).toMatch(/^mattcut:\/\/app\/mattcut\/.+\.txt$/)
+    expect((await credits.locator('body').innerText()).length).toBeGreaterThan(20)
+    await credits.close()
+  }
+})
+test('[DSK-19] Import opens files from disk through the file window', async ({ app: s }) => {
+  await s.start()
+  const copy = join(s.profile, '从磁盘 import.mp4')
+  copyFileSync(fixture('clip.mp4'), copy)
+  const [chooser] = await Promise.all([s.page.waitForEvent('filechooser'), s.button('Import').click()])
+  expect(chooser.isMultiple()).toBe(true)
+  await chooser.setFiles(copy)
+  await s.idle()
+  await s.expectDraft((d) => d.clips[0]?.name, '从磁盘 import.mp4')
+})
+test('[DSK-20][DSK-21] a video and a project are written to disk', async ({ app: s }) => {
+  test.slow()
+  await s.start('clip.mp4')
+  const video = await s.exportVideo()
+  expect(existsSync(video.path)).toBe(true)
+  expect(probe(video.path)).toMatchObject({ width: 1280, height: 720 })
+  await s.dialog('Export video').getByTitle('Close').click()
+  const saved = await s.download(() => s.page.keyboard.press('Control+s'))
+  expect(saved.name).toBe('Untitled edit.mattcut')
+})
+test('[DSK-22] the preview fills the screen and Escape leaves it', async ({ app: s }) => {
+  await s.start('quad.png')
+  await s.page.getByTitle(/full ?screen/i).first().click()
+  await expect.poll(() => s.page.evaluate(() => !!document.fullscreenElement)).toBe(true)
+  await s.page.evaluate(() => document.exitFullscreen())
+  await expect.poll(() => s.page.evaluate(() => !!document.fullscreenElement)).toBe(false)
+})
+test('[DSK-23] the microphone may be used, other permissions and pages may not', async ({ launch }) => {
+  const s = await launch(undefined, '--use-fake-device-for-media-stream')
+  expect(await s.page.evaluate(async () => {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
+    const live = stream.getAudioTracks()[0].readyState
+    stream.getTracks().forEach((t) => t.stop())
+    return [live, await Notification.requestPermission()]
+  })).toEqual(['live', 'denied'])
+  expect(await s.page.evaluate(() => window.open('https://example.invalid/') === null)).toBe(true)
+  await s.page.evaluate(() => location.assign('https://example.invalid/'))
+  await s.page.waitForTimeout(500)
+  // Playwright keeps waiting for the refused navigation, so ask Electron.
+  expect(await s.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.executeJavaScript(
+    '[location.href, !!document.querySelector(".preview canvas")]'))).toEqual(['mattcut://app/mattcut/', true])
+})
+test('[DSK-24] browser-only links are absent', async ({ app: s }) => {
+  await expect(s.button('Export')).toBeVisible()
+  await expect(s.page.locator('.download-desktop')).toHaveCount(0)
+  await s.page.getByTitle('Keyboard shortcuts and help').click()
+  await expect(s.dialog('Editor help')).not.toContainText(/Get MattCut|Log out|Browser check/)
+})
+test('[DSK-25] speech becomes captions with the bundled model', async ({ app: s }) => {
+  test.skip(!existsSync(fixture('zira.wav')), 'needs the offline Windows voices')
+  test.slow()
+  await s.start('quad.png', 'zira.wav')
+  await s.tool('Text')
+  await s.click('Auto captions')
+  await expect(s.dialog('Auto captions')).toContainText('Speech models are included.')
+  await s.click('Generate captions')
+  await expect(s.dialog('Auto captions')).toBeHidden({ timeout: 120_000 })
+  await s.expectDraft((d) => /train/i.test(d.texts?.[0]?.text), true)
+})
+test('[DSK-26] timeline shortcuts work with the native menu present', async ({ app: s }) => {
+  await s.start('quad.png')
+  await s.shots.first().click()
+  await s.page.keyboard.press('Control+c')
+  await s.page.keyboard.press('Control+v')
+  await expect(s.shots).toHaveCount(2)
+  await s.page.keyboard.press('Control+z')
+  await expect(s.shots).toHaveCount(1)
+  await s.page.keyboard.press('Control+Shift+Z')
+  await expect(s.shots).toHaveCount(2)
+})

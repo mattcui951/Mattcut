@@ -1,0 +1,73 @@
+import { execFileSync } from 'node:child_process'
+import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { fixtures, results } from './paths'
+
+const ffmpeg = (...args: string[]) => execFileSync('ffmpeg', ['-v', 'error', '-y', ...args], { cwd: fixtures })
+
+// A 3 second clip with sound: red left half, blue right half and a white bar that moves with time.
+const clip = [
+  '-f', 'lavfi', '-i', 'color=red:s=640x360:r=30:d=3',
+  '-f', 'lavfi', '-i', 'color=blue:s=320x360:r=30:d=3',
+  '-f', 'lavfi', '-i', 'color=white:s=20x40:r=30:d=3',
+  '-f', 'lavfi', '-i', 'sine=frequency=440:duration=3:sample_rate=48000',
+  '-filter_complex', '[0][1]overlay=320:0[a];[a][2]overlay=x=t*200:y=300[v]',
+  '-map', '[v]', '-map', '3:a', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-g', '15',
+  '-c:a', 'aac', '-ar', '48000', '-movflags', '+faststart', '-shortest',
+]
+
+export default function setup() {
+  if (!process.env.E2E_RUN) rmSync(join(results, 'controls'), { recursive: true, force: true })
+  mkdirSync(join(results, 'controls'), { recursive: true })
+  if (existsSync(join(fixtures, 'done'))) return
+  mkdirSync(join(fixtures, 'folder', 'nested'), { recursive: true })
+  mkdirSync(join(fixtures, 'folder', '.hidden'), { recursive: true })
+
+  ffmpeg(...clip, 'clip.mp4')
+  ffmpeg(...clip, '测试 视频 clip.mp4')
+  ffmpeg('-f', 'lavfi', '-i', 'color=green:s=640x360:r=30:d=3', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', 'silent.mp4')
+  // Quadrants: red, green / blue, yellow. Each transform moves a known colour to a known place.
+  ffmpeg('-f', 'lavfi', '-i', 'color=red:s=640x360:d=1', '-vf',
+    'drawbox=x=320:y=0:w=320:h=180:color=0x00ff00:t=fill,drawbox=x=0:y=180:w=320:h=180:color=blue:t=fill,drawbox=x=320:y=180:w=320:h=180:color=yellow:t=fill',
+    '-frames:v', '1', 'quad.png')
+  ffmpeg('-f', 'lavfi', '-i', 'color=0x804020:s=640x360:d=1', '-frames:v', '1', 'brown.png')
+  ffmpeg('-f', 'lavfi', '-i', 'color=0x20c0c0:s=360x360:d=1', '-frames:v', '1', 'folder/shot 10.png')
+  ffmpeg('-f', 'lavfi', '-i', 'color=0x20c0c0:s=360x360:d=1', '-frames:v', '1', 'folder/shot 9.png')
+  ffmpeg('-f', 'lavfi', '-i', 'color=0xc020c0:s=360x360:d=1', '-frames:v', '1', 'folder/nested/shot 2.png')
+  ffmpeg('-f', 'lavfi', '-i', 'color=black:s=64x64:d=1', '-frames:v', '1', 'folder/.hidden/secret.png')
+  // Kick on every half second (120 BPM) for beat detection, 8 seconds long.
+  ffmpeg('-f', 'lavfi', '-i', 'aevalsrc=0.9*sin(2*PI*70*t)*exp(-18*mod(t\\,0.5)):d=8:s=44100', '-ac', '2', 'beats.wav')
+  ffmpeg('-f', 'lavfi', '-i', 'sine=frequency=660:duration=2:sample_rate=48000', 'tone.wav')
+  ffmpeg('-f', 'lavfi', '-i', 'sine=frequency=330:duration=2:sample_rate=48000', 'other tone.wav')
+
+  writeFileSync(join(fixtures, 'corrupt.mp4'), Buffer.from('this is not a video '.repeat(400)))
+  writeFileSync(join(fixtures, 'notes.xyz'), 'unsupported')
+  writeFileSync(join(fixtures, 'folder', 'notes.xyz'), 'unsupported')
+  writeFileSync(join(fixtures, 'broken.mattcut'), 'MattCut1 but nothing else')
+  writeFileSync(join(fixtures, 'captions.srt'),
+    '1\n00:00:00,000 --> 00:00:01,000\nDay one\n\n2\n00:00:01,000 --> 00:00:02,500\n第二天 um at the summit\n')
+  writeFileSync(join(fixtures, 'captions.vtt'), 'WEBVTT\n\n00:00.500 --> 00:01.500\nVtt line\n')
+  writeFileSync(join(fixtures, 'captions.lrc'), '[00:00.50]First lyric\n[00:01.50]Second lyric\n')
+  writeFileSync(join(fixtures, 'captions.txt'), '00:00:00.500 --> 00:00:01.250 Timed text\n')
+  writeFileSync(join(fixtures, 'captions.ass'),
+    '[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n' +
+    'Dialogue: 0,0:00:00.50,0:00:01.50,Default,,0,0,0,,{\\b1}Ass line\n')
+  if (process.platform === 'win32') speech()
+  writeFileSync(join(fixtures, 'done'), '')
+}
+
+// Offline Windows voices, as in web/test/speech-fixtures.ps1. Caption tests skip without them.
+function speech() {
+  const say = (voice: string, file: string, line: string) =>
+    `$s=[System.Speech.Synthesis.SpeechSynthesizer]::new();$s.SelectVoice('${voice}');$s.Rate=-1;` +
+    `$s.SetOutputToWaveFile('${join(fixtures, file)}');$s.Speak('${line}');$s.Dispose();`
+  execFileSync('powershell', ['-NoProfile', '-Command', 'Add-Type -AssemblyName System.Speech;' +
+    say('Microsoft Zira Desktop', 'zira.wav', 'The train leaves at nine in the morning.') +
+    say('Microsoft David Desktop', 'david.wav', 'Welcome to the garden.')])
+  ffmpeg('-i', 'zira.wav', '-i', 'david.wav', '-filter_complex',
+    '[0:a]apad=whole_dur=4[a];[1:a]adelay=500:all=1,apad=whole_dur=4[b];[a][b]join=inputs=2:channel_layout=stereo[o]',
+    '-map', '[o]', 'stereo.wav')
+  // The same two voices one after the other on a single track.
+  ffmpeg('-i', 'zira.wav', '-i', 'david.wav', '-filter_complex',
+    '[0:a]apad=pad_dur=0.8[a];[a][1:a]concat=n=2:v=0:a=1[o]', '-map', '[o]', 'dialogue.wav')
+}

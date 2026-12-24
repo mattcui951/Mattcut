@@ -15,6 +15,14 @@
 !/.gitignore
 !/.gitattributes
 !/README.md
+!/e2e/
+/e2e/.fixtures/
+/e2e/.results/
+/e2e/REPORT.md
+/e2e/findings.md
+/e2e/inventory.txt
+/e2e/report.mjs
+/e2e/screenshots/
 !/web/
 /web/*
 !/web/README.md
