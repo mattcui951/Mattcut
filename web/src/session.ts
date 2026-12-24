@@ -1,0 +1,188 @@
+import { followCompound, opened } from './compounds'
+import { timed } from './editing'
+import { blank, saveProject, type Project } from './project'
+import { currentSequence, withSequenceTime } from './sequences'
+import { protect, settle } from './tracks'
+
+/** Who made a change: the person at the screen, or a command from outside of it. */
+export type Origin = 'person' | 'command'
+export type Cursor = { time: number; ids: string[] }
+/** What the session asks the interface. */
+export type View = {
+  /** The playhead and the selection. */
+  cursor: () => Cursor
+  /** Angle switches of a running playback, which become cuts with an edit of the person. `step` has the cuts alone. */
+  cuts?: (previous: Project, next: Project, time: number) => { step: Project; project: Project } | undefined
+  report?: (message: string) => void
+}
+
+const historyLimit = 40
+const unsaved = 'Unsaved · check storage'
+
+/** The rules that every edit passes. Another timeline that comes to the front is not compared with the one before. */
+export function advance(previous: Project, next: Project): { project: Project; removed: number } {
+  if (currentSequence(next).id !== currentSequence(previous).id) return { project: timed(next), removed: 0 }
+  protect(previous, next)
+  const { project, removed } = followCompound(previous, timed(settle(previous, next)))
+  return { project: timed(project), removed }
+}
+
+/** The open project with its history and its saving. */
+export class Session {
+  project = blank()
+  /** Grows with every change of the project. */
+  revision = 0
+  /** Who made the last change. */
+  origin: Origin = 'person'
+  /** A project was opened, so it is saved from now on. */
+  ready = false
+  status = 'Local project'
+  view: View = { cursor: () => ({ time: 0, ids: [] }) }
+  private past: Project[] = []
+  private future: Project[] = []
+  private readonly cursors = new WeakMap<Project, Cursor>()
+  private gesture: 'idle' | 'start' | 'moving' = 'idle'
+  /** The number of the change that made a project, and of the last change by a command. */
+  private readonly made = new WeakMap<Project, number>()
+  private changes = 0
+  private commanded = 0
+  private readonly listeners = new Set<() => void>()
+  private saving = false
+  private saves = 0
+  private stored = new Set<string>()
+  private retained = new Set<string>()
+  constructor(private readonly store: (p: Project, revision: number) => Promise<void> = saveProject) {}
+
+  subscribe = (listener: () => void) => {
+    this.listeners.add(listener)
+    return () => {
+      this.listeners.delete(listener)
+    }
+  }
+  private tell() {
+    for (const listener of this.listeners) listener()
+  }
+  get canUndo() { return this.past.length > 0 }
+  get canRedo() { return this.future.length > 0 }
+
+  /** The steps of one drag or of one held key are one step to undo. */
+  startGesture() { this.gesture = 'start' }
+  endGesture() { this.gesture = 'idle' }
+  get busy() { return this.gesture !== 'idle' }
+
+  private set(project: Project, origin: Origin, revision = this.revision + 1) {
+    this.project = project
+    this.revision = revision
+    this.origin = origin
+    this.made.set(project, ++this.changes)
+    if (origin === 'command') this.commanded = this.changes
+    this.tell()
+    if (this.saving) return
+    this.saving = true
+    // The interface moves the playhead right after a change, and the project is saved with it.
+    queueMicrotask(() => {
+      this.saving = false
+      this.save()
+      this.freeSources()
+    })
+  }
+  private say(status: string) {
+    this.status = status
+    this.tell()
+  }
+  private withPlayhead = () => withSequenceTime(this.project, this.view.cursor().time)
+  private save() {
+    const save = ++this.saves, { id, upgradedFrom } = this.project
+    this.say('Saving…')
+    this.store(this.withPlayhead(), this.revision).then(
+      () => {
+        this.stored.add(id)
+        if (save === this.saves) this.say('Saved locally')
+      },
+      (error) => {
+        if (save === this.saves) this.say(unsaved)
+        const full = error instanceof DOMException && error.name === 'QuotaExceededError'
+        if (full && upgradedFrom && !this.stored.has(id))
+          this.view.report?.(
+            'There is not enough free space to keep the original of this project. Your changes are not saved. Free some space, or save the project as a file.',
+          )
+      },
+    )
+  }
+  /** Saves the playhead of a project with several timelines once it rests. Returns a function that calls it off. */
+  savePlayhead(): (() => void) | undefined {
+    if (!this.ready || !this.project.otherSequences?.length) return
+    const timer = setTimeout(() => void this.store(this.withPlayhead(), this.revision).catch(() => this.say(unsaved)), 350)
+    return () => clearTimeout(timer)
+  }
+  /** Frees the files that neither the project nor its history uses. */
+  private freeSources() {
+    const live = new Set([this.project, ...this.past, ...this.future].flatMap(({ clips }) => clips.map(({ url }) => url)))
+    for (const url of this.retained) if (url.startsWith('blob:') && !live.has(url)) URL.revokeObjectURL(url)
+    this.retained = live
+  }
+
+  open(project: Project, revision = 0) {
+    this.past = []
+    this.future = []
+    this.ready = true
+    this.set(opened(project), 'person', revision)
+  }
+  /** Refuses an edit that was made from a project without the change of a command since. */
+  private check(base: Project) {
+    if (base !== this.project && (this.made.get(base) ?? 0) < this.commanded) throw Error('A command changed the project. Try again.')
+  }
+  /** An edit made from the project `base`. */
+  edit(base: Project, next: Project, time = this.view.cursor().time) {
+    this.check(base)
+    const done = advance(base, next)
+    this.commit(base, done.project, 'person', time)
+    return done
+  }
+  /** Makes a step to undo from a project that passed the rules. */
+  private commit(base: Project, project: Project, origin: Origin, time: number) {
+    if (currentSequence(project).id !== currentSequence(base).id) this.gesture = 'idle'
+    const cuts = origin === 'person' ? this.view.cuts?.(base, project, time) : undefined
+    if (this.gesture !== 'moving' || origin === 'command') {
+      this.cursors.set(base, this.view.cursor())
+      this.past = [...this.past, base, ...(cuts ? [cuts.step] : [])].slice(-historyLimit)
+    }
+    this.interrupt(origin)
+    this.future = []
+    this.set(cuts?.project ?? project, origin)
+  }
+  /** A command is a step of its own. What a drag does after it becomes another one. */
+  private interrupt(origin: Origin) {
+    if (origin === 'command') this.gesture = this.busy ? 'start' : 'idle'
+    else if (this.gesture === 'start') this.gesture = 'moving'
+  }
+  /** An edit that leaves playback, playhead and drags alone, for keys that work during playback. */
+  mark(base: Project, next: Project) {
+    this.check(base)
+    this.past = [...this.past, base].slice(-historyLimit)
+    this.future = []
+    this.set(next, 'person')
+  }
+  /** Goes one step back or on. Returns where the playhead and the selection were, or nothing without a step. */
+  history(undo: boolean, origin: Origin = 'person'): { cursor?: Cursor } | undefined {
+    const [source, goal] = undo ? [this.past, this.future] : [this.future, this.past], next = source.pop()
+    if (!next) return
+    const { project } = this
+    if (currentSequence(next).id !== currentSequence(project).id) this.gesture = 'idle'
+    if (origin === 'command') this.interrupt(origin)
+    this.cursors.set(project, this.view.cursor())
+    goal.push(project)
+    // Renaming is not an edit, so undo and redo keep the current name.
+    this.set({ ...next, name: project.name }, origin)
+    return { cursor: this.cursors.get(next) }
+  }
+  /** Leaves one project to redo, which was never open. */
+  offer(project: Project) {
+    this.future = [project]
+    this.tell()
+  }
+  /** Renames the project. This is not a step to undo. */
+  rename(name: string, origin: Origin = 'person') {
+    this.set({ ...this.project, name }, origin)
+  }
+}

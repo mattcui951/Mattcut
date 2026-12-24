@@ -250,6 +250,8 @@ type Saved = Omit<Project, 'song' | 'otherSequences'> & {
   otherSequences?: SavedSequence[]
   updated: number
   formatVersion?: number
+  /** How often the project changed. Older records have none. */
+  revision?: number
 }
 type DraftInfo = Pick<Saved, 'id' | 'name' | 'updated' | 'upgradedFrom'>
 function saveSong(song: Song | null): SavedSong | null {
@@ -272,13 +274,13 @@ function db() {
 // Keep only the latest pending edit per draft. Some browser profiles support
 // IndexedDB but reject Blob and File values. They can store a binary project.
 const saves = new Map<string, Promise<void>>()
-const queued = new Map<string, Project>()
+const queued = new Map<string, { project: Project; revision: number }>()
 let binaryOnly = false
 /** Projects deleted here. A late save must not bring them back. */
 const gone = new Set<string>()
-export async function saveProject(p: Project): Promise<void> {
+export async function saveProject(p: Project, revision = 0): Promise<void> {
   if (gone.has(p.id)) return
-  queued.set(p.id, p)
+  queued.set(p.id, { project: p, revision })
   const running = saves.get(p.id)
   if (running) return running
   const write = async () => {
@@ -287,7 +289,7 @@ export async function saveProject(p: Project): Promise<void> {
         const next = queued.get(p.id)!
         queued.delete(p.id)
         try {
-          await writeProject(next)
+          await writeProject(next.project, next.revision)
         } catch (e) {
           if (!queued.has(p.id)) throw e
         }
@@ -300,8 +302,8 @@ export async function saveProject(p: Project): Promise<void> {
   saves.set(p.id, job)
   return job
 }
-type BinaryDraft = DraftInfo & { formatVersion?: number; packed: ArrayBuffer }
-async function writeProject(open: Project) {
+type BinaryDraft = DraftInfo & Pick<Saved, 'formatVersion' | 'revision'> & { packed: ArrayBuffer }
+async function writeProject(open: Project, revision: number) {
   const p = outside(open)
   const base = await db()
   const record: Saved = {
@@ -309,6 +311,7 @@ async function writeProject(open: Project) {
     clips: p.clips.map(mediaForStorage),
     updated: Date.now(),
     formatVersion,
+    revision,
     song: saveSong(p.song),
     otherSequences: p.otherSequences?.map(({ timeline, ...info }) => ({
       ...info,
@@ -337,7 +340,7 @@ async function writeProject(open: Project) {
   }
   const packed = await (await packageProject(p)).arrayBuffer()
   const { id, name, updated, upgradedFrom } = record
-  await put({ id, name, updated, upgradedFrom, formatVersion, packed })
+  await put({ id, name, updated, upgradedFrom, formatVersion, revision, packed })
   binaryOnly = true
 }
 export async function projects() {
@@ -404,7 +407,7 @@ export async function removeExpired() {
 /** Saves a copy without opening it. An old draft becomes an upgraded copy. The project `current` stays the last one saved, which opens next time. */
 export async function duplicateProject(id: string, current: string) {
   await saves.get(id)
-  const p = await restore(id)
+  const { project: p } = await restore(id)
   try {
     await saveProject({ ...p, id: uid(), upgradedFrom: undefined, name: p.name + ' copy' })
   } finally {
@@ -422,7 +425,7 @@ export async function duplicateProject(id: string, current: string) {
   })
 }
 /** A draft from before the update opens as an upgraded copy. Its own record is never written again. */
-export async function restore(id: string): Promise<Project> {
+export async function restore(id: string): Promise<{ project: Project; revision: number }> {
   // What is opened is not deleted, or another tab brought it back.
   gone.delete(id)
   const base = await db()
@@ -436,7 +439,7 @@ export async function restore(id: string): Promise<Project> {
   const old = !p.formatVersion
   const origin = old ? { id: uid(), upgradedFrom: id } : { id, upgradedFrom: p.upgradedFrom }
   if ('packed' in p) {
-    return { ...(await unpackProject(new Blob([p.packed]))), ...origin }
+    return { project: { ...(await unpackProject(new Blob([p.packed]))), ...origin }, revision: p.revision ?? 0 }
   }
   const buffers = new Map<File | undefined, Promise<AudioBuffer>>()
   async function restoreSong(song: SavedSong | null): Promise<Song | null> {
@@ -448,7 +451,7 @@ export async function restore(id: string): Promise<Project> {
     }
     return { ...song, buffer: await buffer }
   }
-  const { updated, formatVersion: _version, ...record } = p
+  const { updated, formatVersion: _version, revision = 0, ...record } = p
   const current = <T extends TimelineData>(timeline: T): T =>
     old ? (upgradeTimeline(timeline as OldTimeline) as T) : timeline
   const song = await restoreSong(record.song)
@@ -460,7 +463,7 @@ export async function restore(id: string): Promise<Project> {
         timeline: current({ ...timeline, song: await restoreSong(timeline.song) }),
       })),
     ))
-  return opened({
+  const project = opened({
     ...current({ ...record, song }),
     ...origin,
     otherSequences,
@@ -470,4 +473,5 @@ export async function restore(id: string): Promise<Project> {
       ),
     ),
   })
+  return { project, revision }
 }

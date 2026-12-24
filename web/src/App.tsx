@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react'
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react'
 import { isDesktop, privateSite, releasePage, signOut, subscribeUpdates, updateReady } from './updates'
 import {
   ArrowUpRight,
@@ -34,10 +34,10 @@ import { ExportPanel } from './ExportPanel'
 import { LinkedMedia } from './LinkedMedia'
 import { Capture } from './Capture'
 import { useDraftFolder } from './DraftFolder'
-import { followMain, timed, assertEditable, patchShot, stepLayer } from './editing'
+import { followMain, assertEditable, patchShot, stepLayer } from './editing'
 import { AngleGrid } from './AngleGrid'
 import { angleList, applySwitches, hasMulticam, multicamAt, setAngle, type Switch } from './angles'
-import { anglesOf, breakApart, canMulticam, followCompound, footage, isCompound, leaveCompound, makeCompound, makeMulticam, openCompound, opened, openToDo } from './compounds'
+import { anglesOf, breakApart, canMulticam, footage, isCompound, leaveCompound, makeCompound, makeMulticam, openCompound, openToDo } from './compounds'
 import { copyItems, duplicateItems, pasteAttributes, pasteItems, sharedGroups, type AttributeGroup, type Copied } from './clipboard'
 import { AttributesDialog } from './AttributesDialog'
 import { ScenesDialog } from './ScenesDialog'
@@ -57,7 +57,6 @@ import type { EditMain } from './dragging'
 import { Inspector, Library } from './Panels'
 import {
   atTime,
-  blank,
   clamp,
   clock,
   demo,
@@ -83,6 +82,7 @@ import { frameRates, jumpLimits, newProject, ratios, stillLimits } from './new-p
 import { LayoutMenu, useLayout } from './LayoutMenu'
 import { isMac } from './popover'
 import { useGuides } from './guides'
+import { Session, type Cursor } from './session'
 import { usePlayer } from './player'
 import { freeze, freezeName, sourceTime, videoUnder } from './freeze'
 import { readFrame } from './export-client'
@@ -97,7 +97,7 @@ import { ImportProblems } from './ImportProblems'
 import { importMedia, whyNot } from './import-problems'
 import { ProjectList } from './ProjectList'
 import { canHide, canMute } from './TrackLabel'
-import { isLocked, mainLocked, patchTrack, protect, settle, tolerance } from './tracks'
+import { isLocked, mainLocked, patchTrack, protect, tolerance } from './tracks'
 import { cacheState } from './cache'
 import { makeCopies, useCopies, withoutCopy } from './copies'
 import { renderParts, useParts } from './parts'
@@ -123,10 +123,12 @@ function append(current: Project, clips: Media[]) {
 export default function App() {
   const newVersion = useSyncExternalStore(subscribeUpdates, updateReady)
   useShortcuts()
-  const [p, set] = useState<Project>(blank),
-    [ready, init] = useState(false),
-    // Selected items in the order they were selected. The last one is the primary item, which the panels edit.
-    [ids, setIds] = useState<string[]>([]),
+  const [session] = useState(() => new Session())
+  const p = useSyncExternalStore(session.subscribe, () => session.project)
+  const ready = useSyncExternalStore(session.subscribe, () => session.ready)
+  const saved = useSyncExternalStore(session.subscribe, () => session.status)
+  // Selected items in the order they were selected. The last one is the primary item, which the panels edit.
+  const [ids, setIds] = useState<string[]>([]),
     [tool, setTool] = useState('Clip'),
     [blade, setBlade] = useState(false)
   const draftFolder = useDraftFolder(p, ready)
@@ -135,20 +137,15 @@ export default function App() {
   const [attributes, setAttributes] = useState<AnyItem | null>(null)
   const [offered, offer] = useState<AttributeGroup[] | null>(null)
   const itemMenu = useRef<ItemMenuHandle>(null)
-  const cursors = useRef(new WeakMap<Project, { time: number; ids: string[] }>())
-  const gesture = useRef<'idle' | 'start' | 'moving'>('idle')
   const openFile = useRef<HTMLInputElement>(null)
 
   const [busy, wait] = useState('Opening your studio…'),
-    [msg, say] = useState(''),
-    [saved, status] = useState('Local project')
+    [msg, say] = useState('')
   const [modal, open] = useState<'export' | 'files' | 'help' | 'settings' | ''>('')
   const [recent, list] = useState<Awaited<ReturnType<typeof projects>>>([])
   const [drag, dragging] = useState(false),
     [mobile, tab] = useState('preview')
-  const past = useRef<Project[]>([]),
-    future = useRef<Project[]>([]),
-    abort = useRef<AbortController | null>(null)
+  const abort = useRef<AbortController | null>(null)
   const [layout, chooseLayout] = useLayout()
   const [hovering, setHovering] = useStoredChoice<'on' | 'off'>('mattcut-hover-preview', { on: '', off: '' }, 'off')
   const [quality, setQuality] = useStoredChoice<PreviewQuality>('mattcut-preview-quality', previewQualities, 'auto')
@@ -211,46 +208,46 @@ export default function App() {
       setIds([atTime(p.segments, next)?.id ?? ''])
     move(next)
   }
+  /** The playhead and the selection as the session asks for them, also right after a change and before the next render. */
+  const cursor = useRef<Cursor>({ time, ids })
+  cursor.current = { time, ids }
+  /** Moves the playhead with a change of the project. */
+  const place = (t: number) => {
+    cursor.current = { ...cursor.current, time: Math.max(0, t) }
+    seek(t)
+  }
+  session.view = {
+    cursor: () => cursor.current,
+    report: say,
+    // An edit during playback ends it. The switches until then are a step of their own.
+    cuts(previous, next, t) {
+      if (!playing || !switches.length) return
+      setSwitches([])
+      const own = currentSequence(previous).id, { activeSequence } = next
+      return {
+        step: withCuts(previous),
+        project: own === currentSequence(next).id ? withCuts(next)
+          : { ...switchSequence(withCuts(switchSequence(next, own, t)), currentSequence(next).id, time), activeSequence },
+      }
+    },
+  }
   /** Dragging the playhead and stepping by frames can be heard. */
   const hear = (t: number) => jump(t, scrubSound === 'on' ? (at) => void scrub(at).catch(() => {}) : seek)
-  // Drafts that were saved at least once since the page was opened.
-  const stored = useRef(new Set<string>())
-  const changed = useRef(0),
-    keyboardFocus = useRef(false)
+  const keyboardFocus = useRef(false)
   /** Every edit goes through here. Returns false when it would change something locked. */
   function edit(n: Project, t = time, removed = 0): boolean {
     if (n === p) return true
+    try {
+      removed += session.edit(p, n, t).removed
+    } catch (e) {
+      error(e)
+      return false
+    }
     if (currentSequence(n).id !== currentSequence(p).id) {
-      gesture.current = 'idle'
       setIds([])
       setTool('Clip')
-    } else {
-      try {
-        protect(p, n)
-        const followed = followCompound(p, timed(settle(p, n)))
-        n = followed.project
-        removed += followed.removed
-      } catch (e) {
-        error(e)
-        return false
-      }
     }
-    n = timed(n)
-    seek(Math.min(t, n.duration))
-    // An edit during playback ends it. The switches until then are a step of their own.
-    const cuts = playing && switches.length ? [withCuts(p)] : []
-    if (cuts.length) {
-      const { activeSequence } = n, own = currentSequence(p).id
-      n = own === currentSequence(n).id ? withCuts(n) : { ...switchSequence(withCuts(switchSequence(n, own, t)), currentSequence(n).id, time), activeSequence }
-      setSwitches([])
-    }
-    if (gesture.current !== 'moving') {
-      cursors.current.set(p, { time, ids })
-      past.current = [...past.current, p, ...cuts].slice(-40)
-    }
-    if (gesture.current === 'start') gesture.current = 'moving'
-    future.current = []
-    set(n)
+    place(Math.min(t, session.project.duration))
     if (removed) say(`Removed ${removed} linked ${removed === 1 ? 'item' : 'items'}.`)
     return true
   }
@@ -261,35 +258,22 @@ export default function App() {
   function history(undo: boolean) {
     if (playing && switches.length) {
       // Taking back switches that are not cuts yet. Redo makes them.
-      if (undo) future.current = [withCuts(p)]
+      if (undo) session.offer(withCuts(p))
       setSwitches([])
       stop()
       return
     }
-    const source = undo ? past : future,
-      dest = undo ? future : past
-    const next = source.current.pop()
-    if (!next) return
-    if (currentSequence(next).id !== currentSequence(p).id) {
-      gesture.current = 'idle'
-      setTool('Clip')
-    }
-    cursors.current.set(p, { time, ids })
-    dest.current.push(p)
-    const cursor = cursors.current.get(next)
-    seek(Math.min(cursor?.time ?? time, next.duration))
-    // Renaming is not an edit, so undo and redo keep the current name.
-    set({ ...next, name: p.name })
-    const chosen = cursor?.ids ?? []
+    const done = session.history(undo)
+    if (!done) return
+    const next = session.project, chosen = done.cursor?.ids ?? []
+    if (currentSequence(next).id !== currentSequence(p).id) setTool('Clip')
+    place(Math.min(done.cursor?.time ?? time, next.duration))
     setIds(chosen)
     showPanel(allItems(next).find((item) => item.id === chosen.at(-1)))
   }
-  function project(n: Project) {
-    n = opened(n)
-    seek(currentSequence(n).playhead)
-    past.current = []
-    future.current = []
-    set(n)
+  function project(n: Project, revision?: number) {
+    session.open(n, revision)
+    place(currentSequence(session.project).playhead)
     setIds([])
     setTool('Clip')
     setClipboard(null)
@@ -299,7 +283,6 @@ export default function App() {
         ? offlineMedia
         : '',
     )
-    init(true)
     open('')
     tab('preview')
   }
@@ -341,7 +324,8 @@ export default function App() {
     void run('Opening your studio…', async () => {
       try {
         const last = await latestDraft().catch(() => undefined)
-        project(last ? await restore(last.id) : await demo())
+        if (last) await openDraft(last.id)
+        else project(await demo())
       } catch (e) {
         project(newProject())
         say(
@@ -353,14 +337,18 @@ export default function App() {
     })
     void removeExpired().catch(() => {})
   }, [])
+  async function openDraft(id: string) {
+    const draft = await restore(id)
+    project(draft.project, draft.revision)
+  }
   const latestDraft = async () => (await projects()).find(({ original, deleted }) => !original && !deleted)
   /** After the open project was deleted. The dialog stays open. */
   async function leaveDeleted() {
     try {
-      const last = await latestDraft(), next = last ? await restore(last.id) : newProject()
+      const last = await latestDraft(), next = last ? await restore(last.id) : { project: newProject(), revision: 0 }
       // The list is read right after this, and has to find the new project.
-      if (!last) await saveProject(next)
-      project(next)
+      if (!last) await saveProject(next.project)
+      project(next.project, next.revision)
     } catch (e) {
       project(newProject())
       error(e)
@@ -372,45 +360,9 @@ export default function App() {
     const timer = setTimeout(() => say(''), 5200)
     return () => clearTimeout(timer)
   }, [msg])
-  useLayoutEffect(() => {
-    if (!ready) return
-    const rev = ++changed.current
-    status('Saving…')
-    saveProject(withSequenceTime(p, time)).then(
-      () => {
-        stored.current.add(p.id)
-        if (rev === changed.current) status('Saved locally')
-      },
-      (e) => {
-        if (rev === changed.current) status('Unsaved · check storage')
-        const full = e instanceof DOMException && e.name === 'QuotaExceededError'
-        if (full && p.upgradedFrom && !stored.current.has(p.id))
-          say(
-            'There is not enough free space to keep the original of this project. Your changes are not saved. Free some space, or save the project as a file.',
-          )
-      },
-    )
-  }, [p, ready])
+  useEffect(() => (playing ? undefined : session.savePlayhead()), [p, ready, time, playing])
   useEffect(() => {
-    if (!ready || playing || !p.otherSequences?.length) return
-    const timer = setTimeout(
-      () => void saveProject(withSequenceTime(p, time)).catch(() => status('Unsaved · check storage')),
-      350,
-    )
-    return () => clearTimeout(timer)
-  }, [p, ready, time, playing])
-  useEffect(() => {
-    if (!ready) return
-    const live = new Set([p, ...past.current, ...future.current].flatMap((x) => x.clips.map((c) => c.url)))
-    for (const url of retained.current)
-      if (url.startsWith('blob:') && !live.has(url)) URL.revokeObjectURL(url)
-    retained.current = live
-  }, [p, ready])
-  const retained = useRef(new Set<string>())
-  useEffect(() => {
-    const finish = () => {
-      gesture.current = 'idle'
-    }
+    const finish = () => session.endGesture()
     window.addEventListener('pointerup', finish, true)
     window.addEventListener('pointercancel', finish, true)
     window.addEventListener('keyup', finish)
@@ -654,7 +606,7 @@ export default function App() {
   function nudge(e: KeyboardEvent, frames: number) {
     if (!targets.length) return
     // While the key is held, only the first step goes into the history.
-    if (!e.repeat) gesture.current = 'start'
+    if (!e.repeat) session.startGesture()
     safe(() => editMain(nudgeItems(p, targets, frames / fps), time, targets) && setIds(targets))
   }
 
@@ -667,6 +619,8 @@ export default function App() {
       if (edit({ ...p, clips })) say('Source replaced throughout this edit. Shorter sources loop to fit.')
     })
   }
+  /** Marks go on the timeline without a stop of the playback. */
+  const mark = (n: Project) => safe(() => session.mark(p, n))
   function marker() {
     const markers = p.markers ?? [],
       near = markerNear(markers, time, fps)
@@ -676,20 +630,14 @@ export default function App() {
       markers:
         near === undefined ? [...markers, time].sort((a, b) => a - b) : markers.filter((t) => t !== near),
     }
-    if (playing) {
-      past.current = [...past.current.slice(-39), p]
-      future.current = []
-      set(next)
-    } else edit(next)
+    if (playing) mark(next)
+    else edit(next)
   }
   const some = targets.map((id) => items.get(id)!)
   const inCompounds = some.some((item) => isShot(item) && isCompound(p, item))
   const blocked = !some.length || some.some((item) => isLocked(p, item))
   const ownTrack = p.tracks.find(({ id }) => some.length && id === (some.at(-1)!.track ?? 'main'))
   const flip = (key: 'hidden' | 'muted' | 'locked') => () => edit(patchTrack(p, ownTrack!.id, { [key]: !ownTrack![key] }))
-  /** The project as it is now, for work that takes a while. */
-  const latest = useRef(p)
-  latest.current = p
   function freezeFrame() {
     const shot = videoUnder(p, primary && isShot(primary) ? primary : undefined, time)
     if (!shot) return say('Move the playhead over a video shot to freeze a frame.')
@@ -701,7 +649,7 @@ export default function App() {
       void run('Freezing the frame…', async () => {
         const picture = await readFrame(clip, sourceTime(clip, shot, time))
         const still = await loadMedia(new File([picture], freezeName(clip.name, time, fps), { type: 'image/png' }))
-        if (latest.current !== p) return URL.revokeObjectURL(still.url)
+        if (session.project !== p) return URL.revokeObjectURL(still.url)
         const { project, id } = freeze(p, shot, time, still)
         if (edit(project)) setIds([id])
       })
@@ -845,11 +793,8 @@ export default function App() {
     const beats = close
       ? p.beats.filter((b) => b !== close)
       : [...p.beats, { time, strength: 1, manual: true }].sort((a, b) => a.time - b.time)
-    if (playing) {
-      past.current = [...past.current.slice(-39), p]
-      future.current = []
-      set({ ...p, beats })
-    } else edit({ ...p, beats })
+    if (playing) mark({ ...p, beats })
+    else edit({ ...p, beats })
   }
   function generate() {
     if (mainLocked(p)) {
@@ -1038,9 +983,7 @@ export default function App() {
   })
   const guides = useGuides({
     p, edit, visible, playing, area: view.area, full: view.full,
-    startKeys: () => {
-      gesture.current = 'start'
-    },
+    startKeys: () => session.startGesture(),
   })
   const zoomKeys = [
     ['in', keyOf('zoomIn')],
@@ -1258,9 +1201,8 @@ export default function App() {
       className={'app mobile-' + mobile}
       data-layout={layout}
       onPointerDownCapture={(e) => {
-        gesture.current = (e.target as HTMLElement).closest('.visual-placement,input[type="range"]')
-          ? 'start'
-          : 'idle'
+        if ((e.target as HTMLElement).closest('.visual-placement,input[type="range"]')) session.startGesture()
+        else session.endGesture()
         keyboardFocus.current = false
       }}
       onDragOver={(e) => {
@@ -1322,10 +1264,10 @@ export default function App() {
           <FolderOpen size={16} />
           Projects
         </button>
-        <button title={hint('Undo', 'undo')} disabled={!past.current.length} onClick={() => history(true)}>
+        <button title={hint('Undo', 'undo')} disabled={!session.canUndo} onClick={() => history(true)}>
           <Undo2 />
         </button>
-        <button title={`Redo (${allKeysOf('redo')})`} disabled={!future.current.length} onClick={() => history(false)}>
+        <button title={`Redo (${allKeysOf('redo')})`} disabled={!session.canRedo} onClick={() => history(false)}>
           <Redo2 />
         </button>
         <i className="divider" />
@@ -1527,7 +1469,7 @@ export default function App() {
                     aria-label="Project name"
                     value={p.name}
                     maxLength={80}
-                    onChange={(e) => set({ ...p, name: e.target.value })}
+                    onChange={(e) => session.rename(e.target.value)}
                   />
                 </label>
                 <div className="filetools">
@@ -1614,7 +1556,7 @@ export default function App() {
                   drafts={recent}
                   current={p.id}
                   inFolder={draftFolder.connected}
-                  open={(id) => void run('Opening draft…', async () => project(await restore(id)))}
+                  open={(id) => void run('Opening draft…', () => openDraft(id))}
                   leave={leaveDeleted}
                   refresh={async () => list(await projects())}
                 />
