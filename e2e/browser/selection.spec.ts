@@ -1,6 +1,6 @@
 import type { Page } from '@playwright/test'
 import { layers, openProject, project, shot } from '../project'
-import { test, expect, type Draft, type Studio } from '../studio'
+import { test, expect, Studio, type Draft } from '../studio'
 
 const all = ['m1', 'm2', 'm3', 'o-low', 'o-late', 'o-top', 'First caption', 'Second caption', 'Upper caption', 'Low title', 'Top title', 's1', 's2', 's3']
 const picked = (page: Page) => page.locator('[data-item].selected').evaluateAll((items) => items.map((item) => (item as HTMLElement).dataset.item!).sort())
@@ -259,14 +259,9 @@ test('[SEL-09] every menu entry works with the keyboard alone', async ({ studio:
 
 test('[SEL-10] at 390 px the More menu offers every command, and a tap selects', async ({ browser, baseURL }, info) => {
   const context = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, baseURL, serviceWorkers: 'block' })
-  const { Studio } = await import('../studio')
   const s = new Studio(await context.newPage()), { page } = s
   await s.open()
-  await page.getByTitle('Projects and file options').tap()
-  const path = info.outputPath('layers.mattcut')
-  ;(await import('node:fs')).writeFileSync(path, layers())
-  await page.getByLabel('Open MattCut project').setInputFiles(path)
-  await expect(s.shots).toHaveCount(3)
+  await openProject(s, info, layers())
   await page.locator('.scroll').evaluate((el) => { el.scrollTop = 0 })
   await s.item('Top title').tap()
   await expectPicked(page, 'Top title')

@@ -22,6 +22,8 @@ export function CaptionTools({
   const dialog = useRef<HTMLDialogElement>(null)
   const [query, find] = useState(''),
     [replacement, replace] = useState('')
+  // The list can have 1,000 rows, so it exists only while the dialog is open.
+  const [opened, setOpened] = useState(false)
   const [marked, mark] = useState<string[]>([])
   const [message, say] = useState('')
   const [translated, setTranslated] = useState(false)
@@ -61,6 +63,7 @@ export function CaptionTools({
           replace('')
           mark(captions.map((c) => c.id))
           say('')
+          setOpened(true)
           dialog.current?.showModal()
         }}
       >
@@ -71,6 +74,7 @@ export function CaptionTools({
         className="modal batch"
         ref={dialog}
         onKeyDown={(e) => e.stopPropagation()}
+        onClose={() => setOpened(false)}
         aria-label="Manage captions"
       >
         <header>
@@ -146,7 +150,7 @@ export function CaptionTools({
           <button onClick={() => mark([])}>Clear</button>
         </div>
         <div className="batch-list">
-          {visible.map((c) => (
+          {opened && visible.map((c) => (
             <label key={c.id}>
               <input
                 type="checkbox"

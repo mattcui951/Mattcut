@@ -186,3 +186,8 @@
   color: var(--muted);
   font-size: 11px;
 }
+
+.title-list li {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 32px;
+}

@@ -1,4 +1,4 @@
-import { useId, useRef, useState } from 'react'
+import { memo, useDeferredValue, useId, useMemo, useRef, useState } from 'react'
 import { Captions, Download, Plus, Scissors, Trash2, Type, Upload } from 'lucide-react'
 import { clamp, uid, type Project } from './project'
 import {
@@ -77,6 +77,21 @@ function NumberField({
   )
 }
 
+/** One row of the list. Only the rows that changed are drawn again, because there can be 1,000 of them. */
+const CueRow = memo(function CueRow({ cue, active }: { cue: TextCue; active: boolean }) {
+  return (
+    <li>
+      <button type="button" aria-pressed={active} title={captionText(cue)} data-cue={cue.id}>
+        {cue.kind === 'caption' ? <Captions size={14} aria-label="Caption" /> : <Type size={14} aria-label="Title" />}
+        <span className="title-list-copy" dir="auto">
+          {captionText(cue).trim() || `Empty ${cue.kind}`}
+        </span>
+        <span className="title-list-time">{cue.start.toFixed(2)}s</span>
+      </button>
+    </li>
+  )
+})
+
 export function TitlePanel({ p, time, edit, activeId, select, seek, report }: Props) {
   const picker = useRef<HTMLInputElement>(null)
   const headingId = useId()
@@ -87,6 +102,9 @@ export function TitlePanel({ p, time, edit, activeId, select, seek, report }: Pr
   const templateId = templateSelection?.project === p.id ? templateSelection.id : 'standard'
   const templateStyle = captionTemplates[templateId].style
   const texts = p.texts ?? []
+  // With 1,000 rows the list takes a while, so it follows after everything else.
+  const listed = useDeferredValue(p.texts, [])
+  const ordered = useMemo(() => [...(listed ?? [])].sort((a, b) => a.start - b.start), [listed])
   const active = texts.find((cue) => cue.id === activeId)
   const style = active && titleStyle(active)
   const splitTime = milliseconds(time)
@@ -575,33 +593,20 @@ export function TitlePanel({ p, time, edit, activeId, select, seek, report }: Pr
       )}
 
       {!!texts.length && (
-        <ul className="title-list" aria-label="Titles and captions">
-          {texts
-            .slice()
-            .sort((a, b) => a.start - b.start)
-            .map((cue) => (
-              <li key={cue.id}>
-                <button
-                  type="button"
-                  aria-pressed={cue.id === activeId}
-                  title={captionText(cue)}
-                  onClick={() => {
-                    select(cue.id)
-                    seek(Math.min(cue.start, p.duration))
-                  }}
-                >
-                  {cue.kind === 'caption' ? (
-                    <Captions size={14} aria-label="Caption" />
-                  ) : (
-                    <Type size={14} aria-label="Title" />
-                  )}
-                  <span className="title-list-copy" dir="auto">
-                    {captionText(cue).trim() || `Empty ${cue.kind}`}
-                  </span>
-                  <span className="title-list-time">{cue.start.toFixed(2)}s</span>
-                </button>
-              </li>
-            ))}
+        <ul
+          className="title-list"
+          aria-label="Titles and captions"
+          onClick={(e) => {
+            const id = (e.target as HTMLElement).closest('button')?.dataset.cue
+            const cue = texts.find((cue) => cue.id === id)
+            if (!cue) return
+            select(cue.id)
+            seek(Math.min(cue.start, p.duration))
+          }}
+        >
+          {ordered.map((cue) => (
+            <CueRow key={cue.id} cue={cue} active={cue.id === activeId} />
+          ))}
         </ul>
       )}
     </section>

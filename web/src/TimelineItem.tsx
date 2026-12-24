@@ -19,10 +19,12 @@ type Props = {
   locked: boolean
   /** The next shot starts where this one ends, and both may be changed. */
   cut?: boolean
+  /** The same for the shot before. */
+  joined?: boolean
 }
 
 /** One item on any track. The timeline handles its pointer events, so that 1,000 items need no handlers of their own. */
-export const TimelineItem = memo(function TimelineItem({ item, main, clip, left, width, selected, current, faded, locked, cut }: Props) {
+export const TimelineItem = memo(function TimelineItem({ item, main, clip, left, width, selected, current, faded, locked, cut, joined }: Props) {
   const label = isText(item) ? captionText(item) : isAudio(item) ? item.name : (clip?.name ?? 'Overlay')
   const length = item.end - item.start
   const title = main ? label + ' · ' + seconds(length) + (locked ? ' · Locked' : '') : label + ' · ' + seconds(item.start) + (locked ? ' · Locked' : '')
@@ -49,6 +51,8 @@ export const TimelineItem = memo(function TimelineItem({ item, main, clip, left,
           </>
         )}
       </button>
+      {!locked && !joined && <div className="edge" data-edge="start" title="Drag to trim the start" />}
+      {!locked && !cut && <div className="edge" data-edge="end" title="Drag to trim the end" />}
       {cut && <div className="handle" title="Drag to adjust cut" />}
     </div>
   )

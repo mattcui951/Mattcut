@@ -28,6 +28,8 @@ export default defineConfig({
   projects: [
     { name: 'browser', testDir: './browser' },
     { name: 'desktop', testDir: './desktop', workers: 2 },
+    // Measures how long the page is busy, so it waits until nothing else uses the processor.
+    { name: 'timing', testDir: './timing', workers: 1, dependencies: ['browser', 'desktop'] },
   ],
   webServer: {
     command: process.env.E2E_PORT

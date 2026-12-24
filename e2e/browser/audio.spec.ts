@@ -147,7 +147,7 @@ test('[AUD-12] Split at playhead makes two adjoining clips', async ({ studio: s 
   await track(s)
   const split = s.page.locator('.audio-panel').getByRole('button', { name: 'Split at playhead' })
   await expect(split).toBeDisabled()
-  await s.lane('audio').click({ position: { x: 5, y: 5 } })
+  await s.lane('audio').click({ position: { x: 20, y: 5 } })
   await s.page.keyboard.press('ArrowRight')
   await s.edits((d) => d.audio.length, () => split.click(), 2)
   const [a, b] = (await s.draft()).audio

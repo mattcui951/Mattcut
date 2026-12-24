@@ -62,7 +62,8 @@ export const layers = (more: Draft = {}) => project({
 export async function openProject(s: Studio, info: TestInfo, data: Buffer, name = 'made.mattcut') {
   const path = info.outputPath(name)
   writeFileSync(path, data)
-  await s.click('Projects')
+  // On a phone this is the only way in.
+  await s.page.getByTitle('Projects and file options').click()
   await s.page.getByLabel('Open MattCut project').setInputFiles(path)
   await s.idle()
   await expect(s.dialog('Projects')).toHaveCount(0)

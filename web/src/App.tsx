@@ -33,14 +33,14 @@ import { ExportPanel } from './ExportPanel'
 import { LinkedMedia } from './LinkedMedia'
 import { Capture } from './Capture'
 import { useDraftFolder } from './DraftFolder'
-import { timed, arrange, assertEditable, patchShot, pasteShot, splitShot, stepLayer, trimSource } from './editing'
+import { timed, assertEditable, patchShot, pasteShot, splitShot, stepLayer, trimSource } from './editing'
 import { downloadBlob, newerVersion, packageProject, unpackProject } from './portable'
 import { Timeline } from './Timeline'
 import { adjacentMarker, markerNear } from './markers'
 import { Templates, Slots } from './TemplatePicker'
 import { templateSlots } from './templates'
 import { currentSequence, withSequenceTime, usesClipInOtherSequence } from './sequences'
-import { retimeVisualKeyframes } from './editing'
+import { nudgeItems, stepItems, swapShots } from './items'
 import { Inspector, Library } from './Panels'
 import {
   atTime,
@@ -81,9 +81,6 @@ function append(current: Project, clips: Media[]) {
     return s
   })
   return { ...current, segments: [...current.segments, ...added], duration: t }
-}
-function offset(clip: Media, t: number) {
-  return clip.kind === 'image' ? 0 : ((t % clip.duration) + clip.duration) % clip.duration
 }
 
 export default function App() {
@@ -295,7 +292,11 @@ export default function App() {
     }
     window.addEventListener('pointerup', finish, true)
     window.addEventListener('pointercancel', finish, true)
+    window.addEventListener('keyup', finish)
+    window.addEventListener('blur', finish)
     return () => {
+      window.removeEventListener('keyup', finish)
+      window.removeEventListener('blur', finish)
       window.removeEventListener('pointerup', finish, true)
       window.removeEventListener('pointercancel', finish, true)
     }
@@ -510,35 +511,24 @@ export default function App() {
       edit(stepLayer(p, selected, n))
       return
     }
-    const items = p.segments.slice()
-    const i = items.indexOf(selected),
-      other = items[i + n]
+    const i = p.segments.indexOf(selected),
+      other = p.segments[i + n]
     if (!other || other.locked) return
-    items[i] = other
-    items[i + n] = selected
     safe(() => {
       assertEditable(p)
-      const next = arrange(p, items)
+      const next = swapShots(p, Math.min(i, i + n))
       edit(next, next.segments[i + n].start)
     })
   }
-  function resize(i: number, t: number) {
-    const segs = p.segments.slice(),
-      a = segs[i],
-      b = segs[i + 1]
-    if (!a || !b || a.locked || b.locked || mainLocked(p)) return
-    segs[i] = { ...a, end: t, visualKeyframes: retimeVisualKeyframes(a, a.start, t) }
-    segs[i + 1] = {
-      ...b,
-      visualKeyframes: retimeVisualKeyframes(b, t, b.end),
-      start: t,
-      offset: offset(
-        p.clips.find((c) => c.id === b.clipId)!,
-        b.offset + (t - b.start) * (b.speed ?? 1),
-      ),
-    }
-    if (edit({ ...p, segments: segs }, t)) select(b.id)
+  /** Moves the selection by some frames. */
+  function nudge(e: KeyboardEvent, direction: 1 | -1) {
+    e.preventDefault()
+    if (!targets.length) return
+    // While the key is held, only the first step goes into the history.
+    if (!e.repeat) gesture.current = 'start'
+    safe(() => edit(nudgeItems(p, targets, (direction * (e.shiftKey ? (p.frameStep ?? 5) : 1)) / fps)) && setIds(targets))
   }
+
   function relink(id: string, file: File) {
     void run('Relinking media…', async () => {
       const source = await loadMedia(file)
@@ -702,6 +692,10 @@ export default function App() {
       }
       if (e.altKey && (k === 'arrowup' || k === 'arrowdown')) {
         e.preventDefault()
+        if (e.shiftKey) {
+          if (targets.length) safe(() => edit(stepItems(p, targets, k === 'arrowup' ? 1 : -1)) && setIds(targets))
+          return
+        }
         const target = adjacentMarker(
           (p.markers ?? []).filter((m) => m <= p.duration),
           time,
@@ -763,6 +757,7 @@ export default function App() {
           void play()
         }
       }
+      if (!e.altKey && (e.code === 'Comma' || e.code === 'Period')) nudge(e, e.code === 'Comma' ? -1 : 1)
       if (k === 'm' && !e.repeat) {
         if (e.shiftKey || !p.song) marker()
         else beat()
@@ -1084,7 +1079,6 @@ export default function App() {
           edit,
           move,
           beat,
-          resize,
           replace,
           openMenu,
         }}
