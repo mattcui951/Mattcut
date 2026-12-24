@@ -247,6 +247,17 @@ export function framePixel(path: string, time: number, x: number, y: number): RG
     '-vf', `format=rgb24,crop=2:2:${Math.round(width * x)}:${Math.round(height * y)}`, '-f', 'rawvideo', 'pipe:1'])
   return [raw[0], raw[1], raw[2]]
 }
+/** Every pixel of a video frame as red, green and blue bytes. */
+export function frameBytes(path: string, time: number) {
+  return execFileSync('ffmpeg', ['-v', 'error', '-ss', String(time), '-i', path, '-frames:v', '1',
+    '-vf', 'format=rgb24', '-f', 'rawvideo', 'pipe:1'], { maxBuffer: 64 * 1024 * 1024 })
+}
+/** Runs extra code at the start of the export worker, to remove or break something there. */
+export const patchWorker = (page: Page, code: string) =>
+  page.route('**/export-worker-*.js', async (route) => {
+    const response = await route.fetch()
+    await route.fulfill({ response, body: code + ';' + (await response.text()) })
+  })
 export const test = base.extend<{ studio: Studio }>({
   studio: async ({ page, baseURL }, use) => {
     const studio = new Studio(page)

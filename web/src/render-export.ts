@@ -15,7 +15,12 @@ import { defaultVideoBitrate, exportDimensions, type Resolution, type Scene } fr
 import type { ExportOptions } from './render'
 import { Compositor } from './compositor'
 import { Composition } from './render-composition'
-import { abortable, MediaReadError, OfflineMedia } from './render-media'
+import { abortable, ExportError, NeedsMainThread, OfflineMedia, type Readers } from './render-media'
+
+/** Decoded sound as plain arrays, so that it can be handed to a worker. */
+export type Sound = { sampleRate: number; length: number; channels: Float32Array[] }
+/** What differs between the export worker and the main thread. */
+export type Surroundings = { canvas: HTMLCanvasElement | OffscreenCanvas; readers: Readers }
 
 const FRAME_RATES = [24, 25, 30, 60]
 const AUDIO_RATE = 48_000
@@ -52,30 +57,28 @@ function renderPlan(composition: Composition, frameCount: number, fps: number) {
   return { videoTimes, lastSegmentFrame, lastClipFrame }
 }
 
-function audioSample(buffer: AudioBuffer, start: number, end: number): AudioSample {
+function audioSample({ channels, sampleRate }: Sound, start: number, end: number): AudioSample {
   const length = end - start
-  const data = new Float32Array(length * buffer.numberOfChannels)
-  for (let channel = 0; channel < buffer.numberOfChannels; channel++) {
-    data.set(buffer.getChannelData(channel).subarray(start, end), channel * length)
-  }
+  const data = new Float32Array(length * channels.length)
+  channels.forEach((channel, index) => data.set(channel.subarray(start, end), index * length))
   return new AudioSample({
     data,
     format: 'f32-planar',
-    numberOfChannels: buffer.numberOfChannels,
-    sampleRate: buffer.sampleRate,
-    timestamp: start / buffer.sampleRate,
+    numberOfChannels: channels.length,
+    sampleRate,
+    timestamp: start / sampleRate,
   })
 }
 
 async function encode(
   encoder: Encoder,
   compositor: Compositor,
-  canvas: HTMLCanvasElement,
+  { canvas, readers }: Surroundings,
   composition: Composition,
   frameCount: number,
   fps: number,
   plan: ReturnType<typeof renderPlan>,
-  track: AudioBuffer | null,
+  track: Sound | null,
   audioLength: number,
   videoQuality: Quality,
   onProgress: (fraction: number) => void,
@@ -83,7 +86,7 @@ async function encode(
 ) {
   const local = new AbortController()
   const active = AbortSignal.any([signal, local.signal])
-  const media = new OfflineMedia(plan.videoTimes, active)
+  const media = new OfflineMedia(plan.videoTimes, active, readers)
   const target = new BufferTarget()
   const output = new Output({ format: new encoder.format(), target })
   let videoBytes = 0
@@ -99,7 +102,7 @@ async function encode(
       ? new AudioSampleSource({
           codec: encoder.audio,
           quality: AUDIO_QUALITY,
-          transform: { numberOfChannels: Math.min(track.numberOfChannels, 2), sampleRate: AUDIO_RATE },
+          transform: { numberOfChannels: Math.min(track.channels.length, 2), sampleRate: AUDIO_RATE },
         })
       : null
   output.addVideoTrack(video, { frameRate: fps })
@@ -126,7 +129,12 @@ async function encode(
       const frame = composition.frame(time)
       const layers = [frame.current, frame.previous, ...frame.overlays]
       const [current, previous, ...overlays] = await Promise.all(layers.map((layer) => media.get(layer)))
-      compositor.paint(frame, current, previous, overlays)
+      try {
+        compositor.paint(frame, current, previous, overlays)
+      } catch (error) {
+        throw new ExportError(error instanceof Error ? error.message : String(error))
+      }
+      if (compositor.lost) throw new ExportError('The graphics card was reset during export. Try again.')
       await abortable(video.add(time, 1 / fps), active)
 
       for (const layer of layers) {
@@ -135,7 +143,7 @@ async function encode(
         if (plan.lastClipFrame.get(layer.clip.id) === index) media.releaseClip(layer.clip.id)
       }
       if (index % 5 === 0) onProgress(((index + 1) / frameCount) * 0.97)
-      if (index % 20 === 0) await new Promise<void>((resolve) => window.setTimeout(resolve, 0))
+      if (index % 20 === 0) await new Promise<void>((resolve) => setTimeout(resolve, 0))
     }
 
     video.close()
@@ -156,11 +164,12 @@ async function encode(
 
 export async function renderExport(
   scene: Scene,
-  audio: AudioBuffer | null,
+  audio: Sound | null,
   height: Resolution,
   onProgress: (fraction: number) => void,
   signal: AbortSignal,
-  { format = 'auto', bitrate = defaultVideoBitrate(height), onVideoBitrate }: ExportOptions = {},
+  { format = 'auto', bitrate = defaultVideoBitrate(height), onVideoBitrate }: ExportOptions,
+  surroundings: Surroundings,
 ): Promise<Blob> {
   signal.throwIfAborted()
   if (!Number.isInteger(bitrate) || bitrate < 100_000 || bitrate > 100_000_000)
@@ -175,11 +184,13 @@ export async function renderExport(
   }
 
   const { width, height: outputHeight } = exportDimensions(scene.ratio, height)
-  const canvas = document.createElement('canvas')
+  const { canvas } = surroundings
   canvas.width = width
   canvas.height = outputHeight
-  const compositor = new Compositor(canvas)
-  if (composition.backdrop) await abortable(composition.backdrop.ready, signal)
+  if (composition.backdrop) {
+    await abortable(composition.backdrop.ready, signal)
+    if (!composition.backdrop.picture && typeof document === 'undefined') throw new NeedsMainThread()
+  }
 
   const fps = scene.fps && FRAME_RATES.includes(scene.fps) ? scene.fps : 30
   const frameCount = Math.ceil(scene.duration * fps)
@@ -193,49 +204,63 @@ export async function renderExport(
     onProgress(value)
   }
 
+  let compositor: Compositor
+  try {
+    compositor = new Compositor(canvas)
+  } catch (error) {
+    // Some browsers offer WebGL 2 on the page only.
+    throw typeof document === 'undefined' ? new NeedsMainThread() : error
+  }
+
   onProgress(0)
   let encodeError: unknown
-  for (const encoder of PROFILES[format]) {
-    const canEncode = await abortable(
-      Promise.all([
-        canEncodeVideo(encoder.video, { width, height: outputHeight, quality: videoQuality, frameRate: fps }),
-        audio && audioLength > 0
-          ? canEncodeAudio(encoder.audio, {
-              numberOfChannels: Math.min(audio.numberOfChannels, 2),
-              sampleRate: AUDIO_RATE,
-              quality: AUDIO_QUALITY,
-            })
-          : Promise.resolve(true),
-      ])
-        .then((supported) => supported.every(Boolean))
-        .catch(() => false),
-      signal,
-    )
-    if (!canEncode) continue
-
-    try {
-      const result = await encode(
-        encoder,
-        compositor,
-        canvas,
-        composition,
-        frameCount,
-        fps,
-        plan,
-        audio,
-        audioLength,
-        videoQuality,
-        report,
+  try {
+    for (const encoder of PROFILES[format]) {
+      const canEncode = await abortable(
+        Promise.all([
+          canEncodeVideo(encoder.video, { width, height: outputHeight, quality: videoQuality, frameRate: fps }),
+          audio && audioLength > 0
+            ? canEncodeAudio(encoder.audio, {
+                numberOfChannels: Math.min(audio.channels.length, 2),
+                sampleRate: AUDIO_RATE,
+                quality: AUDIO_QUALITY,
+              })
+            : Promise.resolve(true),
+        ])
+          .then((supported) => supported.every(Boolean))
+          .catch(() => false),
         signal,
       )
-      onVideoBitrate?.(result.videoBitrate)
-      report(1)
-      return result.blob
-    } catch (error) {
-      signal.throwIfAborted()
-      if (error instanceof MediaReadError) throw error
-      encodeError = error
+      if (!canEncode) continue
+
+      try {
+        const result = await encode(
+          encoder,
+          compositor,
+          surroundings,
+          composition,
+          frameCount,
+          fps,
+          plan,
+          audio,
+          audioLength,
+          videoQuality,
+          report,
+          signal,
+        )
+        onVideoBitrate?.(result.videoBitrate)
+        report(1)
+        return result.blob
+      } catch (error) {
+        signal.throwIfAborted()
+        if (error instanceof ExportError) throw error
+        encodeError = error
+      }
     }
+  } finally {
+    compositor.dispose()
+    // Browsers keep few graphics contexts. Give this one back now instead of at the next cleanup.
+    canvas.getContext('webgl2')?.getExtension('WEBGL_lose_context')?.loseContext()
   }
 
   const detail = encodeError instanceof Error ? ` ${encodeError.message}` : ''

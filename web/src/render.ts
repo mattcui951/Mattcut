@@ -1,4 +1,5 @@
 import { Compositor } from './compositor'
+import { exportInWorker, exportScene } from './export-client'
 import { exportDimensions, type Clip, type Resolution, type Scene } from './model'
 import {
   Composition,
@@ -25,8 +26,24 @@ export async function exportVideo(
   signal: AbortSignal,
   options?: ExportOptions,
 ): Promise<Blob> {
-  const { renderExport } = await import('./render-export')
-  return renderExport(scene, audio, height, onProgress, signal, options)
+  signal.throwIfAborted()
+  const plain = exportScene(scene)
+  const length = audio ? Math.min(audio.length, Math.round(scene.duration * audio.sampleRate)) : 0
+  const channels = (buffer: AudioBuffer) =>
+    Array.from({ length: buffer.numberOfChannels }, (_, index) => buffer.getChannelData(index).subarray(0, length))
+  const sound = audio && { sampleRate: audio.sampleRate, length, channels: channels(audio) }
+  // The worker gets its own copy of the sound, because sending it away empties the original.
+  const copy = sound && { ...sound, channels: sound.channels.map((channel) => channel.slice()) }
+  const blob = await exportInWorker(plain, copy, height, onProgress, signal, options)
+  if (blob) return blob
+  const [{ renderExport }, { elementReaders }] = await Promise.all([
+    import('./render-export'),
+    import('./media-elements'),
+  ])
+  return renderExport(plain, sound, height, onProgress, signal, options ?? {}, {
+    canvas: document.createElement('canvas'),
+    readers: elementReaders,
+  })
 }
 
 export const previewQualities = { auto: 'Automatic', full: 'Full', half: 'Half', quarter: 'Quarter' }

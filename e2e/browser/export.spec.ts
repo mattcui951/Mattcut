@@ -1,5 +1,5 @@
 import { readFileSync, statSync } from 'node:fs'
-import { test, expect, framePixel, probe, type Studio } from '../studio'
+import { test, expect, framePixel, patchWorker, probe, type Studio } from '../studio'
 
 const panel = (s: Studio) => s.dialog('Export video')
 async function render(s: Studio) {
@@ -51,12 +51,13 @@ for (const fps of [24, 25, 60])
 
 test('[EXP-06][EXP-07] Quality and custom bitrate set the encoder target', async ({ studio: s, page }) => {
   await page.addInitScript(() => {
-    const configure = VideoEncoder.prototype.configure
-    VideoEncoder.prototype.configure = function (config) {
-      ;((window as unknown as { rates: (number | undefined)[] }).rates ??= []).push(config.bitrate)
-      return configure.call(this, config)
-    }
+    new BroadcastChannel('rates').onmessage = ({ data }) => (window as unknown as { rates: number[] }).rates.push(data)
   })
+  await patchWorker(page, `const configure = VideoEncoder.prototype.configure
+    VideoEncoder.prototype.configure = function (config) {
+      new BroadcastChannel('rates').postMessage(config.bitrate)
+      return configure.call(this, config)
+    }`)
   await s.start('clip.mp4')
   await s.click('Export')
   const encoded = async () => {
@@ -69,11 +70,11 @@ test('[EXP-06][EXP-07] Quality and custom bitrate set the encoder target', async
     return rates.at(-1)
   }
   for (const [quality, rate] of [['auto', 4000], ['small', 2000], ['high', 6000]] as const) {
-    await page.getByLabel('Quality').selectOption(quality)
+    await panel(s).getByLabel('Quality').selectOption(quality)
     await expect(panel(s)).toContainText(`Video target ${rate} kbps`)
     expect(await encoded()).toBe(rate * 1000)
   }
-  await page.getByLabel('Quality').selectOption('custom')
+  await panel(s).getByLabel('Quality').selectOption('custom')
   const bitrate = page.getByLabel('Video bitrate (kbps)')
   await expect(bitrate).toHaveValue('4000')
   for (const invalid of ['99', '100001', '250.5', '']) {

@@ -7,12 +7,24 @@ import {
   type WrappedCanvas,
 } from 'mediabunny'
 import type { Clip } from './model'
-import { disposeVideo, loopTime, videoElement, type Layer, type Picture } from './render-composition'
+import { loopTime, type Layer, type Picture } from './render-composition'
 
-type ReadVideo = { frame: (time: number) => Promise<Picture>; dispose: () => void }
+export type ReadVideo = { frame: (time: number) => Promise<Picture>; dispose: () => void }
+export type ReadImage = { picture: Picture; close: () => void }
+/** How to read images, and videos that Mediabunny cannot decode. The page and the worker each have their own way. */
+export type Readers = {
+  image: (clip: Clip, signal: AbortSignal) => Promise<ReadImage>
+  video: (clip: Clip, signal: AbortSignal) => ReadVideo
+}
 type VideoTrack = { track: InputVideoTrack; firstTimestamp: number }
 
-export class MediaReadError extends Error {
+/** Ends the export with its message. Another encoder would not help. */
+export class ExportError extends Error {}
+
+/** The worker cannot read a source or draw. The page starts the export again on the main thread. */
+export class NeedsMainThread extends ExportError {}
+
+export class MediaReadError extends ExportError {
   constructor(clip: Clip, cause: unknown) {
     super(`Could not read “${clip.name}”. Try reimporting it as an MP4, WebM, JPEG, or PNG.`, { cause })
   }
@@ -34,76 +46,15 @@ export async function abortable<T>(promise: Promise<T>, signal: AbortSignal): Pr
   }
 }
 
-function readImage(clip: Clip, signal: AbortSignal): Promise<HTMLImageElement> {
-  const image = new Image()
-  image.crossOrigin = 'anonymous'
-  image.decoding = 'async'
-  image.src = clip.url
-  return abortable(image.decode(), signal).then(
-    () => image,
-    (error) => {
-      image.removeAttribute('src')
-      throw error
-    },
-  )
-}
-
-function waitForVideo(video: HTMLVideoElement, ready: () => boolean, signal: AbortSignal): Promise<void> {
-  if (video.error) return Promise.reject(new Error(video.error.message))
-  if (ready()) return Promise.resolve()
-  return new Promise<void>((resolve, reject) => {
-    const events = ['loadedmetadata', 'loadeddata', 'canplay', 'seeked']
-    const finish = (error?: unknown) => {
-      window.clearTimeout(timeout)
-      for (const event of events) video.removeEventListener(event, onReady)
-      video.removeEventListener('error', onError)
-      signal.removeEventListener('abort', onAbort)
-      if (error === undefined) resolve()
-      else reject(error)
-    }
-    const onReady = () => {
-      if (ready()) finish()
-    }
-    const onError = () => finish(new Error(video.error?.message || 'Video could not be decoded.'))
-    const onAbort = () => finish(signal.reason)
-    const timeout = window.setTimeout(
-      () => finish(new Error('Timed out while seeking the source video.')),
-      12_000,
-    )
-    for (const event of events) video.addEventListener(event, onReady)
-    video.addEventListener('error', onError, { once: true })
-    if (signal.aborted) onAbort()
-    else signal.addEventListener('abort', onAbort, { once: true })
-  })
-}
-
-function nativeVideo(clip: Clip, signal: AbortSignal): ReadVideo {
-  const video = videoElement()
-  video.src = clip.url
-  return {
-    async frame(time) {
-      await waitForVideo(video, () => video.readyState >= HTMLMediaElement.HAVE_METADATA, signal)
-      const target = loopTime(time, video.duration)
-      if (Math.abs(video.currentTime - target) > 0.0001) video.currentTime = target
-      await waitForVideo(
-        video,
-        () => !video.seeking && video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA,
-        signal,
-      )
-      return video
-    },
-    dispose: () => disposeVideo(video),
-  }
-}
-
 export class OfflineMedia {
-  private readonly images = new Map<string, Promise<HTMLImageElement>>()
+  private readonly images = new Map<string, Promise<ReadImage>>()
   private readonly inputs = new Map<string, { input: Input; info: Promise<VideoTrack | null> }>()
   private readonly videos = new Map<string, ReadVideo>()
 
   constructor(
     private readonly videoTimes: Map<string, number[]>,
     private readonly signal: AbortSignal,
+    private readonly readers: Readers,
   ) {}
 
   private track(clip: Clip): Promise<VideoTrack | null> {
@@ -111,7 +62,7 @@ export class OfflineMedia {
     if (existing) return existing.info
     const input = new Input({
       formats: ALL_FORMATS,
-      source: new UrlSource(new URL(clip.url, document.baseURI), {
+      source: new UrlSource(clip.url, {
         maxCacheSize: 4 * 1024 * 1024,
         getRetryDelay: (retries) => (retries < 1 ? 0.1 : null),
       }),
@@ -119,6 +70,13 @@ export class OfflineMedia {
     const info = (async () => {
       const track = await input.getPrimaryVideoTrack()
       if (!track || !(await track.canDecode())) return null
+      // Small videos often carry no colour details. Browsers then play those below 720 lines as Rec. 601 while
+      // Mediabunny assumes Rec. 709, and the export would not match the preview.
+      const config = await track.getDecoderConfig()
+      if (config && config.colorSpace?.matrix == null && (await track.getCodedHeight()) < 720) {
+        const sd = 'smpte170m'
+        config.colorSpace = Object.assign(config.colorSpace ?? {}, { matrix: sd, primaries: sd, transfer: sd, fullRange: false } as const)
+      }
       return { track, firstTimestamp: await track.getFirstTimestamp() }
     })().catch(() => null)
     this.inputs.set(clip.id, { input, info })
@@ -154,7 +112,7 @@ export class OfflineMedia {
           void frames.return().catch(() => undefined)
           frames = undefined
         }
-        fallback ??= nativeVideo(clip, this.signal)
+        fallback ??= this.readers.video(clip, this.signal)
         return fallback.frame(time)
       },
       dispose: () => {
@@ -174,12 +132,13 @@ export class OfflineMedia {
       if (clip.kind === 'video') return await this.video(layer).frame(layer.time)
       let image = this.images.get(clip.id)
       if (!image) {
-        image = readImage(clip, this.signal)
+        image = this.readers.image(clip, this.signal)
         this.images.set(clip.id, image)
       }
-      return await image
+      return (await image).picture
     } catch (error) {
       this.signal.throwIfAborted()
+      if (error instanceof NeedsMainThread) throw error
       throw new MediaReadError(clip, error)
     }
   }
@@ -193,7 +152,7 @@ export class OfflineMedia {
     this.inputs.get(clipId)?.input.dispose()
     this.inputs.delete(clipId)
     void this.images.get(clipId)?.then(
-      (image) => image.removeAttribute('src'),
+      (image) => image.close(),
       () => undefined,
     )
     this.images.delete(clipId)

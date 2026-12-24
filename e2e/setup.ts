@@ -6,7 +6,7 @@ import { fixtures, results } from './paths'
 const ffmpeg = (...args: string[]) => execFileSync('ffmpeg', ['-v', 'error', '-y', ...args], { cwd: fixtures })
 
 // Change this name when the fixtures change, so that they are made again.
-const done = 'done-2'
+const done = 'done-3'
 
 // A 3 second clip with sound: red left half, blue right half and a white bar that moves with time.
 const clip = [
@@ -28,6 +28,11 @@ export default function setup() {
 
   ffmpeg(...clip, 'clip.mp4')
   ffmpeg(...clip, '测试 视频 clip.mp4')
+  // Ten seconds in full HD, for tests that need an export to last.
+  ffmpeg('-f', 'lavfi', '-i', 'testsrc2=s=1920x1080:r=30:d=10', '-f', 'lavfi', '-i', 'sine=frequency=440:duration=10:sample_rate=48000',
+    '-c:v', 'libx264', '-preset', 'veryfast', '-pix_fmt', 'yuv420p', '-c:a', 'aac', 'long.mp4')
+  writeFileSync(join(fixtures, 'drawing.svg'),
+    '<svg xmlns="http://www.w3.org/2000/svg" width="640" height="360"><rect width="640" height="360" fill="#20c040"/></svg>')
   // Recorded sideways with rotation metadata, as phones do. Shown upright, red is at the top and blue at the bottom.
   ffmpeg('-display_rotation', '-90', '-i', 'clip.mp4', '-c', 'copy', 'phone.mp4')
   ffmpeg('-f', 'lavfi', '-i', 'color=green:s=640x360:r=30:d=3', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', 'silent.mp4')

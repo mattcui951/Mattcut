@@ -24,7 +24,7 @@ export type Frame = {
   flash: number
   background: string
   canvasFill?: CanvasFillSettings
-  backgroundPicture?: HTMLImageElement
+  backgroundPicture?: Picture
   texts: NonNullable<Scene['texts']>
   time: number
 }
@@ -135,13 +135,29 @@ function beatPulse(beat: Beat | undefined, time: number, attack: number, release
 }
 
 class BackdropImage {
-  readonly image = new Image()
+  picture?: Picture
   readonly ready: Promise<void>
 
   constructor(readonly src: string) {
-    this.image.src = src
-    this.ready = this.image.decode().catch(() => undefined)
+    this.ready = readBackdrop(src).then(
+      (picture) => {
+        this.picture = picture
+      },
+      () => undefined,
+    )
   }
+}
+
+async function readBackdrop(src: string): Promise<Picture> {
+  if (typeof Image === 'undefined') {
+    // Workers have no image elements, and the desktop app does not allow fetching data addresses.
+    const bytes = Uint8Array.from(atob(src.slice(src.indexOf(',') + 1)), (char) => char.charCodeAt(0))
+    return createImageBitmap(new Blob([bytes]), { premultiplyAlpha: 'premultiply' })
+  }
+  const image = new Image()
+  image.src = src
+  await image.decode()
+  return image
 }
 
 export class Composition {
@@ -220,8 +236,7 @@ export class Composition {
       flash,
       background: this.scene.background || BACKGROUND,
       canvasFill: this.scene.canvasFill,
-      backgroundPicture:
-        this.backdrop?.image.complete && this.backdrop.image.naturalWidth ? this.backdrop.image : undefined,
+      backgroundPicture: this.backdrop?.picture,
       texts: this.scene.texts ?? [],
       time,
     }
