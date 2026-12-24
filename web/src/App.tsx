@@ -8,6 +8,7 @@ import {
   Download,
   Expand,
   FolderOpen,
+  Grid2x2,
   HardDrive,
   LoaderCircle,
   Pause,
@@ -34,6 +35,8 @@ import { LinkedMedia } from './LinkedMedia'
 import { Capture } from './Capture'
 import { useDraftFolder } from './DraftFolder'
 import { followMain, timed, assertEditable, patchShot, stepLayer } from './editing'
+import { AngleGrid } from './AngleGrid'
+import { angleList, applySwitches, hasMulticam, multicamAt, setAngle, type Switch } from './angles'
 import { anglesOf, breakApart, canMulticam, followCompound, footage, isCompound, leaveCompound, makeCompound, makeMulticam, openCompound, opened, openToDo } from './compounds'
 import { copyItems, duplicateItems, pasteAttributes, pasteItems, sharedGroups, type AttributeGroup, type Copied } from './clipboard'
 import { AttributesDialog } from './AttributesDialog'
@@ -47,8 +50,8 @@ import { Timeline } from './Timeline'
 import { adjacentMarker, markerNear } from './markers'
 import { Templates, Slots } from './TemplatePicker'
 import { templateSlots } from './templates'
-import { currentSequence, withSequenceTime, usesClipInOtherSequence } from './sequences'
-import { canSplit, nudgeItems, splitItems, stepItems, swapShots, trimTo, underPlayhead } from './items'
+import { currentSequence, switchSequence, withSequenceTime, usesClipInOtherSequence } from './sequences'
+import { canSplit, nudgeItems, splitItem, splitItems, stepItems, swapShots, trimTo, underPlayhead } from './items'
 import type { Trim } from './TrimButtons'
 import type { EditMain } from './dragging'
 import { Inspector, Library } from './Panels'
@@ -93,7 +96,7 @@ import { ImportProblems } from './ImportProblems'
 import { importMedia, whyNot } from './import-problems'
 import { ProjectList } from './ProjectList'
 import { canHide, canMute } from './TrackLabel'
-import { isLocked, mainLocked, patchTrack, protect, settle } from './tracks'
+import { isLocked, mainLocked, patchTrack, protect, settle, tolerance } from './tracks'
 import { previewDimensions, previewQualities, type PreviewQuality } from './render'
 
 import { exportDimensions, resolutions, type Resolution, type Segment } from './model'
@@ -146,7 +149,14 @@ export default function App() {
   const [quality, setQuality] = useStoredChoice<PreviewQuality>('mattcut-preview-quality', previewQualities, 'auto')
   const [scrubSound, setScrubSound] = useStoredChoice<'on' | 'off'>('mattcut-scrub-sound', { on: '', off: '' }, 'off')
   const output = useOutputDevice((message) => say(message))
-  const { canvas, play, reverse, stop, seek, scrub, peek, time, playing, mute, toggleMute, problem } = usePlayer(p, quality, output, error)
+  const [angleView, setAngleView] = useStoredChoice<'on' | 'off'>('mattcut-angles', { on: '', off: '' }, 'off')
+  /** Switches of the angle during playback. They become cuts when it stops. */
+  const [switches, setSwitches] = useState<Switch[]>([])
+  /** The project as it plays. The angle of a switch goes on until the next one. */
+  const live = useMemo(() => (switches.length ? applySwitches(p, switches, Infinity) : p), [p, switches])
+  const { canvas, showAngles, backward, play, reverse, stop, seek, scrub, peek, time, playing, mute, toggleMute, problem } = usePlayer(live, quality, output, error)
+  const played = useRef(0)
+  if (playing) played.current = time
   const items = useMemo(() => new Map(allItems(p).map((item) => [item.id, item])), [p.segments, p.overlays, p.texts, p.audio])
   const view = usePreviewZoom(p.id)
   const chosen = useMemo(() => ids.filter((id) => items.has(id)), [ids, items])
@@ -159,6 +169,10 @@ export default function App() {
   const selectedClip = p.clips.find((c) => c.id === selected?.clipId)
   const visible = !!(p.segments.length || p.overlays?.length || p.texts?.length)
   const fps = p.fps ?? 30
+  const withCuts = (project: Project) => (switches.length ? applySwitches(project, switches, Math.round(played.current * fps) / fps) : project)
+  const multicam = useMemo(() => hasMulticam(p), [p])
+  const shownAngles = angleView === 'on' ? multicamAt(live, selected, time) : undefined
+  const cameras = useMemo(() => (shownAngles ? angleList(p, shownAngles) : []), [p, shownAngles?.clipId])
   function safe(fn: () => void) {
     try {
       fn()
@@ -214,9 +228,16 @@ export default function App() {
     }
     n = timed(n)
     seek(Math.min(t, n.duration))
+    // An edit during playback ends it. The switches until then are a step of their own.
+    const cuts = playing && switches.length ? [withCuts(p)] : []
+    if (cuts.length) {
+      const { activeSequence } = n, own = currentSequence(p).id
+      n = own === currentSequence(n).id ? withCuts(n) : { ...switchSequence(withCuts(switchSequence(n, own, t)), currentSequence(n).id, time), activeSequence }
+      setSwitches([])
+    }
     if (gesture.current !== 'moving') {
       cursors.current.set(p, { time, ids })
-      past.current = [...past.current.slice(-39), p]
+      past.current = [...past.current, p, ...cuts].slice(-40)
     }
     if (gesture.current === 'start') gesture.current = 'moving'
     future.current = []
@@ -229,6 +250,13 @@ export default function App() {
     return edit(project, t, removed)
   }
   function history(undo: boolean) {
+    if (playing && switches.length) {
+      // Taking back switches that are not cuts yet. Redo makes them.
+      if (undo) future.current = [withCuts(p)]
+      setSwitches([])
+      stop()
+      return
+    }
     const source = undo ? past : future,
       dest = undo ? future : past
     const next = source.current.pop()
@@ -279,6 +307,26 @@ export default function App() {
     } finally {
       wait('')
     }
+  }
+  useEffect(() => {
+    if (playing || !switches.length) return
+    setSwitches([])
+    edit(withCuts(p))
+  }, [playing])
+  function chooseAngle(angle: string | undefined, cut = false) {
+    const shot = shownAngles
+    if (!shot || !angle) return
+    safe(() => {
+      if (playing && !backward) {
+        const at = Math.max(shot.start, Math.round(time * fps) / fps), { clipId, track } = shot
+        const next = [...switches.filter((one) => one.time < at), { time: at, clipId, track, angle }]
+        protect(p, applySwitches(p, next, Infinity))
+        setSwitches(next)
+      } else if (shot.angle !== angle) {
+        const { project, right } = cut && time > shot.start + tolerance ? splitItem(p, shot, time) : { project: p, right: shot }
+        edit(setAngle(project, right, angle))
+      }
+    })
   }
   useEffect(() => {
     void run('Opening your studio…', async () => {
@@ -810,7 +858,7 @@ export default function App() {
   async function saveCopy() {
     await run('Packaging media…', async () =>
       downloadBlob(
-        await packageProject(withSequenceTime(p, time)),
+        await packageProject(withSequenceTime(withCuts(p), time)),
         (p.name.trim() || 'MattCut') + '.mattcut',
       ),
     )
@@ -908,6 +956,10 @@ export default function App() {
     ungroup: () => commands.ungroup.run(),
     makeCompound: () => perform(commands.makeCompound),
     makeMulticam: () => perform(commands.makeMulticam),
+    angles: () => multicam && setAngleView(angleView === 'on' ? 'off' : 'on'),
+    ...(Object.fromEntries(Array.from({ length: 9 }, (_, i) => [
+      [`angle${i + 1}`, () => chooseAngle(cameras[i]?.id)], [`cutAngle${i + 1}`, () => chooseAngle(cameras[i]?.id, true)],
+    ]).flat()) as Record<`${'angle' | 'cutAngle'}${1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9}`, () => void>),
     openCompound: () => perform(commands.openCompound),
     breakApart: () => perform(commands.breakApart),
     nudgeBack: (e) => nudge(e, -1),
@@ -940,11 +992,17 @@ export default function App() {
       if (e.key === 'Tab') keyboardFocus.current = true
       if (e.key === 'Escape') {
         setBlade(false)
+        if (switches.length) {
+          setSwitches([])
+          stop()
+        }
         close()
         return
       }
       if (modal || busy || typing(e.target) || e.key === 'Tab') return
-      const id = commandAt(e, currentShortcuts())
+      let id = commandAt(e, currentShortcuts())
+      // Without the angles a digit key keeps what it types, which is not a digit on every keyboard.
+      if (id && /^(cutA|a)ngle\d$/.test(id) && !shownAngles) id = commandAt(e, currentShortcuts(), undefined, false)
       if (!id || (id === 'itemMenu' && (e.target as HTMLElement).closest('.flag'))) return
       // Enter opens the compound shot that has the focus. Elsewhere it presses the button.
       if (id === 'openCompound' && e.key === 'Enter' && (!single || (e.target as HTMLElement).closest<HTMLElement>('[data-item]')?.dataset.item !== single.id)) return
@@ -1016,56 +1074,71 @@ export default function App() {
             <option key={r}>{r}</option>
           ))}
         </select>
-        {guides.control}
-      </header>
-      <div className="preview" data-rulers={guides.rulers ? '' : undefined}>
-        {guides.rulers}
-        <div
-          className="preview-area"
-          ref={view.area}
-          {...view.handlers}
-          {...(view.zoom > 1 && { role: 'region', 'aria-label': 'Enlarged preview', tabIndex: 0 })}
-          hidden={!visible || !!problem}
-        >
-          <div className="preview-stage">
-            <div
-              className="frame"
-              style={{ '--zoom': view.zoom, '--ratio': rw / rh } as CSSProperties}
-            >
-              <canvas
-                ref={canvas}
-                width={width}
-                height={height}
-                onClick={() => void play()}
-                aria-label="Video preview"
-                style={{ aspectRatio: rw + '/' + rh }}
-                hidden={!visible}
-              />
-              {guides.lines}
-              {tool === 'Clip' &&
-                !playing &&
-                selected &&
-                !selected.locked &&
-                (isLayer || !mainLocked(p)) &&
-                time >= selected.start &&
-                time < selected.end && (
-                  <Placement segment={selected} time={time} clip={selectedClip} onChange={change} />
-                )}
-            </div>
-          </div>
-        </div>
-        {problem && (
-          <p className="preview-problem" role="alert">
-            {problem}
-          </p>
-        )}
-        {!visible && (
-          <button className="none" onClick={upload}>
-            <FileVideo size={32} />
-            <b>Add footage to your edit</b>
-            <span>Choose local files</span>
+        {multicam && (
+          <button
+            type="button"
+            title={hint('Angles', 'angles')}
+            aria-label="Angles"
+            aria-pressed={angleView === 'on'}
+            className={angleView === 'on' ? 'lit' : ''}
+            onClick={() => setAngleView(angleView === 'on' ? 'off' : 'on')}
+          >
+            <Grid2x2 />
           </button>
         )}
+        {guides.control}
+      </header>
+      <div className="preview" data-rulers={guides.rulers ? '' : undefined} data-angles={shownAngles ? '' : undefined}>
+        {shownAngles && <AngleGrid shot={shownAngles} angles={cameras} ratio={p.ratio} draw={showAngles} choose={chooseAngle} />}
+        <div className="program">
+          {guides.rulers}
+          <div
+            className="preview-area"
+            ref={view.area}
+            {...view.handlers}
+            {...(view.zoom > 1 && { role: 'region', 'aria-label': 'Enlarged preview', tabIndex: 0 })}
+            hidden={!visible || !!problem}
+          >
+            <div className="preview-stage">
+              <div
+                className="frame"
+                style={{ '--zoom': view.zoom, '--ratio': rw / rh } as CSSProperties}
+              >
+                <canvas
+                  ref={canvas}
+                  width={width}
+                  height={height}
+                  onClick={() => void play()}
+                  aria-label="Video preview"
+                  style={{ aspectRatio: rw + '/' + rh }}
+                  hidden={!visible}
+                />
+                {guides.lines}
+                {tool === 'Clip' &&
+                  !playing &&
+                  selected &&
+                  !selected.locked &&
+                  (isLayer || !mainLocked(p)) &&
+                  time >= selected.start &&
+                  time < selected.end && (
+                    <Placement segment={selected} time={time} clip={selectedClip} onChange={change} />
+                  )}
+              </div>
+            </div>
+          </div>
+          {problem && (
+            <p className="preview-problem" role="alert">
+              {problem}
+            </p>
+          )}
+          {!visible && (
+            <button className="none" onClick={upload}>
+              <FileVideo size={32} />
+              <b>Add footage to your edit</b>
+              <span>Choose local files</span>
+            </button>
+          )}
+        </div>
       </div>
       <div className="transport">
         <div className="mono times">
@@ -1325,6 +1398,7 @@ export default function App() {
           openMenu,
           leave,
           openCompound: openShot,
+          switches,
         }}
         split={commands.split}
         {...{ blade, setBlade, cut, peek, hear, layout }}

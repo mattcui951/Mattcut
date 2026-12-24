@@ -25,6 +25,16 @@ test('with Alt, and for comma and period, the place of the key counts', () => {
   assert.equal(at(press(':', 'Period', { shiftKey: true })), 'nudgeOnFar')
   assert.equal(pressedKey(press('Dead', 'BracketLeft', { altKey: true }), true), 'alt+[')
 })
+test('digits count by their place on the keyboard, and what they type still works where no digit is used', () => {
+  assert.equal(at(press('1', 'Digit1')), 'angle1')
+  assert.equal(at(press('!', 'Digit1', { shiftKey: true })), 'cutAngle1')
+  // A French keyboard types & for 1, and - for 6.
+  assert.equal(at(press('&', 'Digit1')), 'angle1')
+  assert.equal(at(press('à', 'Digit0')), 'zoomFit')
+  assert.equal(commandAt(press('-', 'Digit6'), keysOf({}), false, false), 'zoomOut')
+  assert.equal(at(press('-', 'Digit6'), { angle6: '' }), 'zoomOut')
+  assert.equal(at(press('!', 'Digit1', { shiftKey: true }), { cutAngle1: '', split: 'shift+!' }), 'split')
+})
 test('Command works like Ctrl, and only redo and the ends tell them apart', () => {
   for (const mac of [false, true])
     for (const held of [{ ctrlKey: true }, { metaKey: true }]) assert.equal(at(press('g', 'KeyG', held), {}, mac), 'group')

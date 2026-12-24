@@ -22,6 +22,7 @@ import {
 } from 'lucide-react'
 import { atTime, clamp, clock, seconds, type Project } from './project'
 import type { Segment } from './model'
+import type { Switch } from './angles'
 import { thumbOf } from './compounds'
 import { Sequences } from './SequenceSwitcher'
 import { MarkerMenu, type MarkerMenuHandle } from './MarkerMenu'
@@ -86,6 +87,8 @@ type Props = {
   replace: (target: string, id: string) => void
   openCompound: (shot: Segment) => void
   leave: () => void
+  /** Switches of the angle during playback, before they become cuts. */
+  switches: Switch[]
 }
 export function Timeline({
   report,
@@ -117,6 +120,7 @@ export function Timeline({
   replace,
   openCompound,
   leave,
+  switches,
 }: Props) {
   const [zoom, setZoom] = useState(1),
     [snap, setSnap] = useState(true)
@@ -622,6 +626,9 @@ export function Timeline({
                       />
                     )
                   })}
+                  {switches.filter((one) => (one.track ?? 'main') === track.id).map((one) => (
+                    <i key={one.time} className="switchline" style={{ left: pos(one.time) }} />
+                  ))}
                 </div>
               )
             })}

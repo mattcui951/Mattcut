@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { prepareAudio, scheduleAudio } from './audio'
-import { Preview, type PreviewQuality } from './render'
+import { Preview, type AngleGrid, type PreviewQuality } from './render'
 import { clamp, type Project } from './project'
 
 const scrubLength = 0.08
@@ -214,5 +214,7 @@ export function usePlayer(p: Project, quality: PreviewQuality, output: Output, o
       gain.current.gain.setTargetAtTime(muted.current ? 0 : 1, ctx.current.currentTime, 0.008)
     setMute(muted.current)
   }
-  return { canvas, play, reverse, stop, seek, scrub, peek, time, playing, mute, toggleMute, problem }
+  /** Draws all angles of a multicamera shot on a canvas of their own. */
+  const showAngles = (grid: AngleGrid | undefined) => preview.current?.showAngles(grid)
+  return { canvas, showAngles, backward: reversing.current, play, reverse, stop, seek, scrub, peek, time, playing, mute, toggleMute, problem }
 }

@@ -205,6 +205,7 @@ async function readBackdrop(src: string): Promise<Picture> {
 
 export class Composition {
   readonly shots: Shot[]
+  private readonly known: Map<string, Composition>
   readonly overlays: Shot[]
   private readonly texts: Frame['texts']
   readonly backdrop?: BackdropImage
@@ -212,36 +213,51 @@ export class Composition {
 
   /** `known` has the compounds that were resolved before, so that each is prepared once. */
   constructor(private readonly scene: Scene, previousBackdrop?: BackdropImage, known = new Map<string, Composition>()) {
+    this.known = known
     const src = scene.canvasFill?.mode === 'image' ? scene.canvasFill.src : undefined
     if (src && src.length <= canvasImageLimit && /^data:image\/(jpeg|png);base64,/.test(src)) {
       this.backdrop = previousBackdrop?.src === src ? previousBackdrop : new BackdropImage(src)
     }
     const clips = new Map(scene.clips.map((clip) => [clip.id, clip]))
-    const insideOf = ({ sequence }: Clip, angle?: string) => {
-      const timeline = sequence && scene.otherSequences?.find(({ id }) => id === sequence)?.timeline
-      if (!timeline) return
-      return () => {
-        const key = JSON.stringify([sequence, angle])
-        let composition = known.get(key)
-        if (!composition) {
-          // The background and the beats belong to the timeline that is watched.
-          const inner = { clips: scene.clips, otherSequences: scene.otherSequences, ...timeline, background: undefined, canvasFill: undefined, beats: [], zoom: false }
-          composition = new Composition(angle ? angleScene(inner, angle) : inner, undefined, known)
-          known.set(key, composition)
-        }
-        return composition
-      }
-    }
     const resolve = (segments: Segment[]) =>
       segments.flatMap((segment) => {
         const clip = clips.get(segment.clipId)
-        return clip && segment.end > segment.start ? [{ clip, segment, inside: insideOf(clip, segment.angle) }] : []
+        return clip && segment.end > segment.start ? [{ clip, segment, inside: this.insideOf(clip, segment.angle) }] : []
       })
     const { segments, overlays, texts } = shown(scene)
     this.shots = resolve(segments).sort((a, b) => a.segment.start - b.segment.start)
     this.overlays = resolve(byTrack(overlays, scene.tracks))
     this.texts = byTrack(texts, scene.tracks)
     this.beats = [...scene.beats].sort((a, b) => a.time - b.time)
+  }
+
+  private insideOf({ sequence }: Clip, angle?: string) {
+    const { scene, known } = this
+    const timeline = sequence && scene.otherSequences?.find(({ id }) => id === sequence)?.timeline
+    if (!timeline) return
+    return () => {
+      const key = JSON.stringify([sequence, angle])
+      let composition = known.get(key)
+      if (!composition) {
+        // The background and the beats belong to the timeline that is watched.
+        const inner = { clips: scene.clips, otherSequences: scene.otherSequences, ...timeline, background: undefined, canvasFill: undefined, beats: [], zoom: false }
+        composition = new Composition(angle ? angleScene(inner, angle) : inner, undefined, known)
+        known.set(key, composition)
+      }
+      return composition
+    }
+  }
+
+  /** All angles of a multicamera shot side by side, with the same readers as the shot itself. */
+  grid(segment: Segment, angles: string[], columns: number, time: number): Frame {
+    const clip = this.scene.clips.find(({ id }) => id === segment.clipId), rows = Math.ceil(angles.length / columns)
+    const overlays = !clip ? [] : angles.map((angle, i): Layer => {
+      const cell = layer({ clip, segment: { ...segment, angle }, inside: this.insideOf(clip, angle) }, Math.min(time, segment.end - 1e-7), outside)
+      const x = ((i % columns) + 0.5) / columns - 0.5, y = (Math.floor(i / columns) + 0.5) / rows - 0.5
+      const scale = 1 / Math.min(columns, rows)
+      return { ...cell, visual: { ...visualDefaults, fit: 'fit', x, y, scale, scaleX: scale, scaleY: scale } }
+    })
+    return { current: undefined, previous: undefined, next: undefined, overlays, transition: 'cut', mix: 1, zoom: 1, flash: 0, background: BACKGROUND, texts: [], time }
   }
 
   /** The frame for a compound clip. A clip that goes out runs on past the end, as its last main shot would without the compound. */

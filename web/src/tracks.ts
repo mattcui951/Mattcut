@@ -160,7 +160,7 @@ export function settle<P extends Timeline>(previous: P, next: P): P {
   }
 }
 
-function same(a: unknown, b: unknown): boolean {
+export function same(a: unknown, b: unknown): boolean {
   if (a === b) return true
   // Closing gaps may move a shot by a rounding error.
   if (typeof a === 'number' && typeof b === 'number') return Math.abs(a - b) <= 0.00001

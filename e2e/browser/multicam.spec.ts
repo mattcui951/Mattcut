@@ -1,6 +1,6 @@
 import type { TestInfo } from '@playwright/test'
 import { test, expect, type Draft, type Studio } from '../studio'
-import { openProject, pack, shot } from '../project'
+import { openProject, pack, project, shot } from '../project'
 
 /** Where each recording begins in the made-up scene. */
 const began: Record<string, number> = { one: 5, two: 12.345 }
@@ -111,4 +111,176 @@ test('[MUL-04] what cannot go in says why, and cancelling changes nothing', asyn
   }
   await s.saved()
   expect((await s.draft()).segments).toEqual(before.segments)
+})
+
+/** Three cameras: clip.mp4 is red and blue, quad.png has four colors, brown.png one. */
+const three = (more: Draft = {}) => project({
+  compounds: [{
+    id: 'Cameras', duration: 8, multicam: { sound: 'a' },
+    scene: {
+      tracks: [{ id: 'a', kind: 'overlay' }, { id: 'b', kind: 'overlay' }, { id: 'c', kind: 'overlay' }],
+      overlays: [shot('in a', 'clip', 0, 8, { track: 'a' }), shot('in b', 'quad', 0, 8, { track: 'b' }), shot('in c', 'brown', 0, 6, { track: 'c' })],
+    },
+  }],
+  segments: [shot('cams', 'Cameras', 0, 8, { angle: 'a' }), shot('end', 'brown', 8, 10)], ...more,
+})
+const grid = (s: Studio) => s.page.getByRole('group', { name: 'Angles' })
+const angle = (s: Studio, n: number) => grid(s).getByRole('button').nth(n - 1)
+const parts = (d: Draft) => d.segments.map(({ start, end, angle }: Draft) => [+start.toFixed(2), +end.toFixed(2), angle ?? '-'])
+const program = async (s: Studio, x = 0.25, y = 0.75) => (await s.page.getByLabel('Video preview').evaluate((el: HTMLCanvasElement, [x, y]) => {
+  const copy = new OffscreenCanvas(el.width, el.height).getContext('2d')!
+  copy.drawImage(el, 0, 0)
+  return [...copy.getImageData(el.width * x, el.height * y, 1, 1).data.slice(0, 3)]
+}, [x, y])).map((value) => Math.round(value / 64)).join()
+const red = '4,0,0', blue = '0,0,4', brown = '2,1,0'
+async function openAngles(s: Studio, info: TestInfo, data = three()) {
+  await s.open()
+  await openProject(s, info, data)
+  await s.button('Angles').click()
+}
+
+test('[ANG-01][ANG-02] with the angles shown, a click or a digit changes the part under the playhead, and Shift cuts there', async ({ studio: s, page }, info) => {
+  await s.open()
+  await expect(s.button('Angles')).toHaveCount(0)
+  await openProject(s, info, three())
+  await s.seek(2)
+  // Without the angles digits do nothing.
+  await page.keyboard.press('2')
+  await expect(s.button('Angles')).toHaveAttribute('aria-pressed', 'false')
+  await s.button('Angles').click()
+  await expect(grid(s).getByRole('button')).toHaveText(['1 clip.mp4', '2 quad.png', '3 brown.png'])
+  await expect(angle(s, 1)).toHaveAttribute('aria-pressed', 'true')
+  const [left, right] = [await grid(s).boundingBox(), await page.locator('.program').boundingBox()]
+  expect(Math.abs(left!.width - right!.width)).toBeLessThan(1)
+  expect(left!.x + left!.width).toBeLessThanOrEqual(right!.x + 1)
+  // The pictures lie under their buttons.
+  await expect.poll(() => grid(s).locator('canvas').evaluate((el: HTMLCanvasElement) => {
+    const copy = new OffscreenCanvas(el.width, el.height).getContext('2d')!
+    copy.drawImage(el, 0, 0)
+    return [[0.12, 0.35], [0.62, 0.35], [0.25, 0.75], [0.75, 0.75]].map(([x, y]) => [...copy.getImageData(el.width * x, el.height * y, 1, 1).data.slice(0, 3)].map((value) => Math.round(value / 64)).join())
+  })).toEqual([red, blue, brown, '0,0,0'])
+  await expect.poll(() => program(s)).toBe(red)
+  await s.edits(parts, () => angle(s, 2).click(), [[0, 8, 'b'], [8, 10, '-']])
+  await expect(angle(s, 2)).toHaveAttribute('aria-pressed', 'true')
+  await expect.poll(() => program(s)).toBe(blue)
+  await s.edits(parts, () => page.keyboard.press('Shift+Digit3'), [[0, 2, 'b'], [2, 8, 'c'], [8, 10, '-']])
+  await expect.poll(() => program(s)).toBe(brown)
+  await s.seek(4)
+  await s.edits(parts, () => angle(s, 1).click({ modifiers: ['Shift'] }), [[0, 2, 'b'], [2, 4, 'c'], [4, 8, 'a'], [8, 10, '-']])
+  // The same angle on both sides makes one part again.
+  await s.edits(parts, () => page.keyboard.press('3'), [[0, 2, 'b'], [2, 8, 'c'], [8, 10, '-']])
+  // Where the camera has no picture it is empty.
+  await s.seek(7)
+  await expect.poll(() => program(s)).toBe('0,0,0')
+  await s.seek(9)
+  await expect(grid(s)).toHaveCount(0)
+  await s.saved()
+  await page.reload()
+  await s.idle()
+  await s.seek(1)
+  await expect(angle(s, 2)).toHaveAttribute('aria-pressed', 'true')
+})
+
+test('[ANG-03] switches during playback show at once and become cuts in one step when it stops', async ({ studio: s, page }, info) => {
+  await openAngles(s, info)
+  const before = await s.draft()
+  await s.seek(0.5)
+  const at = async (time: number, act: () => Promise<unknown>) => {
+    await expect.poll(() => s.time(), { intervals: [10] }).toBeGreaterThan(time)
+    await act()
+  }
+  await page.keyboard.press('Space')
+  await at(1, () => page.keyboard.press('2'))
+  await expect.poll(() => program(s), { intervals: [20] }).toBe(blue)
+  await expect(page.locator('.switchline')).toHaveCount(1)
+  await at(2, () => angle(s, 3).click())
+  await expect.poll(() => program(s), { intervals: [20] }).toBe(brown)
+  await at(3, () => page.keyboard.press('1'))
+  await expect(page.locator('.play .lucide-pause')).toBeVisible()
+  await expect(page.locator('.switchline')).toHaveCount(3)
+  await expect(s.shots, 'cuts only come at the end').toHaveCount(2)
+  await at(3.5, () => page.keyboard.press('Space'))
+  await expect(page.locator('.switchline')).toHaveCount(0)
+  await expect(s.shots).toHaveCount(5)
+  await s.saved()
+  const after = await s.draft(), cuts = after.segments.slice(0, 4)
+  expect(cuts.map((one: Draft) => one.angle)).toEqual(['a', 'b', 'c', 'a'])
+  for (const [i, near] of [[1, 1], [2, 2], [3, 3]]) {
+    expect(Math.abs(cuts[i].start - near)).toBeLessThan(0.4)
+    expect(Math.abs(cuts[i].start * 30 - Math.round(cuts[i].start * 30)), 'on a frame').toBeLessThan(1e-6)
+    expect(cuts[i].offset).toBeCloseTo(cuts[i].start, 6)
+  }
+  await page.keyboard.press('Control+z')
+  await s.expectDraft((d) => d.segments, before.segments)
+  await page.keyboard.press('Control+y')
+  await s.expectDraft((d) => d.segments, after.segments)
+})
+
+test('[ANG-04] Escape throws the switches away, undo takes them back, and an edit keeps both steps', async ({ studio: s, page }, info) => {
+  await openAngles(s, info)
+  const before = await s.draft()
+  const record = async () => {
+    await s.seek(1)
+    await page.keyboard.press('Space')
+    await expect.poll(() => s.time(), { intervals: [10] }).toBeGreaterThan(1.1)
+    await page.keyboard.press('2')
+    await expect(page.locator('.switchline')).toHaveCount(1)
+    await expect.poll(() => s.time(), { intervals: [10] }).toBeGreaterThan(1.5)
+  }
+  await record()
+  await page.keyboard.press('Escape')
+  await expect(page.locator('.play .lucide-pause')).toHaveCount(0)
+  await expect(page.locator('.switchline')).toHaveCount(0)
+  await s.saved()
+  expect((await s.draft()).segments).toEqual(before.segments)
+  await expect(page.getByTitle('Undo (Ctrl+Z)')).toBeDisabled()
+
+  await record()
+  await page.keyboard.press('Control+z')
+  await expect(page.locator('.switchline')).toHaveCount(0)
+  await expect(s.shots).toHaveCount(2)
+  await page.keyboard.press('Control+y')
+  await expect(s.shots).toHaveCount(4)
+  await page.keyboard.press('Control+z')
+  await expect(s.shots).toHaveCount(2)
+
+  await record()
+  await page.getByTitle('Main track magnet').click()
+  await s.expectDraft((d) => [d.segments.length, d.magnet], [4, false])
+  await page.keyboard.press('Control+z')
+  await s.expectDraft((d) => [d.segments.length, d.magnet], [4, true])
+  await page.keyboard.press('Control+z')
+  await s.expectDraft((d) => d.segments, before.segments)
+})
+
+test('[ANG-05] the panel chooses the angle and the sound, and the cuts can be dragged and have transitions', async ({ studio: s, page }, info) => {
+  await openAngles(s, info, three({ segments: [shot('cams', 'Cameras', 0, 4, { angle: 'a' }), shot('two', 'Cameras', 4, 8, { angle: 'b', offset: 4, transition: 'cut' })] }))
+  await s.item('two').click()
+  const panel = page.locator('.shotPanel')
+  await expect(panel.getByLabel('Angle').locator('option')).toHaveText(['1 · clip.mp4', '2 · quad.png', '3 · brown.png'])
+  await s.edits((d) => d.otherSequences[0].multicam.sound, () => panel.getByLabel('Sound from').selectOption({ label: '2 · quad.png' }), 'b')
+  await s.edits(parts, () => panel.getByLabel('Angle').selectOption({ label: '3 · brown.png' }), [[0, 4, 'a'], [4, 8, 'c']])
+  await s.edits((d) => d.segments[1].transition, () => panel.getByLabel('Transition in').selectOption('dissolve'), 'dissolve')
+  await s.drag(page.locator('.filmstrip .handle').first(), -80)
+  await s.expectDraft((d) => d.segments[0].end === d.segments[1].start && d.segments[1].start < 3.9 && Math.abs(d.segments[1].offset - d.segments[1].start) < 1e-6, true)
+  await s.item('two').click()
+  await page.keyboard.press('l')
+  await page.keyboard.press('1')
+  await expect(s.notice).toHaveText('Unlock this item first.')
+})
+
+test('[ANG-07] at 390 px the angles lie above the program and answer to the keyboard, also on an overlay track', async ({ studio: s, page }, info) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await openAngles(s, info, three({
+    segments: [shot('main', 'brown', 0, 8)], tracks: [{ id: 'o', kind: 'overlay' }], overlays: [shot('cams', 'Cameras', 0, 8, { angle: 'a', track: 'o' })],
+  }))
+  await expect(grid(s), 'only the selected overlay counts').toHaveCount(0)
+  await s.item('cams').click()
+  const above = (await grid(s).boundingBox())!, below = (await page.locator('.program').boundingBox())!
+  expect(above.y + above.height).toBeLessThanOrEqual(below.y + 1)
+  expect(Math.abs(above.height - below.height)).toBeLessThan(1)
+  await angle(s, 2).focus()
+  await page.keyboard.press('Enter')
+  await s.expectDraft((d) => d.overlays.map((one: Draft) => one.angle), ['b'])
+  await expect(angle(s, 2)).toHaveAttribute('aria-pressed', 'true')
 })

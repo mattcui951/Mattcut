@@ -1,0 +1,87 @@
+/* The program, and beside or below the angles its half of the preview. Rulers and the picture lie in it. */
+.program {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+}
+.preview[data-angles] .program {
+  left: 50%;
+}
+.angles {
+  position: absolute;
+  inset: 0 50% 0 0;
+  display: grid;
+  place-items: center;
+  container-type: size;
+}
+.angle-cells {
+  position: relative;
+  display: grid;
+  grid-template: repeat(var(--rows), minmax(0, 1fr)) / repeat(var(--columns), minmax(0, 1fr));
+  width: min(100cqw, var(--ratio) * 100cqh);
+  aspect-ratio: var(--ratio);
+}
+.preview .angle-cells canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.angle-cells button {
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+  padding: 4px;
+  gap: 4px;
+  display: flex;
+  align-items: end;
+  justify-content: start;
+  border: 2px solid #101113;
+  border-radius: 0;
+  background: none;
+  color: var(--white);
+  font-size: 11px;
+}
+.angle-cells button:hover {
+  border-color: var(--muted);
+}
+.angle-cells button[aria-pressed='true'] {
+  border-color: var(--accent);
+}
+.angle-cells button:focus-visible {
+  outline-offset: -4px;
+}
+.angle-cells b,
+.angle-cells span {
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: #121417db;
+}
+.angle-cells span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.viewer .panelhead .lit {
+  color: var(--accent);
+}
+.switchline {
+  position: absolute;
+  z-index: 3;
+  inset-block: 0;
+  width: 2px;
+  margin-left: -1px;
+  background: var(--white);
+  pointer-events: none;
+}
+@media (max-width: 910px) {
+  .preview[data-angles] .program {
+    left: 0;
+    top: 50%;
+  }
+  .angles {
+    inset: 0 0 50% 0;
+  }
+}

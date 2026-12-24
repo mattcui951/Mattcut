@@ -1,11 +1,20 @@
 import { keysOf, shortcuts } from '../../web/src/shortcuts'
-import { layers, openProject } from '../project'
+import { layers, openProject, project, shot } from '../project'
 import { test, expect, type Studio } from '../studio'
 
 async function makeCompound(s: Studio) {
   await s.page.getByTitle('More').click()
   await s.page.getByRole('menuitem', { name: /^Make compound clip/ }).click()
 }
+const nine = Array.from({ length: 9 }, (_, i) => 'c' + (i + 1))
+/** Nine cameras. The one that a command switches to is not shown yet. */
+const cameras = (id: string) => project({
+  compounds: [{
+    id: 'Cameras', duration: 8, multicam: { sound: 'c1' },
+    scene: { tracks: nine.map((id) => ({ id, kind: 'overlay' })), overlays: nine.map((track) => shot('in ' + track, 'quad', 0, 8, { track })) },
+  }],
+  segments: [shot('cams', 'Cameras', 0, 8, { angle: id.endsWith('2') ? 'c1' : 'c2' })],
+})
 /** How to get ready for a command, when the common start is not enough for it. */
 const prepare: Record<string, (s: Studio) => Promise<unknown>> = {
   zoomFit: (s) => s.page.getByLabel('Preview zoom').selectOption('2'),
@@ -15,6 +24,12 @@ const prepare: Record<string, (s: Studio) => Promise<unknown>> = {
   sync: async (s) => {
     await s.item('m1').click({ position: { x: 25, y: 9 } })
     await s.item('s1').click({ modifiers: ['Control'], position: { x: 25, y: 8 } })
+  },
+  makeMulticam: async (s) => {
+    await s.item('m1').click({ position: { x: 25, y: 9 } })
+    await s.page.getByTitle('More').click()
+    await s.page.getByRole('menuitem', { name: /^Duplicate/ }).click()
+    await s.shots.nth(0).click({ modifiers: ['Control'], position: { x: 25, y: 9 } })
   },
   ungroup: async (s) => {
     await prepare.group(s)
@@ -46,6 +61,7 @@ async function look(s: Studio) {
     pressed: [...document.querySelectorAll('.tools [aria-pressed="true"]')].map((el) => el.getAttribute('aria-label')),
     selected: [...document.querySelectorAll('[data-item].selected')].map((el) => (el as HTMLElement).dataset.item),
     dialogs: [...document.querySelectorAll('dialog[open], .modal, :popover-open')].map((el) => el.getAttribute('aria-label')),
+    angles: !!document.querySelector('.angles'),
     zoom: document.querySelector<HTMLSelectElement>('[aria-label="Preview zoom"]')?.value,
     notice: document.querySelector('.notice span')?.textContent,
   }))
@@ -67,9 +83,11 @@ async function acting(s: Studio, info: Parameters<typeof openProject>[1], ids: n
   for (const index of ids) {
     const { id } = changeable[index]
     for (const key of keys(index)) {
-      await openProject(s, info, layers({ markers: [0.5, 3] }), `${id}-${acted.length}-${opened++}.mattcut`)
+      const switching = /angle/i.test(id)
+      await openProject(s, info, switching ? cameras(id) : layers({ markers: [0.5, 3] }), `${id}-${acted.length}-${opened++}.mattcut`)
       if (await page.getByRole('button', { name: 'Blade', exact: true }).getAttribute('aria-pressed') === 'true') await page.getByRole('button', { name: 'Select', exact: true }).click()
-      await s.item('o-low').click({ position: { x: 25, y: 9 } })
+      if (switching && await s.button('Angles').getAttribute('aria-pressed') === 'false') await s.button('Angles').click()
+      await s.item(switching ? 'cams' : 'o-low').click({ position: { x: 25, y: 9 } })
       await s.seek(1.5)
       await prepare[id]?.(s)
       if (await s.notice.isVisible()) await s.notice.getByTitle('Dismiss').click()

@@ -28,6 +28,7 @@ import {
   X,
 } from 'lucide-react'
 import { clock, seconds, type Project } from './project'
+import { angleList, setAngle, setSound, soundOf } from './angles'
 import { footage, isCompound, thumbOf } from './compounds'
 import { TitlePanel } from './TitlePanel'
 import { CanvasFill } from './CanvasFill'
@@ -322,6 +323,20 @@ function TimeField({
     </label>
   )
 }
+function AngleSelect({ label, p, shot, value, change }: { label: string; p: Project; shot: Segment; value?: string; change: (angle: string) => void }) {
+  return (
+    <label>
+      {label}
+      <select value={value} onChange={(e) => change(e.target.value)}>
+        {angleList(p, shot).map(({ id, name }, i) => (
+          <option key={id} value={id}>
+            {i + 1} · {name}
+          </option>
+        ))}
+      </select>
+    </label>
+  )
+}
 export function Inspector({
   selection,
   p,
@@ -460,6 +475,12 @@ export function Inspector({
                     </label>
                   )}
                 </div>
+                {selected.angle && (
+                  <div className="timeFields">
+                    <AngleSelect label="Angle" p={p} shot={selected} value={selected.angle} change={(angle) => edit(setAngle(p, selected, angle))} />
+                    <AngleSelect label="Sound from" p={p} shot={selected} value={soundOf(p, selected)} change={(angle) => edit(setSound(p, selected, angle))} />
+                  </div>
+                )}
                 <TrimButtons trim={trim} />
                 <div className="compactRow">
                   {tools.map((command) => {

@@ -187,3 +187,46 @@ test('[CMP-04] the sound stays within one 16-bit step as a compound clip, also b
   console.log('16-bit steps', steps)
   for (const [name, step] of Object.entries(steps)) expect(step, name).toBeLessThanOrEqual(1)
 })
+
+test('[ANG-06] the sound of a multicamera clip runs on over the cuts between angles, sample by sample', async ({ page, source }) => {
+  await page.goto(source + 'mark.svg')
+  const steps = await page.evaluate(async (base) => {
+    const load = (name: string) => import(/* @vite-ignore */ base + 'src/' + name)
+    const [{ mixdown, encodeWav }, { makeMulticam }, { applySwitches, angleList }, { blank }, { timed }] =
+      await Promise.all(['audio.ts', 'compounds.ts', 'angles.ts', 'project.ts', 'editing.ts'].map(load))
+    const buffer = new AudioBuffer({ length: 8 * 48000, sampleRate: 48000, numberOfChannels: 2 })
+    // Noise shows a jump of a single sample at any place.
+    let seed = 1
+    for (const channel of [0, 1]) buffer.copyToChannel(Float32Array.from({ length: buffer.length }, () => ((seed = (seed * 48271) % 2147483647) / 2147483647 - 0.5) * 0.6), channel)
+    const file = new File([encodeWav(buffer)], 'noise.wav')
+    const results: Record<string, number> = {}
+    for (const fps of [24, 25, 30, 60])
+      for (const [name, start, lag, volume] of [['on samples', 1, 0.5, 1], ['between samples', 1.0123456, 0.1234567, 0.7]] as const) {
+        const clip = (id: string) => ({ id, kind: 'video', name: id, duration: 8, url: '', thumb: '', width: 16, height: 9, file })
+        const p = timed({
+          ...blank(), fps, magnet: false, clips: ['a', 'b'].map(clip), tracks: [{ id: 'main', kind: 'main' }, { id: 'x', kind: 'overlay' }],
+          segments: [{ id: '1', clipId: 'a', start, end: start + 6, offset: 1, locked: false, mix: { volume, fadeIn: 0.5, fadeOut: 0.5 } }],
+          overlays: [{ id: '2', clipId: 'b', start, end: start + 6, offset: 0, locked: false, track: 'x' }],
+        })
+        const whole = makeMulticam(p, [p.segments[0], p.overlays[0]], '2', new Map([['2', lag]])).project
+        const [shot] = whole.segments, ids = angleList(whole, shot).map(({ id }: { id: string }) => id)
+        const times = [2, 2.7, 3.1, 4.9, 5].map((time) => Math.round(time * fps) / fps)
+        const cut = applySwitches(whole, times.map((time, i) => ({ time, clipId: shot.clipId, angle: ids[(i + 1) % 2] })), Infinity)
+        if (cut.segments.length !== 6) throw Error(cut.segments.length + ' parts')
+        const [a, b] = await Promise.all([whole, cut].map((one) => mixdown(one)))
+        let most = 0, loud = 0
+        for (const channel of [0, 1]) {
+          const x = a.getChannelData(channel), y = b.getChannelData(channel)
+          for (let i = 0; i < Math.max(x.length, y.length); i++) {
+            most = Math.max(most, Math.abs((x[i] ?? 0) - (y[i] ?? 0)))
+            loud = Math.max(loud, Math.abs(x[i] ?? 0))
+          }
+        }
+        if (loud < 0.1) throw Error('silent')
+        results[`${fps} fps, ${name}`] = most * 32768
+      }
+    return results
+  }, source)
+  console.log('16-bit steps', steps)
+  for (const [name, step] of Object.entries(steps)) expect(step, name).toBeLessThan(0.5)
+})

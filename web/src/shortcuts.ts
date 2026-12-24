@@ -12,6 +12,7 @@ type Shortcut = {
   /** Holding the key down does not repeat the command. */
   once?: boolean
 }
+const nine = [1, 2, 3, 4, 5, 6, 7, 8, 9] as const
 const groups = {
   Playback: [
     { id: 'play', label: 'Play or pause', keys: ['space'], once: true },
@@ -69,6 +70,11 @@ const groups = {
     { id: 'trackUp', label: 'Move to the track above', keys: ['alt+shift+arrowup'] },
     { id: 'trackDown', label: 'Move to the track below', keys: ['alt+shift+arrowdown'] },
   ],
+  Multicamera: [
+    { id: 'angles', label: 'Show or hide the angles', keys: [], once: true },
+    ...nine.map((n) => ({ id: `angle${n}` as const, label: `Switch to angle ${n}`, keys: [String(n)], once: true })),
+    ...nine.map((n) => ({ id: `cutAngle${n}` as const, label: `Cut to angle ${n}`, keys: [`shift+${n}`], once: true })),
+  ],
   'Tools and markers': [
     { id: 'select', label: 'Select tool', keys: ['a'] },
     { id: 'blade', label: 'Blade', keys: ['c'] },
@@ -113,20 +119,20 @@ const places: Record<string, string> = {
   Comma: ',', Period: '.', Minus: '-', Equal: '=', BracketLeft: '[', BracketRight: ']', Semicolon: ';', Quote: "'",
   Backquote: '`', Backslash: '\\', Slash: '/',
 }
-/** The key with its modifiers, or nothing for a modifier alone. */
-export function pressedKey({ key, code, ctrlKey, metaKey, altKey, shiftKey }: Press): string | undefined {
+/** The key with its modifiers, or nothing for a modifier alone. Digits count by their place, unless `digits` is off. */
+export function pressedKey({ key, code, ctrlKey, metaKey, altKey, shiftKey }: Press, digits = true): string | undefined {
   if (/^(Control|Shift|Alt|Meta|OS|AltGraph|CapsLock|NumLock|Fn|Dead|Process|Unidentified)$/.test(key) && !(altKey && key === 'Dead')) return
   // With Alt the letter itself can differ from the key, and Shift changes comma and period.
-  const byPlace = altKey || code === 'Comma' || code === 'Period'
+  const byPlace = altKey || code === 'Comma' || code === 'Period' || (digits && code.startsWith('Digit'))
   const name = byPlace && code ? (places[code] ?? code.replace(/^(Key|Digit)/, '').toLowerCase()) : key === ' ' ? 'space' : key.toLowerCase()
   return (ctrlKey || metaKey ? 'ctrl+' : '') + (altKey ? 'alt+' : '') + (shiftKey ? 'shift+' : '') + name
 }
-export function commandAt(e: Press, keys: Keys, mac = isMac): CommandId | undefined {
-  const key = pressedKey(e)
+export function commandAt(e: Press, keys: Keys, mac = isMac, digits = true): CommandId | undefined {
+  const key = pressedKey(e, digits)
   if (!key) return
   const find = (wanted: string) => shortcuts.find(({ id }) => keys[id].includes(wanted))?.id
   const other = mac ? e.ctrlKey && !e.metaKey : e.metaKey && !e.ctrlKey
-  return (other && find(key.replace('ctrl', mac ? 'control' : 'meta'))) || find(key)
+  return (other && find(key.replace('ctrl', mac ? 'control' : 'meta'))) || find(key) || (digits && /^Digit/.test(e.code) ? commandAt(e, keys, mac, false) : undefined)
 }
 
 const browserKeys = /^ctrl\+(shift\+)?(t|n|w|tab)$/

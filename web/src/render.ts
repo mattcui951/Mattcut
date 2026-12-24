@@ -1,7 +1,7 @@
 import { Compositor } from './compositor'
 import { exportInWorker, exportScene } from './export-client'
 import { holdExport } from './export-file'
-import { exportDimensions, type Clip, type EncoderChoice, type Resolution, type Scene } from './model'
+import { exportDimensions, type Clip, type EncoderChoice, type Resolution, type Scene, type Segment } from './model'
 import {
   Composition,
   disposeVideo,
@@ -188,6 +188,9 @@ class PreviewAsset {
   }
 }
 
+/** The angles of a multicamera shot, drawn beside the program. */
+export type AngleGrid = { canvas: HTMLCanvasElement; segment: Segment; angles: string[]; columns: number }
+
 export class Preview {
   private readonly compositor: Compositor
   private readonly assets = new Map<string, PreviewAsset>()
@@ -200,6 +203,9 @@ export class Preview {
   private waiting: number | undefined
   private redrawRequest = 0
   private paintedShot: string | undefined
+  private grid: (AngleGrid & { compositor: Compositor }) | undefined
+  /** Peeking leaves the grid at the playhead. */
+  private playhead = 0
 
   /** `report` gets the reason when a frame cannot be drawn, and an empty text when it can. */
   constructor(
@@ -231,11 +237,19 @@ export class Preview {
         })
       }
     }
-    this.time = time
+    this.time = this.playhead = time
     this.playing = playing
     this.peeking = false
     this.waiting = undefined
     this.render()
+  }
+
+  /** Draws the angles with the next frame, or no longer. */
+  showAngles(grid: AngleGrid | undefined): void {
+    const same = this.grid?.canvas === grid?.canvas
+    if (!same) this.grid?.compositor.dispose()
+    this.grid = grid && { ...grid, compositor: same ? this.grid!.compositor : new Compositor(grid.canvas, this.scheduleRedraw) }
+    this.scheduleRedraw()
   }
 
   /** Shows another time of the scene on the canvas until the next `draw`, one decoded frame at a time. */
@@ -275,6 +289,9 @@ export class Preview {
     const pictureOf = (layer: Layer | undefined) => layer && pictures.get(assetKey(layer))
 
     for (const layer of mediaLayers(frame)) load(layer, this.playing)
+    const { grid } = this, angles = grid && this.composition!.grid(grid.segment, grid.angles, grid.columns, this.playhead)
+    // A camera that the program shows is already read.
+    for (const layer of angles ? mediaLayers(angles) : []) if (!used.has(assetKey(layer))) load(layer, this.playing)
     if (!this.peeking) for (const layer of upcomingLayers(frame)) if (!used.has(assetKey(layer))) load(layer, false)
     // Until the picture of a shot is there, the last frame stays.
     const has = (layer: Layer | undefined): boolean =>
@@ -288,6 +305,13 @@ export class Preview {
       }
     }
 
+    if (grid && angles) {
+      try {
+        grid.compositor.paint(angles, undefined, undefined, [], pictureOf)
+      } catch {
+        // The program reports what cannot be drawn.
+      }
+    }
     if (ready(frame) || !this.paintedShot) {
       try {
         this.compositor.paint(frame, pictureOf(frame.current), pictureOf(frame.previous), frame.overlays.map(pictureOf), pictureOf)
@@ -301,6 +325,8 @@ export class Preview {
   }
 
   dispose(): void {
+    this.grid?.compositor.dispose()
+    this.grid = undefined
     this.scene = undefined
     this.composition = undefined
     this.paintedShot = undefined
