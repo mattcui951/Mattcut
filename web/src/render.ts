@@ -1,4 +1,4 @@
-import type { Clip, Scene } from './model'
+import type { Clip, Resolution, Scene } from './model'
 import {
   Composition,
   disposeVideo,
@@ -17,20 +17,10 @@ export type ExportOptions = {
   onVideoBitrate?: (averageBitsPerSecond: number) => void
 }
 
-export function exportDimensions(ratio: Scene['ratio'], height: 720 | 1080) {
-  const longEdge = (height * 16) / 9
-  return {
-    width: ratio === '16:9' ? longEdge : height,
-    height: ratio === '9:16' ? longEdge : height,
-  }
-}
-
-export const defaultVideoBitrate = (height: 720 | 1080) => (height === 1080 ? 8_000_000 : 4_000_000)
-
 export async function exportVideo(
   scene: Scene,
   audio: AudioBuffer | null,
-  height: 720 | 1080,
+  height: Resolution,
   onProgress: (fraction: number) => void,
   signal: AbortSignal,
   options?: ExportOptions,

@@ -2,7 +2,8 @@ import { Download, FileMusic, FileVideo, FolderOpen } from 'lucide-react'
 import { useEffect, useState, type RefObject } from 'react'
 import { downloadWav, mixdown } from './audio'
 import { clock, type Project } from './project'
-import { defaultVideoBitrate, exportDimensions, exportVideo, type VideoFormat } from './render'
+import { defaultVideoBitrate, exportDimensions, resolutions, type Resolution } from './model'
+import { exportVideo, type VideoFormat } from './render'
 import './ExportPanel.css'
 
 const formats = {
@@ -34,7 +35,7 @@ export function ExportPanel({
   close: () => void
 }) {
   const [filename, setFilename] = useState(p.name)
-  const [resolution, setResolution] = useState<720 | 1080>(p.resolution ?? 720)
+  const [resolution, setResolution] = useState<Resolution>(p.resolution ?? 720)
   const [format, setFormat] = useState<Format>('auto')
   const [quality, setQuality] = useState<Quality>('auto')
   const [customBitrate, setCustomBitrate] = useState('')
@@ -189,9 +190,9 @@ export function ExportPanel({
           <select
             disabled={disabled}
             value={resolution}
-            onChange={(e) => setResolution(+e.target.value as 720 | 1080)}
+            onChange={(e) => setResolution(+e.target.value as Resolution)}
           >
-            {([720, 1080] as const).map((value) => {
+            {resolutions.map((value) => {
               const { width, height } = exportDimensions(p.ratio, value)
               return (
                 <option value={value} key={value}>

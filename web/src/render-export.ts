@@ -11,8 +11,8 @@ import {
   canEncodeAudio,
   canEncodeVideo,
 } from 'mediabunny'
-import type { Scene } from './model'
-import { defaultVideoBitrate, exportDimensions, type ExportOptions } from './render'
+import { defaultVideoBitrate, exportDimensions, type Resolution, type Scene } from './model'
+import type { ExportOptions } from './render'
 import { Composition, paint } from './render-composition'
 import { abortable, MediaReadError, OfflineMedia } from './render-media'
 
@@ -155,7 +155,7 @@ async function encode(
 export async function renderExport(
   scene: Scene,
   audio: AudioBuffer | null,
-  height: 720 | 1080,
+  height: Resolution,
   onProgress: (fraction: number) => void,
   signal: AbortSignal,
   { format = 'auto', bitrate = defaultVideoBitrate(height), onVideoBitrate }: ExportOptions = {},

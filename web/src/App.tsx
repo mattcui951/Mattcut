@@ -30,7 +30,6 @@ import {
 import { Placement, pipDefaults } from './visual'
 import { readCaptions } from './caption-files'
 import { ExportPanel } from './ExportPanel'
-import { exportDimensions } from './render'
 import { LinkedMedia } from './LinkedMedia'
 import { Capture } from './Capture'
 import { useDraftFolder } from './DraftFolder'
@@ -61,7 +60,7 @@ import {
 } from './project'
 import { usePlayer } from './player'
 
-import type { Segment } from './model'
+import { exportDimensions, resolutions, type Resolution, type Segment } from './model'
 
 function append(current: Project, clips: Media[]) {
   let t = current.segments.at(-1)?.end ?? 0
@@ -1022,9 +1021,9 @@ export default function App() {
                     Canvas resolution
                     <select
                       value={p.resolution ?? 720}
-                      onChange={(e) => edit({ ...p, resolution: Number(e.target.value) as 720 | 1080 })}
+                      onChange={(e) => edit({ ...p, resolution: Number(e.target.value) as Resolution })}
                     >
-                      {([720, 1080] as const).map((size) => {
+                      {resolutions.map((size) => {
                         const dimensions = exportDimensions(p.ratio, size)
                         return (
                           <option key={size} value={size}>

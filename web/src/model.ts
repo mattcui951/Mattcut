@@ -45,6 +45,20 @@ export const visualChannels = ['x', 'y', 'scaleX', 'scaleY', 'rotation', 'opacit
 export type VisualChannel = (typeof visualChannels)[number]
 export type VisualKeyframe = { time: number } & Partial<Pick<Visual, VisualChannel>>
 
+export const resolutions = [480, 720, 1080, 1440, 2160] as const
+export type Resolution = (typeof resolutions)[number]
+
+export function exportDimensions(ratio: Scene['ratio'], height: Resolution) {
+  const longEdge = Math.round((height * 8) / 9) * 2
+  return {
+    width: ratio === '16:9' ? longEdge : height,
+    height: ratio === '9:16' ? longEdge : height,
+  }
+}
+
+const videoBitrates = { 480: 2_000_000, 720: 4_000_000, 1080: 8_000_000, 1440: 16_000_000, 2160: 35_000_000 }
+export const defaultVideoBitrate = (height: Resolution) => videoBitrates[height]
+
 export type Beat = { time: number; strength: number; manual?: boolean }
 export type Analysis = { beats: Beat[]; bpm: number; peaks: number[]; accents: number[]; sections: number[] }
 export type Clip = {
@@ -86,7 +100,7 @@ export type Scene = {
   background?: string
   canvasFill?: CanvasFillSettings
   fps?: number
-  resolution?: 720 | 1080
+  resolution?: Resolution
   texts?: TextCue[]
   clips: Clip[]
   segments: Segment[]

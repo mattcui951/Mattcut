@@ -11,11 +11,13 @@ import {
   type TimelineData,
 } from './project'
 import { timed } from './editing'
-import { transitions, visualChannels, blendModes, canvasPatterns, canvasImageLimit } from './model'
+import { transitions, visualChannels, blendModes, canvasPatterns, canvasImageLimit, resolutions } from './model'
 import { currentSequence, sequenceNameLimit, timelineData, withSequenceTime } from './sequences'
 import { titleAlignments, titleFonts, titlePositions } from './titles'
 
 const magic = 'MattCut1'
+// Files without a number are version 1.
+const formatVersion = 2
 const encoder = new TextEncoder(),
   decoder = new TextDecoder()
 type Entry = { name: string; size: number; type: string }
@@ -27,6 +29,7 @@ type PackedTimeline = {
 }
 type PackedSequence = Omit<Sequence, 'timeline'> & PackedTimeline
 type Data = {
+  formatVersion?: number
   files: Entry[]
   clips: {
     id: string
@@ -61,7 +64,7 @@ function validateTimeline({ scene, audio }: PackedTimeline, clips: Set<string>) 
   check(
     object(scene) &&
       ['16:9', '9:16', '1:1'].includes(scene.ratio) &&
-      (scene.resolution === undefined || [720, 1080].includes(scene.resolution)) &&
+      (scene.resolution === undefined || resolutions.includes(scene.resolution)) &&
       [24, 25, 30, 60].includes(scene.fps === undefined ? 30 : scene.fps) &&
       transitions.includes(scene.transition) &&
       typeof scene.zoom === 'boolean' &&
@@ -297,6 +300,7 @@ export async function packageProject(p: Project): Promise<Blob> {
   for (const { timeline, ...info } of p.otherSequences ?? [])
     sequences.push({ ...info, ...(await packTimeline(timeline)) })
   const manifest: Data = {
+    formatVersion,
     ...active,
     scene: { ...active.scene, name: p.name },
     clips: items,
@@ -322,10 +326,14 @@ export async function unpackProject(file: Blob): Promise<Project> {
   } catch {
     check(false)
   }
+  check(object(data))
+  const version = data.formatVersion === undefined ? 1 : data.formatVersion
+  check(Number.isInteger(version) && version > 0)
+  if (version > formatVersion)
+    throw Error('This project was saved by a newer version of MattCut. Update MattCut to open it.')
   let cursor = 12 + len
   check(
-    object(data) &&
-      Array.isArray(data.files) &&
+    Array.isArray(data.files) &&
       data.files.length <= 10000 &&
       Array.isArray(data.clips) &&
       (data.sequences === undefined || Array.isArray(data.sequences)),
