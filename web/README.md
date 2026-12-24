@@ -14,6 +14,7 @@ The test uses a separate temporary database and leaves your drafts closed. **Cop
 
 - The folder icon beside **Import** adds videos and images from a folder and its subfolders in natural filename order. Hidden files and folders are skipped. Use **Import** for individual files, soundtracks and subtitles.
 - Choose **Media > Record media** to capture a screen, window, tab, camera or screen with a camera inset. Pick an optional microphone. For shared sound, enable it both in MattCut and in the browser picker if offered. Available sources depend on the browser and OS.
+- When a file cannot be added, a dialog names it and the reason, for example a codec that this browser cannot play. The other files are added as usual. A video whose sound cannot be decoded is added without sound.
 - After granting access, wait for the three-second countdown. Stop to review the recording. Download a copy, save to a file where supported, retake or add it to Media. Save before leaving the review if you want to keep the take. All recording and processing happen in the browser.
 
 ## Automatic captions
@@ -64,9 +65,31 @@ Select a shot, open **Clip > Color** and browse Natural, Film or Black & white. 
 - The wheel scrolls through the rows, or through time when all rows fit. Shift and the wheel scroll through time. Ctrl or Command and the wheel zoom. **Preview under pointer** shows the time under the mouse without moving the playhead.
 - On a touch screen, tap to select and drag a selected item to move it. **More** contains Select all.
 
+### Freeze, scenes and sync
+
+- **Freeze frame** puts the picture at the playhead into the timeline as a still of three seconds, with the look of the shot. The shot is split there and everything later on its track moves. The still is saved in the project's media as a PNG in the size of the source.
+- **Split at scene changes** reads every frame of the selected shot and looks for hard cuts. Choose the sensitivity, check the number and choose **Split**. A camera flash can count as a cut. Cross-fades and fast pans do not, but a cut right beside a fast pan can be missed at Low.
+- **Sync by sound** lines up several recordings of one event. Select at least two videos or audio items and choose it in the panel or under **More**. The selected main shot stays in place, or else the item that starts first. Put other cameras on overlay tracks, and set the speed to 1x first. An item without a clear match stays where it is. The clocks of two devices can drift apart in long recordings. Sync finds one shift for the whole file and does not stretch the sound.
+
+### See the picture better
+
+- **Preview zoom** enlarges the picture without changing its resolution or the export. Hold Ctrl or Command and turn the wheel, or use two fingers. Scroll an enlarged picture with the wheel, the middle mouse button, one finger or the arrow keys.
+- **Rulers and guides** adds lines that help you place things. Drag one out of a ruler, or add it from the menu. A focused guide moves with the arrow keys, by 10 pixels with Shift, and Delete removes it. Guides belong to their timeline and are never exported.
+- **Layout** gives more room to the media, to the timeline, or to a tall preview. It is hidden in narrow windows.
+
 Projects from earlier versions are upgraded in a copy when you open them. The original stays under **Projects > Originals from before the update**. Earlier versions of MattCut cannot open files saved in the new format.
 
+## Settings
+
+**Settings** at the top has three sections. They are kept on the device, not in the project.
+
+- **Playback**: hear a short piece of the mix while you move the playhead, and choose the output device. Browsers hide the names of devices until you allow the microphone. MattCut stops the microphone at once. Browsers that cannot choose a device use the system's.
+- **New projects**: ratio, resolution, frame rate, still duration, frame jump, magnet and linked items for projects you create from now on.
+- **Shortcuts**: search a command, choose **Change** and press the new keys. A command has one key. Undo, redo, cut, copy, paste, select all, delete and a few others are fixed. In the browser some keys, such as Ctrl+T, belong to the browser.
+
 ## Organize projects
+
+- **Projects** lists every draft with its last change. **Duplicate** beside a draft saves a copy without opening it. **Delete** moves it to **Recently deleted**, where it can be restored for 30 days. **Delete forever** and **Empty** free the storage at once. Files in a drafts folder and saved .mattcut files are never deleted. A deleted draft that is still open in another tab comes back when that tab saves it.
 
 - Open **Projects** to start from a template. Replace the shots and adjust framing in each slot. Click the timeline name to create, duplicate, rename, switch or delete timelines that share the media bin.
 - **Media > Linked media** can reference local originals without copying them into browser storage. Restore permission or relink moved files from a folder. MattCut checks the file contents before accepting a match.
@@ -80,6 +103,8 @@ The portable format consists of a magic header, a big-endian manifest length, UT
 
 ## Shortcuts
 
+These are the defaults. Change them in **Settings > Shortcuts**.
+
 | Keys | Action |
 | --- | --- |
 | Space | Play or pause |
@@ -91,6 +116,8 @@ The portable format consists of a magic header, a big-endian manifest length, UT
 | Shift + Left / Right | Jump between cuts |
 | B, or Ctrl or Command + B | Split the selection |
 | Ctrl or Command + Shift + B | Split all tracks |
+| Shift + F | Freeze frame |
+| = / - / 0 | Zoom the preview in or out, fit it |
 | A / C | Select tool, blade |
 | [ / ] | Trim start or end to the playhead |
 | Q / W | Ripple trim start or end |

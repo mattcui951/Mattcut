@@ -1498,6 +1498,12 @@ export default function App() {
                   shots. Beat Cut rearranges unlocked shots to match the music. Use the project menu to save
                   or open a .mattcut file.
                 </p>
+                <p>
+                  Zoom the preview or place guides above the picture. Freeze a frame, split a shot at its scene
+                  changes, or select several recordings and sync them by sound. <b>Layout</b> gives one panel
+                  more room, and <b>Settings</b> has your shortcuts, playback and new projects. Deleted
+                  projects stay in <b>Projects</b> for 30 days.
+                </p>
                 <div className="keys">
                   {[
                     ...shortcuts.map(({ id, label }) => [allKeysOf(id), label]),
@@ -1505,6 +1511,8 @@ export default function App() {
                     ['Shift+Click', 'Select everything between two items'],
                     [clickKey + '+Wheel', 'Zoom the timeline'],
                     ['Shift+Wheel', 'Scroll in time'],
+                    [clickKey + '+Wheel on the preview', 'Zoom the preview'],
+                    ['Drag out of a ruler', 'Add a guide'],
                   ].filter(([key]) => key).map(([key, label]) => (
                     <div key={label}>
                       {label}
