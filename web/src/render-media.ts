@@ -10,6 +10,8 @@ import { ExportError } from './export-file'
 import type { Clip } from './model'
 import { loopTime, type Layer, type Picture } from './render-composition'
 
+type Source = Pick<Layer, 'clip' | 'time'> & { segment: Pick<Layer['segment'], 'id'> }
+
 export type ReadVideo = { frame: (time: number) => Promise<Picture>; dispose: () => void }
 export type ReadImage = { picture: Picture; close: () => void }
 /** How to read images, and videos that Mediabunny cannot decode. The page and the worker each have their own way. */
@@ -81,7 +83,7 @@ export class OfflineMedia {
     return info
   }
 
-  private video(layer: Layer): ReadVideo {
+  private video(layer: Source): ReadVideo {
     const { clip, segment } = layer
     const existing = this.videos.get(segment.id)
     if (existing) return existing
@@ -122,7 +124,7 @@ export class OfflineMedia {
     return reader
   }
 
-  async get(layer: Layer | undefined): Promise<Picture | undefined> {
+  async get(layer: Source | undefined): Promise<Picture | undefined> {
     if (!layer) return undefined
     const { clip } = layer
     try {
@@ -160,5 +162,19 @@ export class OfflineMedia {
     for (const id of this.videos.keys()) this.releaseSegment(id)
     for (const id of this.inputs.keys()) this.releaseClip(id)
     for (const id of this.images.keys()) this.releaseClip(id)
+  }
+}
+
+/** One picture of a video in the video's own size, as a PNG. */
+export async function readFrame(clip: Clip, time: number, readers: Readers, signal: AbortSignal): Promise<Blob> {
+  const media = new OfflineMedia(new Map([['frame', [time]]]), signal, readers)
+  try {
+    const picture = (await media.get({ clip, time, segment: { id: 'frame' } }))!
+    const [width, height] = 'videoWidth' in picture ? [picture.videoWidth, picture.videoHeight] : [picture.width, picture.height]
+    const canvas = new OffscreenCanvas(width, height)
+    canvas.getContext('2d')!.drawImage(picture, 0, 0)
+    return await canvas.convertToBlob({ type: 'image/png' })
+  } finally {
+    media.dispose()
   }
 }

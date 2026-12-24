@@ -1,7 +1,7 @@
 import type { Clip, Resolution, Scene } from './model'
 import type { ExportOptions, VideoFormat } from './render'
 import { renderExport, unsupportedSizes, type Sound } from './render-export'
-import { abortable, NeedsMainThread, type ReadImage, type Readers } from './render-media'
+import { abortable, NeedsMainThread, readFrame, type ReadImage, type Readers } from './render-media'
 
 export type ExportRequest =
   | {
@@ -13,6 +13,7 @@ export type ExportRequest =
       id?: string
     }
   | { type: 'cancel' }
+  | { type: 'frame'; clip: Clip; time: number }
   | { type: 'sizes'; ratio: Scene['ratio']; fps: number; format: VideoFormat | 'auto' }
 export type ExportReply =
   | { type: 'progress'; value: number }
@@ -56,6 +57,10 @@ globalThis.addEventListener('message', async ({ data }: MessageEvent<ExportReque
     return
   }
   try {
+    if (data.type === 'frame') {
+      reply({ type: 'done', blob: await readFrame(data.clip, data.time, readers, controller.signal) })
+      return
+    }
     const blob = await renderExport(
       data.scene,
       data.audio,

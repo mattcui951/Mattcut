@@ -18,6 +18,7 @@ import {
   Plus,
   RefreshCw,
   Shuffle,
+  Snowflake,
   Trash2,
   Upload,
   Waves,
@@ -31,8 +32,11 @@ import { VisualEditor, pipDefaults } from './visual'
 import type { Segment } from './model'
 import { overlapsLayer } from './editing'
 import { TrimButtons, type Trim } from './TrimButtons'
+import type { Command } from './ItemMenu'
 import { isLocked, mainLocked, tolerance } from './tracks'
 import { keyOf } from './shortcuts'
+
+const toolIcons: Record<string, typeof Copy> = { 'Freeze frame': Snowflake }
 
 function TransitionOptions() {
   return (
@@ -269,6 +273,8 @@ type EditorProps = {
   change: (patch: Partial<Segment>) => void
   isLayer: boolean
   trim: Trim
+  /** Further commands for the shot, under the trim buttons. */
+  tools: Command[]
   duplicate: () => void
   move: (n: 1 | -1) => void
 }
@@ -327,6 +333,7 @@ export function Inspector({
   change,
   isLayer,
   trim,
+  tools,
   duplicate,
   move,
 }: EditorProps) {
@@ -443,6 +450,17 @@ export function Inspector({
                   )}
                 </div>
                 <TrimButtons trim={trim} />
+                <div className="compactRow">
+                  {tools.map(({ label, keys, off, run }) => {
+                    const Icon = toolIcons[label]
+                    return (
+                      <button key={label} type="button" className="soft" title={keys ? `${label} (${keys})` : label} disabled={off} onClick={run}>
+                        <Icon size={14} />
+                        {label}
+                      </button>
+                    )
+                  })}
+                </div>
                 {isLayer && (
                   <div className="compactRow">
                     <button className="soft" onClick={() => move(-1)} disabled={!overlapsLayer(p, selected, -1)}>

@@ -28,6 +28,7 @@ const commands: Record<string, Command> = {
   Split: { act: press('b') },
   'Split with Ctrl': { act: press('Control+b') },
   'Split all': { act: press('Control+Shift+B') },
+  'Freeze frame': { act: async (s) => { await s.page.keyboard.press('Shift+F'); await s.idle() } },
   'Trim start': { act: press('[') },
   'Trim end': { act: press(']') },
   'Ripple trim start': { act: press('q') },
@@ -109,6 +110,7 @@ async function prepare(s: Studio, info: Parameters<typeof openProject>[1], data:
 }
 const settled = async (page: Page, s: Studio) => {
   await page.waitForTimeout(120)
+  await s.idle()
   await s.saved()
 }
 
@@ -190,7 +192,7 @@ async function everyEntry(s: Studio, info: Parameters<typeof openProject>[1], se
     await settled(page, s)
     expect.soft(whole(await s.draft()), name + ', undone').toEqual(before)
   }
-  for (const name of ['Split', 'Split all tracks', 'Cut', 'Paste', 'Duplicate', 'Disable', 'Lock', 'Hide track', 'Mute track', 'Lock track', 'Delete']) {
+  for (const name of ['Split', 'Split all tracks', 'Freeze frame', 'Cut', 'Paste', 'Duplicate', 'Disable', 'Lock', 'Hide track', 'Mute track', 'Lock track', 'Delete']) {
     await select('o-low')
     await run(name)
   }
@@ -203,7 +205,7 @@ async function everyEntry(s: Studio, info: Parameters<typeof openProject>[1], se
   }
   await run('Group')
 }
-const entry = (page: Page, name: string) => page.getByRole('menu', { name: 'Selected items' }).locator('button').filter({ hasText: RegExp(`^${name}(Ctrl|Delete|[A-Z]$|$)`) })
+const entry = (page: Page, name: string) => page.getByRole('menu', { name: 'Selected items' }).locator('button').filter({ hasText: RegExp(`^${name}(Ctrl|Shift|Delete|[A-Z]$|$)`) })
 
 test('[MNU-01] every command and the attributes dialog work with the keyboard alone', async ({ studio: s, page }, info) => {
   test.slow()

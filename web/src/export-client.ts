@@ -1,17 +1,18 @@
 import type { ExportReply, ExportRequest } from './export-worker'
-import type { Resolution, Scene } from './model'
+import type { Clip, Resolution, Scene } from './model'
 import type { ExportOptions, VideoFormat } from './render'
 import type { Sound } from './render-export'
 
 /** How long a cancelled worker may take to clean up before it is stopped. */
 const cancelLimit = 800
 
+const plainClip = ({ id, name, kind, duration, url, width, height }: Clip): Clip =>
+  ({ id, name, kind, duration, url: new URL(url, document.baseURI).href, thumb: '', width, height })
+
 /** The parts of a project that drawing needs, without what cannot be sent to a worker. */
 export function exportScene(scene: Scene): Scene {
   const { overlays, background, canvasFill, fps, texts, tracks, segments, beats, transition, zoom, duration, ratio } = scene
-  const clips = scene.clips.map(({ id, name, kind, duration, url, width, height }) => ({
-    id, name, kind, duration, url: new URL(url, document.baseURI).href, thumb: '', width, height,
-  }))
+  const clips = scene.clips.map(plainClip)
   return { overlays, background, canvasFill, fps, texts, tracks, clips, segments, beats, transition, zoom, duration, ratio }
 }
 
@@ -37,6 +38,24 @@ export async function findUnsupportedSizes(
   })
   worker.terminate()
   return answer ?? (await import('./render-export')).unsupportedSizes(ratio, fps, format)
+}
+
+/** Reads one picture of a video as a PNG, in the same way as the export. */
+export async function readFrame(source: Clip, time: number): Promise<Blob> {
+  const worker = startWorker(), clip = plainClip(source)
+  const blob = await new Promise<Blob | undefined>((resolve, reject) => {
+    worker.onmessage = ({ data }: MessageEvent<ExportReply>) =>
+      data.type === 'error' ? reject(Error(data.message)) : resolve(data.type === 'done' ? data.blob : undefined)
+    // The worker could not start or stopped by itself.
+    worker.onerror = (event) => {
+      event.preventDefault()
+      resolve(undefined)
+    }
+    worker.postMessage({ type: 'frame', clip, time } satisfies ExportRequest)
+  }).finally(() => worker.terminate())
+  if (blob) return blob
+  const [{ readFrame }, { elementReaders }] = await Promise.all([import('./render-media'), import('./media-elements')])
+  return readFrame(clip, time, elementReaders, new AbortController().signal)
 }
 
 /** Runs the export in a worker. Gives nothing when it has to run on the main thread instead. */

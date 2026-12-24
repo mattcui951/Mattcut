@@ -44,6 +44,7 @@ const groups = {
     { id: 'pasteAttributes', label: 'Paste attributes', keys: ['ctrl+alt+v'] },
     { id: 'split', label: 'Split', keys: ['b', 'ctrl+b'] },
     { id: 'splitAll', label: 'Split all tracks', keys: ['ctrl+shift+b'] },
+    { id: 'freeze', label: 'Freeze frame', keys: ['shift+f'], once: true },
     { id: 'trimStart', label: 'Trim start', keys: ['['] },
     { id: 'trimEnd', label: 'Trim end', keys: [']'] },
     { id: 'rippleStart', label: 'Ripple trim start', keys: ['q'] },

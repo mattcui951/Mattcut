@@ -74,6 +74,8 @@ import { LayoutMenu, useLayout } from './LayoutMenu'
 import { isMac } from './popover'
 import { useGuides } from './guides'
 import { usePlayer } from './player'
+import { freeze, freezeName, sourceTime, videoUnder } from './freeze'
+import { readFrame } from './export-client'
 import { usePreviewZoom, zoomChoices, zoomLabel } from './preview-zoom'
 import { useStoredChoice } from './choice'
 import { ItemMenu, type Command, type ItemMenuHandle } from './ItemMenu'
@@ -87,6 +89,7 @@ import { previewDimensions, previewQualities, type PreviewQuality } from './rend
 
 import { exportDimensions, resolutions, type Resolution, type Segment } from './model'
 
+const offlineMedia = 'Video unavailable here. Relink it in Media or try Chrome. Only a still preview is shown.'
 const clickKey = isMac ? '⌘' : 'Ctrl'
 
 function append(current: Project, clips: Media[]) {
@@ -245,7 +248,7 @@ export default function App() {
     setAttributes(null)
     say(
       n.clips.some((c) => c.offline)
-        ? 'Video unavailable here. Relink it in Media or try Chrome. Only a still preview is shown.'
+        ? offlineMedia
         : '',
     )
     init(true)
@@ -604,11 +607,32 @@ export default function App() {
   const blocked = !some.length || some.some((item) => isLocked(p, item))
   const ownTrack = p.tracks.find(({ id }) => some.length && id === (some.at(-1)!.track ?? 'main'))
   const flip = (key: 'hidden' | 'muted' | 'locked') => () => edit(patchTrack(p, ownTrack!.id, { [key]: !ownTrack![key] }))
+  /** The project as it is now, for work that takes a while. */
+  const latest = useRef(p)
+  latest.current = p
+  function freezeFrame() {
+    const shot = videoUnder(p, primary && isShot(primary) ? primary : undefined, time)
+    if (!shot) return say('Move the playhead over a video shot to freeze a frame.')
+    const clip = p.clips.find(({ id }) => id === shot.clipId)!
+    if (clip.offline) return say(offlineMedia)
+    safe(() => {
+      // Finds a lock before the reading starts.
+      protect(p, freeze(p, shot, time, clip).project)
+      void run('Freezing the frame…', async () => {
+        const picture = await readFrame(clip, sourceTime(clip, shot, time))
+        const still = await loadMedia(new File([picture], freezeName(clip.name, time, fps), { type: 'image/png' }))
+        if (latest.current !== p) return URL.revokeObjectURL(still.url)
+        const { project, id } = freeze(p, shot, time, still)
+        if (edit(project)) setIds([id])
+      })
+    })
+  }
   const commands = {
     split: { label: 'Split', keys: keyOf('split'), off: !some.some((item) => canSplit(item, time)) || some.some((item) => isLocked(p, item) && canSplit(item, time)), run: split },
     splitAll: {
       label: 'Split all tracks', keys: keyOf('splitAll'), off: !underPlayhead(p, time).length, run: () => cut(time),
     },
+    freeze: { label: 'Freeze frame', keys: keyOf('freeze'), off: !items.size, run: freezeFrame },
     cut: { label: 'Cut', keys: keyOf('cut'), off: blocked, run: () => copy(true) },
     copy: { label: 'Copy', keys: keyOf('copy'), off: !some.length, run: () => copy() },
     paste: { label: 'Paste', keys: keyOf('paste'), off: !clipboard, run: () => paste() },
@@ -766,6 +790,7 @@ export default function App() {
     pasteAttributes: () => perform(commands.pasteAttributes),
     split,
     splitAll: () => commands.splitAll.run(),
+    freeze: () => perform(commands.freeze),
     trimStart: () => trim('start'),
     trimEnd: () => trim('end'),
     rippleStart: () => trim('start', true),
@@ -1000,6 +1025,7 @@ export default function App() {
         isLayer,
         trim,
         move,
+        tools: [commands.freeze],
       }}
       lock={() => selected && lock([selected.id])}
       select={select}
@@ -1199,7 +1225,7 @@ export default function App() {
           <ItemMenu
             ref={itemMenu}
             groups={[
-              [commands.split, commands.splitAll],
+              [commands.split, commands.splitAll, commands.freeze],
               [commands.cut, commands.copy, commands.paste, commands.duplicate, commands.copyAttributes, commands.pasteAttributes],
               [commands.group, commands.ungroup, commands.disable, commands.lock],
               [commands.all, commands.before, commands.after],

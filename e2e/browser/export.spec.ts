@@ -141,6 +141,11 @@ test('[STATE-06] export refuses a project whose video is only a still preview', 
   await page.getByLabel('Open MattCut project').setInputFiles({ name: 'offline.mattcut', mimeType: 'application/octet-stream', buffer: bytes })
   await expect(page.getByText('Still preview · relink video')).toBeVisible()
   await expect(s.notice).toContainText('Relink it in Media')
+  // Freezing a frame needs the video as well.
+  await expect(s.notice).toHaveCount(0, { timeout: 8000 })
+  await page.keyboard.press('Shift+F')
+  await expect(s.notice).toContainText('Relink it in Media')
+  await expect(s.shots).toHaveCount(1)
   await s.click('Export')
   await s.click('Export video')
   await expect(panel(s).getByRole('alert')).toHaveText('Relink unavailable videos in Media before exporting.')
