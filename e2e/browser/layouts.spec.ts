@@ -1,6 +1,6 @@
 import type { Page } from '@playwright/test'
 import { layers, openProject } from '../project'
-import { test, expect } from '../studio'
+import { test, expect, Studio } from '../studio'
 
 const names = ['Default', 'Media', 'Timeline', 'Tall preview']
 async function choose(page: Page, name: string) {
@@ -118,3 +118,60 @@ test('[LAY-07] the Tab key follows what is seen, and the notice stays below the 
   await page.keyboard.press('ArrowUp')
   await expect(page.getByRole('radio', { name: 'Timeline' })).toBeChecked()
 })
+
+for (const touch of [false, true])
+  test(`[LAY-08] every button of the timeline toolbar can be reached in the four layouts, by ${touch ? 'touch' : 'mouse'}`, async ({ browser, baseURL }) => {
+    test.slow()
+    const context = await browser.newContext({ baseURL, viewport: { width: 1440, height: 900 }, serviceWorkers: 'block', ...(touch && { hasTouch: true, isMobile: true }) })
+    const page = await context.newPage(), s = new Studio(page)
+    await s.open()
+    await page.locator('.sequence-trigger').click()
+    await s.click('Rename timeline')
+    await page.getByLabel('Timeline name').fill('A timeline whose name does not fit into the button')
+    await s.click('Save name')
+    await page.keyboard.press('Home')
+    if (await s.button('Add beat').count()) await s.click('Add beat')
+    await expect(s.button('Remove beat')).toBeVisible()
+    const measure = () => page.evaluate(() => {
+      const bar = document.querySelector('.tools')!, { x, right } = bar.getBoundingClientRect()
+      const parts = [...bar.querySelectorAll<HTMLElement>('button, input')]
+      return {
+        width: bar.clientWidth, gap: getComputedStyle(bar).columnGap, scrolls: bar.scrollWidth > bar.clientWidth,
+        texts: ['Split', 'Remove beat'].filter((text) => [...bar.querySelectorAll('span')].some((el) => el.textContent === text && el.offsetWidth)),
+        slider: bar.querySelector('input')!.offsetWidth, name: parts[0].offsetWidth,
+        parts: parts.map((el) => {
+          el.focus()
+          const box = el.getBoundingClientRect(), style = getComputedStyle(el), icon = el.querySelector('svg')?.getBoundingClientRect()
+          const ring = el.disabled ? 0 : parseFloat(style.outlineOffset) + parseFloat(style.outlineWidth)
+          return { title: el.title, left: box.x - x, right: right - box.right, width: box.width, height: box.height, icon: icon?.width, side: style.paddingLeft, ring }
+        }),
+      }
+    })
+    const usual = await measure()
+    for (const layout of names) {
+      await page.setViewportSize({ width: 1440, height: 900 })
+      await choose(page, layout)
+      for (const width of [1440, 1280, 1024]) await test.step(`${layout} ${width}`, async () => {
+        await page.setViewportSize({ width, height: 800 })
+        const now = await measure(), tight = layout === 'Tall preview' && width === 1024
+        expect(now.name).toBe(160)
+        for (const [i, one] of now.parts.entries()) {
+          expect([one.height, one.icon], one.title).toEqual([usual.parts[i].height, usual.parts[i].icon])
+          if (!(touch && tight)) expect(Math.min(one.left - Math.max(one.ring, 0), one.right - Math.max(one.ring, 0)), one.title).toBeGreaterThanOrEqual(0)
+          if (one.icon && i && tight && !touch) {
+            expect(one.width, one.title).toBeGreaterThanOrEqual(26)
+            expect(one.ring, one.title).toBeLessThanOrEqual(0)
+          }
+        }
+        expect(now.scrolls).toBe(touch && tight)
+        expect(now.slider).toBeGreaterThanOrEqual(56)
+        // The texts go only after the slider, and the slider only after the gaps.
+        if (now.texts.length < 2) expect([now.texts, now.slider]).toEqual([[], 56])
+        if (now.slider < 90) expect(now.gap).toBe('0px')
+        expect(now.parts[4].side).toBe(tight && !touch ? '4px' : '7px')
+        if (layout !== 'Tall preview') expect([now.gap, now.slider, now.texts.length]).toEqual([width > 1140 ? '4px' : '0px', 90, 2])
+        for (const name of ['Split', 'Remove beat']) await expect(s.button(name)).toHaveAttribute('title', /\((B|M)\)$/)
+      })
+    }
+    await context.close()
+  })

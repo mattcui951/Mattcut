@@ -374,6 +374,49 @@
   overflow-x: auto;
   scrollbar-width: thin;
 }
+/* Room for all buttons, with the longest name and beat text: first from the gaps, then the slider, then the texts. */
+@media (min-width: 801px) {
+  .timeline {
+    container-type: inline-size;
+  }
+  @container (max-width: 1071px) {
+    .tools {
+      gap: 0;
+    }
+  }
+  @container (max-width: 987px) {
+    .tools {
+      padding: 0 5px;
+    }
+    .tools .divider {
+      margin-inline: 0;
+    }
+    .tools input[type='range'] {
+      margin: 0;
+    }
+  }
+  @container (max-width: 933px) {
+    .tools input[type='range'] {
+      width: 56px;
+    }
+  }
+  @container (max-width: 899px) {
+    .tools button > span:not(.sequence-name) {
+      display: none;
+    }
+  }
+}
+@media (min-width: 801px) and (not (pointer: coarse)) {
+  @container (max-width: 776px) {
+    .tools button {
+      min-width: 26px;
+      padding: 0 4px;
+    }
+    .tools button:focus-visible {
+      outline-offset: -2px;
+    }
+  }
+}
 @media (max-width: 910px) {
   .layout {
     display: none !important;

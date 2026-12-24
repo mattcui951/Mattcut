@@ -358,6 +358,7 @@ export function Timeline({
         </div>
         <button
           title={hint('Split at playhead', 'split')}
+          aria-label="Split"
           onClick={split.run}
           disabled={split.off}
         >
