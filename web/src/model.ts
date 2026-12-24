@@ -56,6 +56,10 @@ export function exportDimensions(ratio: Scene['ratio'], height: number) {
   }
 }
 
+const exportRates = [24, 25, 30, 60]
+/** The frame rate of an export. */
+export const frameRate = ({ fps }: Pick<Scene, 'fps'>) => (fps && exportRates.includes(fps) ? fps : 30)
+
 /** Which encoder an export asks the browser for. */
 export const encoders = {
   'no-preference': 'Automatic',

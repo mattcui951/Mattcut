@@ -46,6 +46,29 @@ export async function abortable<T>(promise: Promise<T>, signal: AbortSignal): Pr
   }
 }
 
+/** The picture track of a file with the colours that browsers assume for it, or nothing where it cannot be decoded. */
+export async function readableTrack(input: Input): Promise<InputVideoTrack | null> {
+  const track = await input.getPrimaryVideoTrack()
+  if (!track || !(await track.canDecode())) return null
+  // Small videos often carry no colour details. Browsers then play those below 720 lines as Rec. 601 while
+  // Mediabunny assumes Rec. 709, and the export would not match the preview.
+  const config = await track.getDecoderConfig()
+  if (config && config.colorSpace?.matrix == null && (await track.getCodedHeight()) < 720) {
+    const sd = 'smpte170m'
+    config.colorSpace = Object.assign(config.colorSpace ?? {}, { matrix: sd, primaries: sd, transfer: sd, fullRange: false } as const)
+  }
+  return track
+}
+
+/** Reads a picture in a worker, which has no image elements. */
+export async function readBitmap(clip: Clip, signal: AbortSignal): Promise<ReadImage> {
+  const response = await fetch(clip.url, { signal })
+  if (!response.ok) throw new Error(`Status ${response.status}`)
+  // The compositor takes bitmaps as they are, with colour already multiplied by transparency.
+  const picture = await abortable(createImageBitmap(await response.blob(), { premultiplyAlpha: 'premultiply' }), signal)
+  return { picture, close: () => picture.close() }
+}
+
 export class OfflineMedia {
   private readonly images = new Map<string, Promise<ReadImage>>()
   private readonly inputs = new Map<string, { input: Input; info: Promise<VideoTrack | null> }>()
@@ -68,16 +91,8 @@ export class OfflineMedia {
       }),
     })
     const info = (async () => {
-      const track = await input.getPrimaryVideoTrack()
-      if (!track || !(await track.canDecode())) return null
-      // Small videos often carry no colour details. Browsers then play those below 720 lines as Rec. 601 while
-      // Mediabunny assumes Rec. 709, and the export would not match the preview.
-      const config = await track.getDecoderConfig()
-      if (config && config.colorSpace?.matrix == null && (await track.getCodedHeight()) < 720) {
-        const sd = 'smpte170m'
-        config.colorSpace = Object.assign(config.colorSpace ?? {}, { matrix: sd, primaries: sd, transfer: sd, fullRange: false } as const)
-      }
-      return { track, firstTimestamp: await track.getFirstTimestamp() }
+      const track = await readableTrack(input)
+      return track && { track, firstTimestamp: await track.getFirstTimestamp() }
     })().catch(() => null)
     this.inputs.set(clip.id, { input, info })
     return info

@@ -9,13 +9,13 @@ type WorkerFileHandle = FileSystemFileHandle & { createSyncAccessHandle: () => P
 // Finished exports stay in the browser's private storage while they are on screen, named <id>.<format>.
 const folder = 'exports'
 const lockName = (id: string) => 'mattcut-export:' + id
-const directory = async () =>
-  (await navigator.storage.getDirectory()).getDirectoryHandle(folder, { create: true })
+export const directory = async (name = folder) =>
+  (await navigator.storage.getDirectory()).getDirectoryHandle(name, { create: true })
 
-function noSpace(bytes: number) {
-  const size = bytes < 1e9 ? `${Math.max(1, Math.round(bytes / 1e6))} MB` : `${(bytes / 1e9).toFixed(1)} GB`
-  return new ExportError(`Not enough free space for this export. It needs about ${size}.`)
-}
+export const sizeText = (bytes: number) =>
+  bytes < 1e9 ? `${bytes && Math.max(1, Math.round(bytes / 1e6))} MB` : `${(bytes / 1e9).toFixed(1)} GB`
+export const noSpace = (bytes: number, what = 'this') =>
+  new ExportError(`Not enough free space for ${what}. It needs about ${sizeText(bytes)}.`)
 
 export type ExportFile = {
   writable: WritableStream<StreamTargetChunk>
@@ -26,16 +26,16 @@ export type ExportFile = {
 }
 
 /** Opens a file to write to, or gives nothing where private storage is unavailable. */
-export async function openExportFile(id: string, extension: string, bytes: number): Promise<ExportFile | undefined> {
-  const name = id + extension
+export async function openExportFile(name: string, bytes: number, where = folder): Promise<ExportFile | undefined> {
+  const full = () => noSpace(bytes, where === folder ? 'this export' : undefined)
   let files: FileSystemDirectoryHandle
   try {
-    files = await directory()
+    files = await directory(where)
   } catch {
     return undefined
   }
   const { quota, usage = 0 } = await navigator.storage.estimate()
-  if (quota !== undefined && quota - usage < bytes) throw noSpace(bytes)
+  if (quota !== undefined && quota - usage < bytes) throw full()
 
   let write: (chunk: StreamTargetChunk) => void | Promise<void>
   let close: () => void | Promise<void>
@@ -46,7 +46,7 @@ export async function openExportFile(id: string, extension: string, bytes: numbe
     if (typeof document === 'undefined') {
       const access = await (handle as WorkerFileHandle).createSyncAccessHandle()
       write = ({ data, position }) => {
-        if (access.write(data, { at: position }) < data.byteLength) throw noSpace(bytes)
+        if (access.write(data, { at: position }) < data.byteLength) throw full()
       }
       close = () => access.close()
     } else {
@@ -66,7 +66,7 @@ export async function openExportFile(id: string, extension: string, bytes: numbe
         try {
           await write(chunk)
         } catch (error) {
-          throw error instanceof DOMException && error.name === 'QuotaExceededError' ? noSpace(bytes) : error
+          throw error instanceof DOMException && error.name === 'QuotaExceededError' ? full() : error
         }
       },
       close: closeOnce,
@@ -83,10 +83,11 @@ export async function openExportFile(id: string, extension: string, bytes: numbe
   }
 }
 
-async function removeFiles(id: string) {
-  const files = await directory()
+/** Removes the file with this name, with any extension. */
+export async function removeFiles(id: string, where = folder) {
+  const files = await directory(where)
   const names: string[] = []
-  for await (const name of files.keys()) if (name.startsWith(id)) names.push(name)
+  for await (const name of files.keys()) if (name === id || name.startsWith(id + '.')) names.push(name)
   for (const name of names)
     // A worker that was just stopped can keep its file open for a moment.
     for (let attempt = 0; attempt < 20; attempt++) {

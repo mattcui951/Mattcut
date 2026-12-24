@@ -1,6 +1,6 @@
 import { Compositor } from './compositor'
 import { exportInWorker, exportScene } from './export-client'
-import { holdExport } from './export-file'
+import { holdExport, openExportFile } from './export-file'
 import { exportDimensions, type Clip, type EncoderChoice, type Resolution, type Scene, type Segment } from './model'
 import {
   Composition,
@@ -16,8 +16,11 @@ import {
 
 export type VideoFormat = 'mp4' | 'mov' | 'webm'
 export type ExportOptions = {
-  format?: VideoFormat | 'auto'
+  /** `part` is for a rendered part of the timeline, which only the preview reads. */
+  format?: VideoFormat | 'auto' | 'part'
   bitrate?: number
+  /** Only these frames, from the first to the one before the end. */
+  frames?: [first: number, end: number]
   encoder?: EncoderChoice
   onVideoBitrate?: (averageBitsPerSecond: number) => void
 }
@@ -56,7 +59,7 @@ export async function exportVideo(
       blob = await renderExport(plain, sound, height, onProgress, signal, options ?? {}, {
         canvas: document.createElement('canvas'),
         readers: elementReaders,
-        id,
+        open: id ? (extension, bytes) => openExportFile(id + extension, bytes) : undefined,
       })
     }
     if (dismiss) dismissals.set(blob, dismiss)

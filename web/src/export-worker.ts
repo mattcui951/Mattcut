@@ -1,7 +1,8 @@
 import type { Clip, Resolution, Scene } from './model'
+import { openExportFile } from './export-file'
 import type { ExportOptions, VideoFormat } from './render'
 import { renderExport, unsupportedSizes, type Sound } from './render-export'
-import { abortable, NeedsMainThread, readFrame, type ReadImage, type Readers } from './render-media'
+import { NeedsMainThread, readBitmap, readFrame, type ReadImage, type Readers } from './render-media'
 
 export type ExportRequest =
   | {
@@ -25,11 +26,7 @@ export type ExportReply =
 
 async function readImage(clip: Clip, signal: AbortSignal): Promise<ReadImage> {
   try {
-    const response = await fetch(clip.url, { signal })
-    if (!response.ok) throw new Error(`Status ${response.status}`)
-    // The compositor takes bitmaps as they are, with colour already multiplied by transparency.
-    const picture = await abortable(createImageBitmap(await response.blob(), { premultiplyAlpha: 'premultiply' }), signal)
-    return { picture, close: () => picture.close() }
+    return await readBitmap(clip, signal)
   } catch {
     signal.throwIfAborted()
     throw new NeedsMainThread()
@@ -68,7 +65,7 @@ globalThis.addEventListener('message', async ({ data }: MessageEvent<ExportReque
       (value) => reply({ type: 'progress', value }),
       controller.signal,
       { ...data.options, onVideoBitrate: (value) => reply({ type: 'bitrate', value }) },
-      { canvas: new OffscreenCanvas(1, 1), readers, id: data.id },
+      { canvas: new OffscreenCanvas(1, 1), readers, open: data.id ? (extension, bytes) => openExportFile(data.id + extension, bytes) : undefined },
     )
     reply({ type: 'done', blob })
   } catch (error) {

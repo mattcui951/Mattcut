@@ -16,6 +16,7 @@ import {
   defaultVideoBitrate,
   encoders,
   exportDimensions,
+  frameRate,
   resolutions,
   type EncoderChoice,
   type Resolution,
@@ -23,16 +24,23 @@ import {
 } from './model'
 import type { ExportOptions, VideoFormat } from './render'
 import { Compositor } from './compositor'
-import { ExportError, openExportFile } from './export-file'
+import { ExportError, type ExportFile } from './export-file'
+import { keyFrameInterval } from './make-copy'
 import { Composition, mediaLayers, type Layer } from './render-composition'
 import { abortable, NeedsMainThread, OfflineMedia, type Readers } from './render-media'
 
 /** Decoded sound as plain arrays, so that it can be handed to a worker. */
 export type Sound = { sampleRate: number; length: number; channels: Float32Array[] }
-/** What differs between the export worker and the main thread. Without an id the result stays in memory. */
-export type Surroundings = { canvas: HTMLCanvasElement | OffscreenCanvas; readers: Readers; id?: string }
+/** What differs between the export worker and the main thread. */
+export type Surroundings = {
+  canvas: HTMLCanvasElement | OffscreenCanvas
+  readers: Readers
+  /** Opens the file for the result, which otherwise stays in memory. */
+  open?: (extension: string, bytes: number) => Promise<ExportFile | undefined>
+  /** Runs before each frame, and can make it wait. */
+  turn?: () => Promise<void>
+}
 
-const FRAME_RATES = [24, 25, 30, 60]
 const AUDIO_RATE = 48_000
 const AUDIO_BITRATE = 160_000
 const AUDIO_QUALITY = new Quality({ bitrate: AUDIO_BITRATE })
@@ -45,6 +53,7 @@ const PROFILES = {
   mp4: [MP4],
   webm: [WEBM, WEBM_VP8],
   mov: [MOV, { ...MOV, audio: 'pcm-s16' }],
+  part: [MP4, WEBM_VP8],
 } as const
 type Encoder = (typeof PROFILES)[keyof typeof PROFILES][number]
 
@@ -61,11 +70,11 @@ export async function unsupportedSizes(ratio: Scene['ratio'], fps: number, forma
   return resolutions.filter((_size, index) => !supported[index])
 }
 
-function renderPlan(composition: Composition, frameCount: number, fps: number) {
+function renderPlan(composition: Composition, first: number, end: number, fps: number) {
   const videoTimes = new Map<string, number[]>()
   const lastReaderFrame = new Map<string, number>()
   const lastClipFrame = new Map<string, number>()
-  for (let index = 0; index < frameCount; index++) {
+  for (let index = first; index < end; index++) {
     for (const { key, clip, time } of mediaLayers(composition.frame(index / fps))) {
       lastClipFrame.set(clip.id, index)
       if (clip.kind !== 'video') continue
@@ -94,9 +103,10 @@ function audioSample({ channels, sampleRate }: Sound, start: number, end: number
 async function encode(
   encoder: Encoder,
   compositor: Compositor,
-  { canvas, readers, id }: Surroundings,
+  { canvas, readers, open, turn }: Surroundings,
   composition: Composition,
-  frameCount: number,
+  [first, end]: [first: number, end: number],
+  keyFrames: number | undefined,
   fps: number,
   plan: ReturnType<typeof renderPlan>,
   track: Sound | null,
@@ -107,10 +117,11 @@ async function encode(
   onProgress: (fraction: number) => void,
   signal: AbortSignal,
 ) {
+  const frameCount = end - first
   const local = new AbortController()
   const active = AbortSignal.any([signal, local.signal])
   const media = new OfflineMedia(plan.videoTimes, active, readers)
-  const file = id && (await openExportFile(id, new encoder.format().fileExtension, expectedBytes))
+  const file = await open?.(new encoder.format().fileExtension, expectedBytes)
   // Leaves room for the index at the start, so that the file plays before it is fully loaded.
   const reserve = !!file && encoder.format !== WebMOutputFormat
   const memory = new BufferTarget()
@@ -122,6 +133,7 @@ async function encode(
   const video = new CanvasSource(canvas, {
     codec: encoder.video,
     quality: videoQuality,
+    keyFrameInterval: keyFrames,
     hardwareAcceleration,
     onEncodedPacket: (packet) => {
       videoBytes += packet.data.byteLength
@@ -144,7 +156,8 @@ async function encode(
   let finished = false
   try {
     await abortable(output.start(), active)
-    for (let index = 0; index < frameCount; index++) {
+    for (let index = first; index < end; index++) {
+      await turn?.()
       active.throwIfAborted()
       const time = index / fps
       if (track && audio && audioCursor < audioLength && audioCursor / track.sampleRate < (index + 1) / fps) {
@@ -170,13 +183,13 @@ async function encode(
         throw new ExportError(error instanceof Error ? error.message : String(error))
       }
       if (compositor.lost) throw new ExportError('The graphics card was reset during export. Try again.')
-      await abortable(video.add(time, 1 / fps), active)
+      await abortable(video.add((index - first) / fps, 1 / fps), active)
 
       for (const layer of layers) {
         if (plan.lastReaderFrame.get(layer.key) === index) media.releaseVideo(layer.key)
         if (plan.lastClipFrame.get(layer.clip.id) === index) media.releaseClip(layer.clip.id)
       }
-      if (index % 5 === 0) onProgress(((index + 1) / frameCount) * 0.97)
+      if (index % 5 === 0) onProgress(((index - first + 1) / frameCount) * 0.97)
       if (index % 20 === 0) await new Promise<void>((resolve) => setTimeout(resolve, 0))
     }
 
@@ -206,7 +219,7 @@ export async function renderExport(
   height: Resolution,
   onProgress: (fraction: number) => void,
   signal: AbortSignal,
-  { format = 'auto', bitrate = defaultVideoBitrate(height), encoder: acceleration = 'no-preference', onVideoBitrate }: ExportOptions,
+  { format = 'auto', bitrate = defaultVideoBitrate(height), encoder: acceleration = 'no-preference', frames, onVideoBitrate }: ExportOptions,
   surroundings: Surroundings,
 ): Promise<Blob> {
   signal.throwIfAborted()
@@ -230,12 +243,14 @@ export async function renderExport(
     if (!composition.backdrop.picture && typeof document === 'undefined') throw new NeedsMainThread()
   }
 
-  const fps = scene.fps && FRAME_RATES.includes(scene.fps) ? scene.fps : 30
+  const fps = frameRate(scene)
   const frameCount = Math.ceil(scene.duration * fps)
+  const range: [number, number] = frames ? [frames[0], Math.min(frames[1], frameCount)] : [0, frameCount]
   const audioLength = audio ? Math.min(audio.length, Math.round(scene.duration * audio.sampleRate)) : 0
   const videoQuality = new Quality({ bitrate })
-  const expectedBytes = (((bitrate + (audioLength ? AUDIO_BITRATE : 0)) * scene.duration) / 8) * 1.1
-  const plan = renderPlan(composition, frameCount, fps)
+  const seconds = frames ? (range[1] - range[0]) / fps : scene.duration
+  const expectedBytes = (((bitrate + (audioLength ? AUDIO_BITRATE : 0)) * seconds) / 8) * 1.1
+  const plan = renderPlan(composition, ...range, fps)
   let progress = 0
   const report = (value: number) => {
     if (value <= progress) return
@@ -284,7 +299,8 @@ export async function renderExport(
           compositor,
           surroundings,
           composition,
-          frameCount,
+          range,
+          format === 'part' ? keyFrameInterval : undefined,
           fps,
           plan,
           audio,
@@ -311,7 +327,7 @@ export async function renderExport(
   }
 
   const detail = encodeError instanceof Error ? ` ${encodeError.message}` : ''
-  const selection = format === 'auto' ? 'Video' : format.toUpperCase()
+  const selection = format === 'auto' || format === 'part' ? 'Video' : format.toUpperCase()
   const choice = acceleration === 'no-preference' ? '' : ` with the encoder set to ${encoders[acceleration]}`
   throw new Error(
     `${selection} export is unavailable at ${width} × ${outputHeight}, ${fps} fps and ${bitrate / 1000} kbps${choice}. Try a different export setting or browser.${detail}`,
