@@ -11,6 +11,7 @@ import {
   type EncoderChoice,
   type Resolution,
 } from './model'
+import { findUnsupportedSizes } from './export-client'
 import { dismissExport, exportVideo, type VideoFormat } from './render'
 import './ExportPanel.css'
 
@@ -79,15 +80,12 @@ export function ExportPanel({
       .replace(/[. ]+$/g, '') || 'MattCut'
 
   useEffect(() => {
-    let current = true
-    void import('./render-export')
-      .then(({ unsupportedSizes }) => unsupportedSizes(p.ratio, fps, format))
-      .then((sizes) => current && setUnsupported(sizes))
+    const controller = new AbortController()
+    findUnsupportedSizes(p.ratio, fps, format, controller.signal)
+      .then((sizes) => !controller.signal.aborted && setUnsupported(sizes))
       // The export itself explains a size that does not work.
       .catch(() => undefined)
-    return () => {
-      current = false
-    }
+    return () => controller.abort()
   }, [p.ratio, fps, format])
 
   useEffect(() => {

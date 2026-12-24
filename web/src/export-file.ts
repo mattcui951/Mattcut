@@ -110,15 +110,13 @@ export async function holdExport(id: string): Promise<() => Promise<void>> {
   }
 }
 
-/** Removes files left by a closed or crashed page. Files another tab still shows are locked and stay. */
+/** Removes files left by a closed or crashed page. Files another tab still shows are locked and stay until it lets go. */
 export async function cleanExports() {
   try {
     const ids = new Set<string>()
     for await (const name of (await directory()).keys()) ids.add(name.split('.')[0])
-    for (const id of ids)
-      await navigator.locks.request(lockName(id), { ifAvailable: true }, async (lock) => {
-        if (lock) await removeFiles(id)
-      })
+    // Waits for a file in use. A page that just closed can still hold its lock for a moment.
+    await Promise.all([...ids].map((id) => navigator.locks.request(lockName(id), () => removeFiles(id))))
   } catch {
     // Without private storage there is nothing to remove.
   }

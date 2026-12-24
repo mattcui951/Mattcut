@@ -282,6 +282,8 @@ export const test = base.extend<{ studio: Studio }>({
       return route.abort()
     })
     await use(studio)
+    // A worker can still be loading when the test ends.
+    if (!page.isClosed()) await page.unrouteAll({ behavior: 'ignoreErrors' })
     const unexpected = studio.problems.filter((line) => !studio.expected.some((pattern) => pattern.test(line)))
     expect(unexpected, 'no page errors, console errors or external requests').toEqual([])
   },

@@ -41,15 +41,8 @@ test('[EXP-03] both resolution lists offer all five sizes, and the project\'s ow
 })
 
 test('[EXP-03] a size the encoder cannot do for the format and frame rate is disabled', async ({ studio: s, page }) => {
-  await page.addInitScript(() => {
-    // H.264 stops at 1080p here, and at 720p for 60 fps. VP9 can do everything.
-    const check = VideoEncoder.isConfigSupported.bind(VideoEncoder)
-    VideoEncoder.isConfigSupported = async (config) => {
-      const { codec, height, framerate } = config
-      if (codec.startsWith('vp')) return { supported: true, config }
-      return height > (framerate === 60 ? 720 : 1080) ? { supported: false, config } : check(config)
-    }
-  })
+  // H.264 stops at 1080p here, and at 720p for 60 fps. VP9 can do everything.
+  await patchWorker(page, 'VideoEncoder.isConfigSupported = async (config) => ({ config, supported: config.codec.startsWith("vp") || config.height <= (config.framerate === 60 ? 720 : 1080) })')
   await still(s)
   await s.click('Export')
   const option = (size: number) => field(s, 'Resolution').locator(`option[value="${size}"]`)

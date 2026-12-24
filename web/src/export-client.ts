@@ -1,6 +1,6 @@
 import type { ExportReply, ExportRequest } from './export-worker'
 import type { Resolution, Scene } from './model'
-import type { ExportOptions } from './render'
+import type { ExportOptions, VideoFormat } from './render'
 import type { Sound } from './render-export'
 
 /** How long a cancelled worker may take to clean up before it is stopped. */
@@ -15,6 +15,30 @@ export function exportScene(scene: Scene): Scene {
   return { overlays, background, canvasFill, fps, texts, clips, segments, beats, transition, zoom, duration, ratio }
 }
 
+const startWorker = () => new Worker(new URL('./export-worker.ts', import.meta.url), { type: 'module' })
+
+/** The sizes this browser cannot encode. Asked in a worker, because the browser can block while it answers. */
+export async function findUnsupportedSizes(
+  ratio: Scene['ratio'],
+  fps: number,
+  format: VideoFormat | 'auto',
+  signal: AbortSignal,
+) {
+  const worker = startWorker()
+  const answer = await new Promise<Resolution[] | undefined>((resolve) => {
+    worker.onmessage = ({ data }: MessageEvent<ExportReply>) =>
+      resolve(data.type === 'sizes' ? data.unsupported : undefined)
+    worker.onerror = (event) => {
+      event.preventDefault()
+      resolve(undefined)
+    }
+    signal.addEventListener('abort', () => resolve([]), { once: true })
+    worker.postMessage({ type: 'sizes', ratio, fps, format } satisfies ExportRequest)
+  })
+  worker.terminate()
+  return answer ?? (await import('./render-export')).unsupportedSizes(ratio, fps, format)
+}
+
 /** Runs the export in a worker. Gives nothing when it has to run on the main thread instead. */
 export function exportInWorker(
   scene: Scene,
@@ -26,7 +50,7 @@ export function exportInWorker(
   id?: string,
 ): Promise<Blob | undefined> {
   return new Promise((resolve, reject) => {
-    const worker = new Worker(new URL('./export-worker.ts', import.meta.url), { type: 'module' })
+    const worker = startWorker()
     let timer: number | undefined
     const finish = (act: () => void) => {
       window.clearTimeout(timer)

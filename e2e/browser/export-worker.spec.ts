@@ -60,6 +60,7 @@ test('an export completes while the tab is hidden', async ({ baseURL }) => {
   const browser = spawn(chromium.executablePath(), [
     '--headless=new', '--window-size=1440,1000', '--mute-audio', '--no-first-run', '--remote-debugging-port=0', '--user-data-dir=' + profile, 'about:blank',
   ])
+  const gone = new Promise((done) => browser.once('exit', done))
   try {
     const portFile = join(profile, 'DevToolsActivePort')
     await expect.poll(() => existsSync(portFile) && readFileSync(portFile, 'utf8').includes('\n'), { timeout: 20_000 }).toBe(true)
@@ -96,9 +97,10 @@ test('an export completes while the tab is hidden', async ({ baseURL }) => {
       return video.duration
     })
     expect(Math.abs(duration - 10)).toBeLessThan(0.1)
-    await connection.close()
+    // Ends every process of the browser, so that the profile can be deleted.
+    await (await connection.newBrowserCDPSession()).send('Browser.close').catch(() => undefined)
+    await Promise.race([gone, new Promise((later) => setTimeout(later, 5000))])
   } finally {
-    const gone = new Promise((done) => browser.once('exit', done))
     browser.kill()
     await gone
     rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })

@@ -1,6 +1,6 @@
 import type { Clip, Resolution, Scene } from './model'
-import type { ExportOptions } from './render'
-import { renderExport, type Sound } from './render-export'
+import type { ExportOptions, VideoFormat } from './render'
+import { renderExport, unsupportedSizes, type Sound } from './render-export'
 import { abortable, NeedsMainThread, type ReadImage, type Readers } from './render-media'
 
 export type ExportRequest =
@@ -13,9 +13,11 @@ export type ExportRequest =
       id?: string
     }
   | { type: 'cancel' }
+  | { type: 'sizes'; ratio: Scene['ratio']; fps: number; format: VideoFormat | 'auto' }
 export type ExportReply =
   | { type: 'progress'; value: number }
   | { type: 'bitrate'; value: number }
+  | { type: 'sizes'; unsupported: Resolution[] }
   | { type: 'done'; blob: Blob }
   | { type: 'error'; message: string }
   | { type: 'needs-main' }
@@ -46,6 +48,11 @@ const controller = new AbortController()
 globalThis.addEventListener('message', async ({ data }: MessageEvent<ExportRequest>) => {
   if (data.type === 'cancel') {
     controller.abort()
+    return
+  }
+  if (data.type === 'sizes') {
+    if (typeof VideoEncoder === 'undefined') reply({ type: 'needs-main' })
+    else reply({ type: 'sizes', unsupported: await unsupportedSizes(data.ratio, data.fps, data.format) })
     return
   }
   try {
