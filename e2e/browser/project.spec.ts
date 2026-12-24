@@ -442,7 +442,7 @@ test.describe('Templates', () => {
     await s.expectDraft((d) => d.clips.find((c: Draft) => c.id === d.segments[1].clipId).name, 'quad.png')
     const [again] = await Promise.all([page.waitForEvent('filechooser'), s.click('Replace Shot 1')])
     await again.setFiles(fixture('corrupt.mp4'))
-    await expect(s.notice).toContainText('Unsupported or damaged video')
+    await expect(s.dialog('Some files could not be added')).toContainText('corrupt.mp4 is not a video, picture or sound file')
     await s.expectDraft((d) => d.clips.find((c: Draft) => c.id === d.segments[0].clipId).name, 'Alpenglow.mp4')
   })
 })
