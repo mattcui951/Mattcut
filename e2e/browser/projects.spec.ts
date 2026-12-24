@@ -51,9 +51,43 @@ test('[PROJ-15] a row shows the last change, and Duplicate saves a copy without 
   const plain = ({ value }: Draft) => ({ ...value, id: 0, name: 0, updated: 0, clips: value.clips.map((clip: Draft) => ({ ...clip, url: 0 })) })
   expect(plain(copy)).toEqual(plain(before!))
   expect(await record(page, 'First')).toEqual(before)
+  // The open project stays the one that MattCut opens next time.
+  await page.reload()
+  await s.idle()
+  await s.click('Projects')
+  await expect(page.getByLabel('Project name')).toHaveValue('Second')
   await list(s).getByRole('button', { name: /^First copy/ }).click()
   await expect(s.shots).toHaveCount(1)
   await expect(s.canvas).toBeVisible()
+})
+
+test('[PROJ-15] after Duplicate the open project is opened next time, unless another tab deleted it', async ({ studio: s, page, context }) => {
+  await s.start('quad.png')
+  await make(s, 'Open one')
+  const reopened = async () => {
+    await page.reload()
+    await s.idle()
+    await s.click('Projects')
+    return page.getByLabel('Project name').inputValue()
+  }
+  await s.click('Projects')
+  const before = (await record(page, 'Open one'))!
+  await s.button('Duplicate Open one').click()
+  await expect(s.button('Delete Open one copy')).toBeVisible()
+  const { updated, ...rest } = (await record(page, 'Open one'))!.value, { updated: earlier, ...kept } = before.value
+  expect(rest).toEqual(kept)
+  expect(updated).toBeGreaterThan((await record(page, 'Open one copy'))!.value.updated)
+  expect(await reopened()).toBe('Open one')
+  const other = await context.newPage()
+  await other.goto(page.url())
+  await other.locator('.projectname').click()
+  await other.getByRole('button', { name: 'Delete Open one', exact: true }).click()
+  await expect(other.locator('.projects > [role=status]')).toHaveText('Moved to Recently deleted.')
+  await other.close()
+  await s.button('Duplicate Open one copy').click()
+  await expect(s.button('Delete Open one copy copy')).toBeVisible()
+  await expect(trash(s)).toContainText('Open one')
+  expect(await reopened()).not.toBe('Open one')
 })
 
 test('[PROJ-16][PROJ-17] Delete moves a project to Recently deleted and Restore brings it back, with the keyboard alone', async ({ studio: s, page }) => {

@@ -388,8 +388,8 @@ export async function removeExpired() {
   const old = [...(await deletedAt())].filter(([, at]) => Date.now() - at > keptFor)
   await removeForGood(old.map(([id]) => id))
 }
-/** Saves a copy without opening it. An old draft becomes an upgraded copy. */
-export async function duplicateProject(id: string) {
+/** Saves a copy without opening it. An old draft becomes an upgraded copy. The project `current` stays the last one saved, which opens next time. */
+export async function duplicateProject(id: string, current: string) {
   await saves.get(id)
   const p = await restore(id)
   try {
@@ -397,6 +397,16 @@ export async function duplicateProject(id: string) {
   } finally {
     for (const { url } of p.clips) if (url.startsWith('blob:')) URL.revokeObjectURL(url)
   }
+  const base = await db(), deleted = (await deletedAt()).get(current)
+  await new Promise<void>((ok, bad) => {
+    const tx = base.transaction('projects', 'readwrite'), store = tx.objectStore('projects'), request = store.get(current)
+    request.onsuccess = () => {
+      // One more, in case the copy was saved within the same millisecond.
+      if (request.result && !isDeleted(request.result, deleted)) store.put({ ...request.result, updated: Date.now() + 1 })
+    }
+    tx.oncomplete = () => ok()
+    tx.onabort = () => bad(tx.error)
+  })
 }
 /** A draft from before the update opens as an upgraded copy. Its own record is never written again. */
 export async function restore(id: string): Promise<Project> {

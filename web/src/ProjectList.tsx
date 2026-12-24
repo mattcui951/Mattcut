@@ -66,7 +66,7 @@ export function ProjectList({ drafts, current, inFolder, open, leave, refresh }:
           </span>
           {draft.id === current ? <Check /> : <ChevronRight />}
         </button>
-        <button title="Duplicate" aria-label={`Duplicate ${name}`} disabled={busy} onClick={() => void act(() => duplicateProject(draft.id))}>
+        <button title="Duplicate" aria-label={`Duplicate ${name}`} disabled={busy} onClick={() => void act(() => duplicateProject(draft.id, current))}>
           <Copy />
         </button>
         <button title="Delete" aria-label={`Delete ${name}`} disabled={busy} onClick={() => void act(() => remove(draft.id), 'Moved to Recently deleted.')}>
