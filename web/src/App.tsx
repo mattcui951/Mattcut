@@ -166,7 +166,8 @@ export default function App() {
     dest.current.push(p)
     const cursor = cursors.current.get(next)
     seek(Math.min(cursor?.time ?? time, next.duration))
-    set(next)
+    // Renaming is not an edit, so undo and redo keep the current name.
+    set({ ...next, name: p.name })
     select(cursor?.id ?? '')
   }
   function project(n: Project) {
@@ -594,6 +595,31 @@ export default function App() {
           .find((s) => s.start < time - 0.01)?.start ?? 0,
       )
   }
+  const typing = (target: EventTarget | null) =>
+    target instanceof HTMLInputElement ||
+    target instanceof HTMLSelectElement ||
+    target instanceof HTMLTextAreaElement
+  useEffect(() => {
+    // The desktop Edit menu asks here first. An event left alone becomes the normal text action.
+    function menu(e: Event) {
+      if (modal || busy || typing(document.activeElement) || document.querySelector('dialog[open], :popover-open'))
+        return
+      const actions: Record<string, () => void> = {
+        undo: () => history(true),
+        redo: () => history(false),
+        cut: () => copy(true),
+        copy: () => copy(),
+        paste: () => paste(),
+        delete: discard,
+      }
+      const action = actions[(e as CustomEvent<string>).detail]
+      if (!action) return
+      e.preventDefault()
+      action()
+    }
+    window.addEventListener('mattcut:edit', menu)
+    return () => window.removeEventListener('mattcut:edit', menu)
+  })
   useEffect(() => {
     function key(e: KeyboardEvent) {
       if (e.key === 'Tab') keyboardFocus.current = true
@@ -601,14 +627,7 @@ export default function App() {
         close()
         return
       }
-      if (
-        modal ||
-        busy ||
-        e.target instanceof HTMLInputElement ||
-        e.target instanceof HTMLSelectElement ||
-        e.target instanceof HTMLTextAreaElement
-      )
-        return
+      if (modal || busy || typing(e.target)) return
       const k = e.key.toLowerCase()
       if (k === 'home' || k === 'end' || (e.metaKey && (k === 'arrowleft' || k === 'arrowright'))) {
         e.preventDefault()
@@ -633,9 +652,9 @@ export default function App() {
           else paste(k === 'd')
           return
         }
-        if (k === 'z') {
+        if (k === 'z' || (k === 'y' && e.ctrlKey)) {
           e.preventDefault()
-          history(!e.shiftKey)
+          history(k === 'z' && !e.shiftKey)
         } else if (k === 'b') {
           e.preventDefault()
           split()
@@ -750,7 +769,7 @@ export default function App() {
         <button title="Undo (Ctrl+Z)" disabled={!past.current.length} onClick={() => history(true)}>
           <Undo2 />
         </button>
-        <button title="Redo (Ctrl+Shift+Z)" disabled={!future.current.length} onClick={() => history(false)}>
+        <button title="Redo (Ctrl+Y or Ctrl+Shift+Z)" disabled={!future.current.length} onClick={() => history(false)}>
           <Redo2 />
         </button>
         <i className="divider" />
@@ -1193,6 +1212,7 @@ export default function App() {
                     ['←  →', 'Move by one frame'],
                     ['Shift + ←  →', 'Previous or next cut'],
                     ['Ctrl / ⌘ + Z', 'Undo'],
+                    ['Ctrl + Y or Ctrl / ⌘ + Shift + Z', 'Redo'],
                   ].map(([key, label]) => (
                     <div key={key}>
                       {label}

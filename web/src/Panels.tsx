@@ -47,6 +47,8 @@ function TransitionOptions() {
   )
 }
 
+const addLabel = (c: Project['clips'][number]) => 'Add ' + c.name + ' to timeline'
+
 export function Library({
   p,
   slots,
@@ -152,7 +154,8 @@ export function Library({
             >
               <button
                 className="thumbnail"
-                title={'Add ' + c.name + ' to timeline'}
+                title={addLabel(c)}
+                aria-label={addLabel(c)}
                 onClick={() => insert(c.id)}
               >
                 <img src={c.thumb} draggable={false} alt="" />

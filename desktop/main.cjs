@@ -113,6 +113,52 @@ function createWindow() {
   return mainWindow.loadURL(appURL)
 }
 
+// The editor runs its own action on the timeline. Text fields, open dialogs and other windows get the text action.
+async function runEdit(command, window) {
+  const contents = window?.webContents
+  if (!contents) return
+  let handled = false
+  if (window === mainWindow && matchesAppOrigin(contents.getURL())) {
+    handled = await contents.executeJavaScript(
+      `!window.dispatchEvent(new CustomEvent('mattcut:edit', { cancelable: true, detail: '${command}' }))`,
+    ).catch(() => false)
+  }
+  if (!handled && !contents.isDestroyed()) contents[command]()
+}
+
+function editMenu() {
+  const entry = (command, label, accelerator) => ({
+    label,
+    accelerator,
+    // As in Electron's own menu, the page receives the clipboard keys itself.
+    registerAccelerator: !['cut', 'copy', 'paste'].includes(command),
+    click: (_item, window) => void runEdit(command, window),
+  })
+  return {
+    label: 'Edit',
+    submenu: [
+      entry('undo', 'Undo', 'CommandOrControl+Z'),
+      entry('redo', 'Redo', process.platform === 'win32' ? 'Control+Y' : 'Shift+CommandOrControl+Z'),
+      { type: 'separator' },
+      entry('cut', 'Cut', 'CommandOrControl+X'),
+      entry('copy', 'Copy', 'CommandOrControl+C'),
+      entry('paste', 'Paste', 'CommandOrControl+V'),
+      ...(mac ? [{ role: 'pasteAndMatchStyle' }] : []),
+      entry('delete', 'Delete'),
+      { type: 'separator' },
+      entry('selectAll', 'Select All', 'CommandOrControl+A'),
+      ...(mac ? [
+        { type: 'separator' },
+        { label: 'Substitutions', submenu: [
+          { role: 'showSubstitutions' }, { type: 'separator' },
+          { role: 'toggleSmartQuotes' }, { role: 'toggleSmartDashes' }, { role: 'toggleTextReplacement' },
+        ] },
+        { label: 'Speech', submenu: [{ role: 'startSpeaking' }, { role: 'stopSpeaking' }] },
+      ] : []),
+    ],
+  }
+}
+
 function configureUpdates() {
   const updates = createUpdateChecker({
     version: app.getVersion(),
@@ -125,8 +171,9 @@ function configureUpdates() {
   }
   Menu.setApplicationMenu(Menu.buildFromTemplate([
     ...(mac ? [{ role: 'appMenu' }] : []),
-    { role: 'editMenu' },
-    { role: 'windowMenu' },
+    editMenu(),
+    // The ready-made menu has a Zoom entry that only works on macOS.
+    mac ? { role: 'windowMenu' } : { label: 'Window', submenu: [{ role: 'minimize' }, { role: 'close' }] },
     { role: 'help', submenu: [{ label: 'Check for Updates…', click: () => check(true) }] },
   ]))
   check()

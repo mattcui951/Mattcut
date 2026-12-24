@@ -81,7 +81,8 @@ The portable format consists of a magic header, a big-endian manifest length, UT
 | M | Toggle beat on music, otherwise toggle marker |
 | Shift + M | Toggle timeline marker |
 | Ctrl or Command + C, X, V, D | Copy, cut, paste or duplicate a shot |
-| Ctrl or Command + Z, Shift + Z | Undo or redo |
+| Ctrl or Command + Z | Undo |
+| Ctrl + Y, or Ctrl or Command + Shift + Z | Redo |
 | Ctrl or Command + S | Save portable project file |
 
 ## Browser and storage limits
