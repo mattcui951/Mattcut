@@ -1,4 +1,5 @@
 import { execFileSync } from 'node:child_process'
+import { readFileSync } from 'node:fs'
 import type { Page } from '@playwright/test'
 import { test, expect, frameBytes, type Draft, type RGB, type Studio } from '../studio'
 import { cue, layers, openProject, project, shot, small, tone } from '../project'
@@ -290,4 +291,112 @@ test('[CMP-14] on a phone a compound is made, opened and left with the keyboard 
   await page.keyboard.press('Alt+Shift+G')
   await expect(made).toHaveCount(0)
   await expect(s.shots).toHaveCount(3)
+})
+
+/** What a project holds, apart from its own id, the files and where the playhead was. */
+const contents = ({ segments, overlays, texts, audio, tracks, clips, otherSequences }: Draft) => ({
+  segments, overlays, texts, tracks, clips: clips.map(({ id, kind, name, duration, sequence, width, height }: Draft) => ({ id, kind, name, duration, sequence, width, height })),
+  audio: audio.map(({ file: _, ...one }: Draft) => one),
+  inner: (otherSequences ?? []).map(({ id, name, compound, multicam, timeline }: Draft) => ({ id, name, compound, multicam, segments: timeline.segments, overlays: timeline.overlays, texts: timeline.texts, tracks: timeline.tracks })),
+})
+const manifest = (path: string) => {
+  const data = readFileSync(path)
+  return JSON.parse(data.subarray(12, 12 + data.readUInt32BE(8)).toString())
+}
+async function saveFile(s: Studio) {
+  await s.click('Projects')
+  const { path } = await s.download(() => s.click('Save file'))
+  await s.page.keyboard.press('Escape')
+  return path
+}
+
+test('[CMP-15] nested compounds, the halves of a split one and a multicamera clip with switches survive a reload and a file', async ({ studio: s, page }, info) => {
+  await s.open()
+  await openProject(s, info, project({
+    compounds: [...nested, {
+      id: 'Cameras', duration: 6, multicam: { sound: 'a' },
+      scene: { tracks: [{ id: 'a', kind: 'overlay' }, { id: 'b', kind: 'overlay' }], overlays: [shot('in a', 'clip', 0, 6, { track: 'a' }), shot('in b', 'quad', 0, 6, { track: 'b' })] },
+    }],
+    segments: [shot('whole', 'Outer', 0, 4), shot('cams', 'Cameras', 4, 10, { angle: 'a' })],
+  }))
+  await s.item('whole').click()
+  await s.seek(2)
+  await page.keyboard.press('b')
+  await s.expectDraft((d) => d.segments.length, 3)
+  await s.item('cams').click({ position: { x: 12, y: 8 } })
+  await s.button('Angles').click()
+  await s.seek(6)
+  await page.keyboard.press('Shift+Digit2')
+  await s.expectDraft((d) => d.segments.map((one: Draft) => [one.clipId, +one.end.toFixed(2), one.angle]), [['Outer', 2, null], ['Outer', 4, null], ['Cameras', 6, 'a'], ['Cameras', 10, 'b']].map((row) => row.map((one) => one ?? undefined)))
+  await s.saved()
+  const before = contents(await s.draft())
+  await page.reload()
+  await s.idle()
+  await expect(s.shots).toHaveCount(4)
+  expect(contents(await s.draft())).toEqual(before)
+  const path = await saveFile(s)
+  await openProject(s, info, readFileSync(path))
+  await expect(s.shots).toHaveCount(4)
+  expect(contents(await s.draft())).toEqual(before)
+})
+
+test('[CMP-16] a file from before compound clips opens and is saved without any new field', async ({ studio: s, page }, info) => {
+  await s.open()
+  const data = layers({ sequences: [{ id: 'two', name: 'Second cut', playhead: 0, song: null, audio: [], scene: { ratio: '16:9', transition: 'cut', zoom: false, emphasis: 'all', beats: [], duration: 2, magnet: true, follow: { text: false, audio: false, overlay: false }, options: { every: 4, strongOnly: false, minDuration: 0.2, maxDuration: 8, seed: 0 }, tracks: [{ id: 'main', kind: 'main' }], segments: [shot('other', 'brown', 0, 2)], overlays: [], texts: [] } }] })
+  const given = JSON.parse(data.subarray(12, 12 + data.readUInt32BE(8)).toString())
+  await openProject(s, info, data)
+  const saved = manifest(await saveFile(s))
+  for (const part of ['segments', 'overlays', 'texts', 'tracks']) expect(saved.scene[part], part).toMatchObject(given.scene[part])
+  expect(saved.sequences.map((one: Draft) => [one.name, one.scene.segments.length])).toEqual([['Second cut', 1]])
+  expect(JSON.stringify(saved)).not.toMatch(/"(compound|multicam|angle|sequence)":/)
+  await expect(page.locator('.sequence-trigger')).toHaveText('Timeline 1')
+})
+
+test('[CMP-17] a locked track refuses every compound and multicamera command', async ({ studio: s, page }, info) => {
+  const cameras = {
+    id: 'Cameras', duration: 4, multicam: { sound: 'a' },
+    scene: { tracks: [{ id: 'a', kind: 'overlay' }, { id: 'b', kind: 'overlay' }], overlays: [shot('in a', 'clip', 0, 4, { track: 'a' }), shot('in b', 'quad', 0, 4, { track: 'b' })] },
+  }
+  const file = project({
+    compounds: [{ ...nested[0], scene: { ...nested[0].scene, texts: [] } }, nested[1], cameras], tracks: [{ id: 'o1', kind: 'overlay', locked: true }],
+    segments: [shot('free', 'clip', 0, 1), shot('last', 'brown', 1, 8)],
+    overlays: [shot('comp', 'Outer', 0, 4, { track: 'o1' }), shot('cams', 'Cameras', 4, 6, { track: 'o1', angle: 'a' }), shot('video', 'clip', 6, 7, { track: 'o1' })],
+  })
+  await s.open()
+  await openProject(s, info, file)
+  const before = contents(await s.draft())
+  const refused = async (act: () => Promise<unknown>) => {
+    await act()
+    await expect(s.notice).toHaveText(/^Unlock (this|the) (track|item|shot) first\.$/)
+    await s.notice.getByTitle('Dismiss').click()
+  }
+  await s.item('comp').click()
+  await refused(() => page.keyboard.press('Alt+g'))
+  await refused(() => page.keyboard.press('Alt+Shift+G'))
+  await s.item('cams').click()
+  await s.button('Angles').click()
+  await s.seek(5)
+  await refused(() => page.keyboard.press('2'))
+  await refused(() => page.keyboard.press('Shift+Digit2'))
+  await s.item('video').click()
+  await s.item('free').click({ modifiers: ['Control'] })
+  await refused(() => s.button('Make multicamera clip', page.locator('.selection')).click())
+  // Inside, the length would change on the locked track.
+  await s.item('comp').dblclick()
+  await s.item('in quad').click()
+  await page.keyboard.press('Delete')
+  await expect(s.notice).toHaveText(/^Unlock (this|the) (track|item|shot) first\.$/)
+  await page.locator('.sequence-back').click()
+  await s.saved()
+  expect(contents(await s.draft())).toEqual(before)
+})
+
+test('[CMP-18] media that is only used inside a compound cannot be removed', async ({ studio: s, page }, info) => {
+  await s.open()
+  await openProject(s, info, project({ compounds: nested, segments: [shot('a', 'Outer', 0, 4)] }))
+  const before = contents(await s.draft())
+  await page.getByRole('button', { name: 'Remove brown.png' }).click()
+  await expect(s.notice).toHaveText('This source is still in use on another timeline.')
+  await s.saved()
+  expect(contents(await s.draft())).toEqual(before)
 })

@@ -1,9 +1,9 @@
 import { spawn } from 'node:child_process'
 import { copyFileSync, existsSync, statSync } from 'node:fs'
 import { join } from 'node:path'
-import { expect, fixture, privateExports, probe, type Draft, type Studio } from '../studio'
+import { expect, fixture, framePixel, privateExports, probe, type Draft, type Studio } from '../studio'
 import { journeys } from '../journeys'
-import { layers, openProject } from '../project'
+import { layers, openProject, project, shot } from '../project'
 import { root } from '../paths'
 import { electronPath, test, type DesktopStudio } from './app'
 
@@ -474,4 +474,50 @@ test('[DSK-36] a deleted project stays in Recently deleted after a restart and c
   await again.button('Restore Put away').click()
   await again.page.getByRole('button', { name: /^Put away/ }).click()
   await expect(again.shots).toHaveCount(1)
+})
+test('[DSK-37] a compound clip is made, opened and exported', async ({ app: s }, info) => {
+  test.slow()
+  await openProject(s, info, project({ segments: [shot('one', 'clip', 0, 2), shot('two', 'quad', 2, 3)] }))
+  await s.item('one').click({ position: { x: 12, y: 8 } })
+  await s.item('two').click({ modifiers: ['Control'], position: { x: 12, y: 8 } })
+  await s.page.keyboard.press('Alt+g')
+  await s.expectDraft((d) => d.segments.map((one: Draft) => [one.start, one.end]), [[0, 3]])
+  await s.shots.first().click()
+  await s.page.keyboard.press('Enter')
+  await expect(s.page.locator('.sequence-open')).toHaveText('Compound 1')
+  await expect(s.shots).toHaveCount(2)
+  await s.page.locator('.sequence-back').click()
+  await expect(s.shots).toHaveCount(1)
+  const { path } = await s.exportVideo()
+  const file = probe(path)
+  expect(file).toMatchObject({ width: 1280, height: 720, audio: 'aac' })
+  expect(Math.abs(file.duration - 3)).toBeLessThan(0.1)
+  // clip.mp4 is red on the left, and quad.png blue at the bottom left.
+  const at = (time: number) => framePixel(path, time, 0.25, 0.75).map((value) => Math.round(value / 64)).join()
+  expect([at(1), at(2.5)]).toEqual(['4,0,0', '0,0,4'])
+})
+test('[DSK-38] the angles of a multicamera clip are switched with the native menu present', async ({ app: s }, info) => {
+  await openProject(s, info, project({
+    compounds: [{
+      id: 'Cameras', duration: 6, multicam: { sound: 'a' },
+      scene: { tracks: [{ id: 'a', kind: 'overlay' }, { id: 'b', kind: 'overlay' }], overlays: [shot('in a', 'clip', 0, 6, { track: 'a' }), shot('in b', 'quad', 0, 6, { track: 'b' })] },
+    }],
+    segments: [shot('cams', 'Cameras', 0, 6, { angle: 'a' })],
+  }))
+  const angles = (d: Draft) => d.segments.map((one: Draft) => one.angle)
+  await s.button('Angles').click()
+  const grid = s.page.getByRole('group', { name: 'Angles' })
+  await expect(grid.getByRole('button')).toHaveText(['1 clip.mp4', '2 quad.png'])
+  await s.page.keyboard.press('2')
+  await s.expectDraft(angles, ['b'])
+  await s.page.keyboard.press('Home')
+  await s.page.keyboard.press('Space')
+  await s.page.waitForTimeout(700)
+  await s.page.keyboard.press('1')
+  await expect(grid.getByRole('button').first()).toHaveAttribute('aria-pressed', 'true')
+  await s.page.waitForTimeout(500)
+  await s.page.keyboard.press('Space')
+  await s.expectDraft(angles, ['b', 'a', 'b'])
+  await s.menu('Edit', 'Undo')
+  await s.expectDraft(angles, ['b'])
 })
