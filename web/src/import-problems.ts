@@ -57,23 +57,26 @@ async function open(file: File) {
 
 /** Says why a file could not be read as a picture or video, or as sound. */
 export async function whyNot(file: File, wanted: 'picture' | 'sound'): Promise<string> {
-  const { name } = file
+  const { name } = file, convert = `Convert it to ${wanted === 'sound' ? 'WAV or MP3' : 'MP4 with H.264'}.`
   if (!file.size) return `${name} is empty.`
   const damaged = `${name} is damaged or incomplete.`
   if (/^image\/(png|jpeg|webp|avif|gif|bmp|svg)/.test(file.type) || /\.(png|jpe?g|webp|avif)$/i.test(name)) return damaged
   const input = await open(file)
   try {
+    const { EncodedPacketSink } = await import('mediabunny')
     if (!(await input.canRead())) return `${name} is not a video, picture or sound file that MattCut can read.`
     const video = await input.getPrimaryVideoTrack(), audio = await input.getPrimaryAudioTrack()
     const track = wanted === 'sound' ? audio : video
     if (!track) {
       if (audio) return `${name} has no video. Add it as sound in Audio.`
-      return video ? `Could not read ${name}. Try WAV, MP3, or M4A.` : damaged
+      return video ? `${name} has no sound.` : damaged
     }
     const code = await track.getCodecParameterString()
     const plays = code && document.createElement('video').canPlayType(`${wanted === 'sound' ? 'audio' : 'video'}/mp4; codecs="${code}"`)
-    if (plays || (await track.canDecode())) return damaged
-    return `${name} uses ${await codecName(file, track)}, which MattCut cannot play here. Convert it to MP4 with H.264.`
+    // The browser knows the codec, so its data is damaged, or only its container is unknown.
+    if (plays || (await track.canDecode()))
+      return (await new EncodedPacketSink(track).getFirstPacket()) ? `${name} is in a format that MattCut cannot play here. ${convert}` : damaged
+    return `${name} uses ${await codecName(file, track)}, which MattCut cannot play here. ${convert}`
   } catch {
     return damaged
   } finally {

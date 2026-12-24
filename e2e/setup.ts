@@ -6,7 +6,7 @@ import { fixtures, oldApp, root, results } from './paths'
 const ffmpeg = (...args: string[]) => execFileSync('ffmpeg', ['-v', 'error', '-y', ...args], { cwd: fixtures })
 
 // Change this name when the fixtures change, so that they are made again.
-const done = 'done-6'
+const done = 'done-7'
 
 // A 3 second clip with sound: red left half, blue right half and a white bar that moves with time.
 const clip = [
@@ -89,6 +89,9 @@ export default function setup() {
   ffmpeg('-i', 'clip.mp4', '-vn', '-c', 'copy', 'sound only.mp4')
   ffmpeg('-i', 'clip.mp4', '-c:v', 'copy', '-c:a', 'ac3', 'ac3.mp4')
   ffmpeg('-i', 'tone.wav', '-c:a', 'alac', 'lossless.m4a')
+  ffmpeg('-i', 'clip.mp4', '-c', 'copy', 'stream.ts')
+  ffmpeg('-i', 'tone.wav', '-c:a', 'aac', 'sound.ts')
+  writeFileSync(join(fixtures, 'cut short.ts'), readFileSync(join(fixtures, 'stream.ts')).subarray(0, 700))
   writeFileSync(join(fixtures, 'empty.mp4'), '')
   writeFileSync(join(fixtures, 'cut short.mp4'), readFileSync(join(fixtures, 'clip.mp4')).subarray(0, 900))
   writeFileSync(join(fixtures, 'broken.png'), 'not a picture')
