@@ -27,6 +27,7 @@ import {
   Waves,
   X,
 } from 'lucide-react'
+import { CopyButton } from './CopyButton'
 import { clock, seconds, type Project } from './project'
 import { angleList, setAngle, setSound, soundOf } from './angles'
 import { footage, isCompound, thumbOf } from './compounds'
@@ -73,6 +74,7 @@ export function Library({
   relink,
   remove,
   removeSong,
+  report,
 }: {
   p: Project
   slots: React.ReactNode
@@ -82,6 +84,7 @@ export function Library({
   relink: (id: string, file: File) => void
   remove: (id: string) => void
   removeSong: () => void
+  report: (message: string) => void
 }) {
   const input = useRef<HTMLInputElement>(null),
     folder = useRef<HTMLInputElement>(null),
@@ -188,6 +191,7 @@ export function Library({
               >
                 <Layers size={14} />
               </button>
+              <CopyButton clip={c} report={report} />
               <button className="mediaremove" onClick={() => remove(c.id)} title={'Remove ' + c.name}>
                 <X size={13} />
               </button>

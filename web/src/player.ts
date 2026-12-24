@@ -1,5 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { prepareAudio, scheduleAudio } from './audio'
+import { isHeld, pauseJobs, removeBroken, takeFile, watchFiles } from './cache'
+import { copyName } from './copies'
+import type { Clip } from './model'
 import { Preview, type AngleGrid, type PreviewQuality } from './render'
 import { clamp, type Project } from './project'
 
@@ -28,13 +31,21 @@ export function usePlayer(p: Project, quality: PreviewQuality, output: Output, o
   const piece = useRef<GainNode>(null)
   const lastPiece = useRef(0)
   const reversing = useRef(false)
+  const shownQuality = useRef(quality)
+  /** The ready copy of a video. Full quality shows the originals. */
+  function copyOf(clip: Clip) {
+    const name = shownQuality.current === 'full' ? undefined : copyName(clip)
+    return name && isHeld(name) ? name : undefined
+  }
   useEffect(() => {
     try {
-      if (canvas.current) preview.current = new Preview(canvas.current, setProblem)
+      if (canvas.current) preview.current = new Preview(canvas.current, setProblem, { copyOf, take: takeFile, failed: removeBroken })
     } catch (error) {
       setProblem(error instanceof Error ? error.message : String(error))
     }
+    const unwatch = watchFiles(() => preview.current?.scheduleRedraw())
     return () => {
+      unwatch()
       preview.current?.dispose()
       preview.current = null
       cancelPlayback()
@@ -45,8 +56,12 @@ export function usePlayer(p: Project, quality: PreviewQuality, output: Output, o
   }, [])
   useEffect(() => {
     scene.current = p
+    shownQuality.current = quality
     preview.current?.draw(p, pos.current, running.current && !reversing.current)
   }, [p, quality])
+  useEffect(() => {
+    pauseJobs('playback', playing)
+  }, [playing])
   function applySink(audio: AudioContext & { sinkId?: string; setSinkId?: (id: string) => Promise<void> }) {
     if ((audio.sinkId ?? '') !== output.sink) void audio.setSinkId?.(output.sink).catch(() => output.fail(output.sink))
   }

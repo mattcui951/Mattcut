@@ -1,0 +1,41 @@
+.copybutton,
+.copyring {
+  position: absolute;
+  top: 4px;
+  left: 33px;
+  width: 25px;
+  height: 24px;
+  border-radius: 4px;
+}
+.copybutton {
+  min-height: 24px;
+  padding: 0;
+  background: #121417db;
+  color: white;
+  box-shadow: 0 1px 2px #1113;
+  opacity: 0;
+}
+.copybutton[data-always],
+.asset:hover .copybutton,
+.asset:focus-within .copybutton {
+  opacity: 1;
+}
+.copybutton[data-done] {
+  color: var(--accent);
+}
+.copybutton:hover:not([disabled]) {
+  background: var(--accent);
+  color: #131417;
+}
+/* A ring around the button that fills with the work. */
+.copyring {
+  padding: 2px;
+  background: conic-gradient(var(--accent) calc(var(--share) * 1turn), #ffffff40 0);
+  mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+  pointer-events: none;
+}
+@media (max-width: 800px) {
+  .copybutton {
+    opacity: 1;
+  }
+}

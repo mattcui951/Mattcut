@@ -280,7 +280,8 @@ export class Composition {
   }
 
   frame(requestedTime: number, place = outside): Frame {
-    const time = Math.max(0, Math.min(requestedTime, this.scene.duration - 1e-7))
+    // The end shows the last frame. Any closer to it, a shot that ends with its video would begin again.
+    const time = Math.max(0, Math.min(requestedTime, this.scene.duration - 1e-6))
     const index = floorIndex(this.shots, time, (shot) => shot.segment.start)
     const shot = this.shots[index]
     const next = this.shots[index + 1]

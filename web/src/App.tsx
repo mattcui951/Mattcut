@@ -97,6 +97,7 @@ import { importMedia, whyNot } from './import-problems'
 import { ProjectList } from './ProjectList'
 import { canHide, canMute } from './TrackLabel'
 import { isLocked, mainLocked, patchTrack, protect, settle, tolerance } from './tracks'
+import { useCopies } from './copies'
 import { previewDimensions, previewQualities, type PreviewQuality } from './render'
 
 import { exportDimensions, resolutions, type Resolution, type Segment } from './model'
@@ -149,6 +150,7 @@ export default function App() {
   const [quality, setQuality] = useStoredChoice<PreviewQuality>('mattcut-preview-quality', previewQualities, 'auto')
   const [scrubSound, setScrubSound] = useStoredChoice<'on' | 'off'>('mattcut-scrub-sound', { on: '', off: '' }, 'off')
   const output = useOutputDevice((message) => say(message))
+  const copies = useCopies(p, say)
   const [angleView, setAngleView] = useStoredChoice<'on' | 'off'>('mattcut-angles', { on: '', off: '' }, 'off')
   /** Switches of the angle during playback. They become cuts when it stops. */
   const [switches, setSwitches] = useState<Switch[]>([])
@@ -1367,6 +1369,7 @@ export default function App() {
           insert={insert}
           overlay={overlay}
           relink={relink}
+          report={say}
           remove={removeSource}
           removeSong={() => edit({ ...p, song: null, beats: [], duration: p.segments.at(-1)?.end ?? 0 })}
         />

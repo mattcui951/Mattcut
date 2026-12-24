@@ -9,6 +9,7 @@ import {
   stopStream,
   type CaptureOptions,
 } from './capture-engine'
+import { pauseJobs } from './cache'
 import './capture.css'
 
 type Props = { add: (files: File[]) => void | Promise<void>; pause: () => void }
@@ -45,6 +46,11 @@ export function Capture({ add, pause }: Props) {
   const [notice, setNotice] = useState('')
   const [working, setWorking] = useState('')
   const [reviewError, setReviewError] = useState(false)
+  const busy = stage === 'countdown' || stage === 'recording' || stage === 'finishing'
+  useEffect(() => {
+    pauseJobs('recording', busy)
+    return () => pauseJobs('recording', false)
+  }, [busy])
   const media = navigator.mediaDevices
   const recorderAvailable = typeof MediaRecorder !== 'undefined'
   const screenAvailable = recorderAvailable && typeof media?.getDisplayMedia === 'function'

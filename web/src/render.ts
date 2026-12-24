@@ -1,14 +1,17 @@
 import { Compositor } from './compositor'
 import { exportInWorker, exportScene } from './export-client'
 import { holdExport, openExportFile } from './export-file'
+import { partLength } from './signatures'
 import { exportDimensions, type Clip, type EncoderChoice, type Resolution, type Scene, type Segment } from './model'
 import {
+  BACKGROUND,
   Composition,
   disposeVideo,
   loopTime,
   mediaLayers,
   upcomingLayers,
   videoElement,
+  visualDefaults,
   type Frame,
   type Layer,
   type Picture,
@@ -83,19 +86,37 @@ export function previewDimensions(ratio: Scene['ratio'], resolution: Resolution,
   return exportDimensions(ratio, shortEdge)
 }
 
+/** What the preview may show instead of the originals: small copies of videos, and rendered parts of the timeline. */
+export type Sources = {
+  /** The name of the copy to show for a clip. */
+  copyOf: (clip: Clip) => string | undefined
+  /** The rendered part that shows this time in at least this size. */
+  partAt?: (scene: Scene, time: number, width: number, height: number) => { name: string; start: number; end: number } | undefined
+  take: (name: string) => { url: string; free: () => void }
+  /** Gets the name of a file that cannot be played. */
+  failed: (name: string) => void
+}
+
 class PreviewAsset {
   private readonly media: HTMLImageElement | HTMLVideoElement
   private poster: HTMLImageElement | undefined
   private playPending = false
   private playBlocked = false
 
+  private readonly file: { url: string; free: () => void } | undefined
+
+  /** `name` is that of a file to show instead of the clip's own. */
   constructor(
     readonly clip: Clip,
     private readonly onChange: () => void,
+    readonly name?: string,
+    private readonly sources?: Sources,
   ) {
+    this.file = name === undefined ? undefined : sources?.take(name)
     if (clip.kind === 'video') {
       const video = videoElement()
-      video.loop = true
+      // A copy can end before the sound of its clip does. Its last picture then stays.
+      video.loop = !this.file
       for (const event of ['loadedmetadata', 'loadeddata', 'canplay', 'seeked']) {
         video.addEventListener(event, onChange)
       }
@@ -109,10 +130,14 @@ class PreviewAsset {
       image.onerror = this.onError
       this.media = image
     }
-    this.media.src = clip.url
+    this.media.src = this.file?.url ?? clip.url
   }
 
   private onError = () => {
+    if (this.name !== undefined) {
+      this.sources?.failed(this.name)
+      return
+    }
     if (!this.poster && this.clip.thumb && this.clip.thumb !== this.clip.url) {
       const poster = new Image()
       poster.crossOrigin = 'anonymous'
@@ -129,6 +154,11 @@ class PreviewAsset {
     const { media } = this
     if (media instanceof HTMLImageElement) return !media.complete
     return !media.error && (media.seeking || media.readyState < HTMLMediaElement.HAVE_CURRENT_DATA)
+  }
+
+  /** Whether this will never have more than a poster. */
+  get hopeless(): boolean {
+    return this.name === undefined && this.media instanceof HTMLVideoElement && !!this.media.error
   }
 
   private fallback(): HTMLImageElement | undefined {
@@ -153,13 +183,14 @@ class PreviewAsset {
     if (media.readyState < HTMLMediaElement.HAVE_METADATA) return undefined
     const drawable = () => (media.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA ? media : undefined)
     if (media.seeking) return drawable()
-    const target = loopTime(time, media.duration)
+    // A hair later, because a time that was added up from frames can lie just before the frame that it means.
+    const target = Math.min(loopTime(time, this.file ? this.clip.duration : media.duration) + 0.0005, media.duration)
     const tolerance = playing ? (media.paused ? 0.05 : 0.11) : 0.004
     if (Math.abs(media.currentTime - target) > tolerance) {
       media.currentTime = target
       return drawable()
     }
-    if (playing && media.paused && !this.playBlocked && !this.playPending) {
+    if (playing && media.paused && !(this.file && media.duration - target < 0.02) && !this.playBlocked && !this.playPending) {
       this.playPending = true
       void media
         .play()
@@ -188,15 +219,56 @@ class PreviewAsset {
       this.media.onload = this.media.onerror = null
       this.media.removeAttribute('src')
     }
+    this.file?.free()
   }
 }
+
+/** Another source that is loaded beside the one on screen, to change over without an empty picture. */
+class Successor {
+  private lead = 0.3
+
+  /** During playback it waits paused at `aim`, a little ahead, until the playhead comes there. */
+  constructor(
+    readonly asset: PreviewAsset,
+    private aim?: number,
+  ) {}
+
+  /** Loads the picture, and tells whether it can take over now. */
+  arrives(time: number, playing: boolean, speed: number): boolean {
+    const { asset } = this
+    if (asset.hopeless) return true
+    if (!playing) {
+      this.aim = undefined
+      return !!asset.getPicture(time, false, speed) && !asset.busy
+    }
+    this.aim ??= time + this.lead * speed
+    const there = !!asset.getPicture(this.aim, false, speed) && !asset.busy
+    // Half a picture early is as good as half a picture late.
+    if (time + 0.008 * speed < this.aim) return false
+    if (there && time < this.aim + 0.1 * speed) return true
+    this.lead = Math.min(4, this.lead * 2)
+    this.aim = undefined
+    return false
+  }
+}
+type Slot = { asset: PreviewAsset; next?: Successor }
+/** A frame with one picture that fills it. */
+const wholePicture = (clip: Clip): Frame => ({
+  current: { clip, key: '', speed: 1, time: 0, segment: { id: clip.id, clipId: clip.id, start: 0, end: 1, offset: 0, locked: false }, visual: { ...visualDefaults, scaleX: 1, scaleY: 1 } },
+  previous: undefined, next: undefined, overlays: [], transition: 'cut', mix: 1, zoom: 1, flash: 0, background: BACKGROUND, texts: [], time: 0,
+})
 
 /** The angles of a multicamera shot, drawn beside the program. */
 export type AngleGrid = { canvas: HTMLCanvasElement; segment: Segment; angles: string[]; columns: number }
 
 export class Preview {
   private readonly compositor: Compositor
-  private readonly assets = new Map<string, PreviewAsset>()
+  private readonly assets = new Map<string, Slot>()
+  /** Rendered parts, the one on screen and those that are loaded ahead. */
+  private readonly parts = new Map<string, Successor>()
+  private shownPart: string | undefined
+  /** Whether a rendered part is still on the canvas, because the pictures after it are on their way. */
+  private leaving = false
   private composition: Composition | undefined
   private scene: Scene | undefined
   private time = 0
@@ -212,13 +284,15 @@ export class Preview {
 
   /** `report` gets the reason when a frame cannot be drawn, and an empty text when it can. */
   constructor(
-    canvas: HTMLCanvasElement,
+    private readonly canvas: HTMLCanvasElement,
     private readonly report: (problem: string) => void,
+    private readonly sources?: Sources,
   ) {
     this.compositor = new Compositor(canvas, this.scheduleRedraw)
   }
 
-  private scheduleRedraw = (): void => {
+  /** Draws again with the next frame. */
+  readonly scheduleRedraw = (): void => {
     if (!this.redrawRequest) {
       this.redrawRequest = requestAnimationFrame(() => {
         this.redrawRequest = 0
@@ -262,7 +336,7 @@ export class Preview {
   }
 
   private look(time: number): void {
-    const busy = [...this.assets.values()].some((asset) => asset.busy)
+    const busy = [...this.assets.values()].some(({ asset }) => asset.busy)
     this.waiting = busy ? time : undefined
     if (busy) return
     this.time = time
@@ -271,9 +345,59 @@ export class Preview {
     this.render()
   }
 
+  /** The rendered part that shows a time of the running playback. */
+  private partAt(time: number) {
+    const { scene, canvas } = this
+    return this.playing && !this.peeking && !this.grid && time < scene!.duration ? this.sources?.partAt?.(scene!, time, canvas.width, canvas.height) : undefined
+  }
+
+  /** Paints the rendered part at this time, if it is loaded. Loads the next one ahead. */
+  private renderPart(): { end: number } | undefined {
+    const now = this.partAt(this.time), used = new Set<string>()
+    const load = ({ name, start, end }: NonNullable<typeof now>, aim?: number) => {
+      used.add(name)
+      let one = this.parts.get(name)
+      if (!one) {
+        const clip: Clip = { id: name, name, kind: 'video', duration: end - start, url: '', thumb: '', width: 0, height: 0 }
+        this.parts.set(name, (one = new Successor(new PreviewAsset(clip, this.scheduleRedraw, name, this.sources), aim)))
+      }
+      return one
+    }
+    let shown = false
+    if (now) {
+      const part = load(now), time = this.time - now.start
+      if (this.shownPart === now.name || part.arrives(time, true, 1)) {
+        const picture = part.asset.getPicture(time, true, 1)
+        if (picture) {
+          try {
+            this.compositor.paint(wholePicture(part.asset.clip), picture, undefined, [], () => picture)
+            this.report('')
+          } catch (error) {
+            this.report(error instanceof Error ? error.message : String(error))
+          }
+          this.paintedShot = now.name
+        }
+        // While there is no picture, the last one stays, as with a shot.
+        shown = true
+      }
+    }
+    this.shownPart = shown ? now!.name : undefined
+    const after = this.playing ? this.partAt(now ? now.end : (Math.floor(this.time / partLength) + 1) * partLength) : undefined
+    if (after && after.name !== now?.name) load(after, 0).asset.getPicture(0, false, 1)
+    for (const [name, { asset }] of this.parts)
+      if (!used.has(name)) {
+        asset.dispose()
+        this.parts.delete(name)
+      }
+    return shown ? now : undefined
+  }
+
   private render(): void {
-    const frame = this.composition?.frame(this.time)
-    if (!frame) return
+    if (!this.composition) return
+    const part = this.renderPart()
+    // The pictures after a part are loaded while it is on screen, unless another part follows.
+    const frame = this.composition.frame(part ? part.end : this.time), live = !part
+    const skip = part && (part.end >= this.scene!.duration - 1e-6 || !!this.partAt(part.end))
     const used = new Set<string>()
     const pictures = new Map<string, Picture | undefined>()
     const assetKey = ({ clip, key }: Layer) => (clip.kind === 'image' ? `image:${clip.id}` : `video:${key}`)
@@ -281,35 +405,58 @@ export class Preview {
       const { clip, time, speed } = layer
       const key = assetKey(layer)
       used.add(key)
-      let asset = this.assets.get(key)
-      if (!asset || asset.clip.url !== clip.url) {
-        asset?.dispose()
-        asset = new PreviewAsset(clip, this.scheduleRedraw)
-        this.assets.set(key, asset)
+      const name = clip.kind === 'video' ? this.sources?.copyOf(clip) : undefined
+      const open = () => new PreviewAsset(clip, this.scheduleRedraw, name, this.sources)
+      let slot = this.assets.get(key)
+      if (!slot || slot.asset.clip.url !== clip.url) {
+        this.close(slot)
+        slot = { asset: open() }
+        this.assets.set(key, slot)
       }
-      pictures.set(key, asset.getPicture(time, playing, speed))
+      if (slot.asset.name === name) {
+        slot.next?.asset.dispose()
+        slot.next = undefined
+      } else {
+        if (!slot.next || slot.next.asset.name !== name) {
+          slot.next?.asset.dispose()
+          slot.next = new Successor(open())
+        }
+        if (slot.next.arrives(time, playing, speed)) {
+          slot.asset.dispose()
+          slot.asset = slot.next.asset
+          slot.next = undefined
+        }
+      }
+      pictures.set(key, slot.asset.getPicture(time, playing, speed))
     }
     const pictureOf = (layer: Layer | undefined) => layer && pictures.get(assetKey(layer))
 
-    for (const layer of mediaLayers(frame)) load(layer, this.playing)
+    if (!skip) for (const layer of mediaLayers(frame)) load(layer, live && this.playing)
     const { grid } = this, angles = grid && this.composition!.grid(grid.segment, grid.angles, grid.columns, this.playhead)
     // A camera that the program shows is already read.
     for (const layer of angles ? mediaLayers(angles) : []) if (!used.has(assetKey(layer))) load(layer, this.playing)
-    if (!this.peeking) for (const layer of upcomingLayers(frame)) if (!used.has(assetKey(layer))) load(layer, false)
+    if (!this.peeking && live) for (const layer of upcomingLayers(frame)) if (!used.has(assetKey(layer))) load(layer, false)
     // Until the picture of a shot is there, the last frame stays.
     const has = (layer: Layer | undefined): boolean =>
       !!layer && (layer.clip.kind === 'compound' ? !layer.inner || ready(layer.inner) : !!pictureOf(layer))
     const ready = ({ current, previous, overlays, texts }: Frame): boolean =>
       has(current) || has(previous) || !current || overlays.length > 0 || texts.length > 0
-    for (const [key, asset] of this.assets) {
+    for (const [key, slot] of this.assets) {
       if (!used.has(key)) {
-        asset.dispose()
+        this.close(slot)
         this.assets.delete(key)
       }
     }
+    if (part) {
+      this.leaving = true
+      return
+    }
+    // After a part its last picture stays until every live one is there. They were loaded for its end, so a stop inside it needs others.
+    if (this.leaving && mediaLayers(frame).some((layer) => (!this.playing || !pictureOf(layer)) && this.assets.get(assetKey(layer))?.asset.busy)) return
+    this.leaving = false
 
     // The angles keep their last pictures too.
-    const wait = grid?.painted && angles && mediaLayers(angles).some((layer) => !pictureOf(layer) && this.assets.get(assetKey(layer))?.busy)
+    const wait = grid?.painted && angles && mediaLayers(angles).some((layer) => !pictureOf(layer) && this.assets.get(assetKey(layer))?.asset.busy)
     if (grid && angles && !wait) {
       try {
         grid.compositor.paint(angles, undefined, undefined, [], pictureOf)
@@ -330,6 +477,11 @@ export class Preview {
     }
   }
 
+  private close(slot: Slot | undefined) {
+    slot?.asset.dispose()
+    slot?.next?.asset.dispose()
+  }
+
   dispose(): void {
     this.grid?.compositor.dispose()
     this.grid = undefined
@@ -339,8 +491,10 @@ export class Preview {
     this.waiting = undefined
     cancelAnimationFrame(this.redrawRequest)
     this.redrawRequest = 0
-    for (const asset of this.assets.values()) asset.dispose()
+    for (const slot of this.assets.values()) this.close(slot)
     this.assets.clear()
+    for (const { asset } of this.parts.values()) asset.dispose()
+    this.parts.clear()
     this.compositor.dispose()
   }
 }

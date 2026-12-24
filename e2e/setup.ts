@@ -6,7 +6,7 @@ import { fixtures, oldApp, root, results } from './paths'
 const ffmpeg = (...args: string[]) => execFileSync('ffmpeg', ['-v', 'error', '-y', ...args], { cwd: fixtures })
 
 // Change this name when the fixtures change, so that they are made again.
-const done = 'done-9'
+const done = 'done-10'
 
 // A 3 second clip with sound: red left half, blue right half and a white bar that moves with time.
 const clip = [
@@ -83,6 +83,7 @@ export default function setup() {
   // The same with uncompressed sound, without what the codec stores before the start.
   ffmpeg('-i', 'clip.mp4', '-c:v', 'copy', '-c:a', 'pcm_f32le', 'clip exact.mov')
   recordings()
+  copySources()
 
   for (const [name, ...codec] of [
     ['mpeg4.mp4', '-c:v', 'mpeg4'], ['motion.mov', '-c:v', 'mjpeg', '-pix_fmt', 'yuvj420p'], ['motion.mp4', '-c:v', 'mjpeg', '-pix_fmt', 'yuvj420p'],
@@ -112,6 +113,29 @@ export default function setup() {
     'Dialogue: 0,0:00:00.50,0:00:01.50,Default,,0,0,0,,{\\b1}Ass line\n')
   if (process.platform === 'win32') speech()
   writeFileSync(join(fixtures, done), '')
+}
+
+/** Videos that are large enough for a preview copy. The top shows the number of the frame in eight bits, and below are eight flat colors. */
+function copySources() {
+  const colors = [[200, 60, 40], [40, 160, 80], [50, 70, 190], [128, 128, 128], [230, 200, 60], [20, 20, 20], [235, 235, 235], [160, 90, 170]]
+  const plane = (i: number) => `'if(lt(Y,3),255*mod(floor(N/pow(2,floor(X/2))),2),${colors.reduceRight((rest, color, x) => `if(lt(X,${2 * x + 2}),${color[i]},${rest})`, '0')})'`
+  const picture = (seconds: number, more = '') => `nullsrc=s=16x9:r=30:d=${seconds},format=gbrp,geq=r=${plane(0)}:g=${plane(1)}:b=${plane(2)}${more}`
+  const large = ',scale=1280:720:flags=neighbor:out_color_matrix=bt709:out_range=tv,format=yuv420p'
+  const tags = ['-colorspace', 'bt709', '-color_primaries', 'bt709', '-color_trc', 'bt709', '-color_range', 'tv']
+  const h264 = ['-c:v', 'libx264', '-crf', '12', '-c:a', 'aac']
+  const sound = (seconds: number) => ['-f', 'lavfi', '-i', `sine=frequency=440:duration=${seconds}:sample_rate=48000`]
+  ffmpeg('-f', 'lavfi', '-i', picture(4.2, large), ...sound(4.2), ...h264, ...tags, 'numbers.mp4')
+  ffmpeg('-f', 'lavfi', '-i', picture(4.2, large + ",settb=1/9000,setpts='(N+0.35*mod(N,3))/30/TB'"), ...h264, ...tags,
+    '-fps_mode', 'passthrough', '-enc_time_base', '1:9000', '-video_track_timescale', '9000', 'numbers uneven.mp4')
+  ffmpeg('-display_rotation', '-90', '-i', 'numbers.mp4', '-c', 'copy', 'numbers phone.mp4')
+  ffmpeg('-itsoffset', '0.5', '-i', 'numbers.mp4', '-i', 'numbers.mp4', '-map', '0:v', '-map', '1:a', '-t', '4.2', '-c', 'copy', 'numbers late.mp4')
+  ffmpeg('-f', 'lavfi', '-i', picture(2, large), ...sound(4.2), ...h264, ...tags, 'numbers long sound.mp4')
+  ffmpeg('-f', 'lavfi', '-i', picture(4.2, ',scale=960:544:flags=neighbor,format=yuv420p'), ...h264, 'numbers untagged.mp4')
+  ffmpeg('-f', 'lavfi', '-i', 'color=red@0.5:s=1280x720:r=30:d=1,format=yuva420p', '-c:v', 'libvpx-vp9', '-deadline', 'realtime', 'clear.webm')
+  ffmpeg('-f', 'lavfi', '-i', 'testsrc2=s=3840x2160:r=30:d=3', ...sound(3), '-preset', 'veryfast', '-pix_fmt', 'yuv420p', ...h264.slice(0, 2), '-c:a', 'aac', '4k.mp4')
+  ffmpeg('-f', 'lavfi', '-i', 'color=lime:s=960x540:r=30:d=30', ...h264, 'wrong.mp4')
+  for (const [from, to] of [['scenes.mp4', 'large scenes.mp4'], ['camera one.mp4', 'large one.mp4'], ['camera two.webm', 'large two.mp4']])
+    ffmpeg('-i', from, '-vf', 'scale=1280:720', '-c:v', 'libx264', '-preset', 'ultrafast', '-c:a', 'aac', to)
 }
 
 /** A white flash and a beep that begin together, at 1 and at 3 seconds. The codecs store something before the start, PCM does not. */

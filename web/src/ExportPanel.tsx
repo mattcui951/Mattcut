@@ -13,6 +13,7 @@ import {
   type Resolution,
 } from './model'
 import { findUnsupportedSizes } from './export-client'
+import { pauseJobs } from './cache'
 import { dismissExport, exportVideo, type VideoFormat } from './render'
 import './ExportPanel.css'
 
@@ -63,6 +64,11 @@ export function ExportPanel({
   const fps = p.fps ?? 30
   const visible = !!(p.segments.length || p.overlays?.length || p.texts?.length)
   const disabled = progress !== null || !!result || mixing
+  const exporting = progress !== null || mixing
+  useEffect(() => {
+    pauseJobs('export', exporting)
+    return () => pauseJobs('export', false)
+  }, [exporting])
   const canPick = window.isSecureContext && typeof (window as PickerWindow).showSaveFilePicker === 'function'
   const standard = defaultVideoBitrate(resolution)
   const target =
