@@ -1,4 +1,5 @@
 import type { AudioItem } from './audio'
+import { checkDepth, copyCompounds } from './compounds'
 import { arrange, assertEditable, patchShot, retimeVisualKeyframes, timed } from './editing'
 import type { Segment, Track, TrackKind, Visual } from './model'
 import { uid, type Project } from './project'
@@ -7,11 +8,11 @@ import { allItems, isAudio, isShot, isText, updateItems, type AnyItem } from './
 import type { TextCue } from './titles'
 import { meets, newTrack, trackEnd } from './tracks'
 
-/** Copied items in the order they were selected, with the kinds and the order of their tracks. */
-export type Copied = { items: AnyItem[]; tracks: Track[] }
+/** Copied items in the order they were selected, with the kinds and the order of their tracks. Compound clips are copied as they are in `from`. */
+export type Copied = { items: AnyItem[]; tracks: Track[]; from: Project }
 export function copyItems(p: Project, ids: string[]): Copied {
   const byId = new Map(allItems(p).map((item) => [item.id, item]))
-  return { items: ids.flatMap((id) => byId.get(id) ?? []), tracks: p.tracks }
+  return { items: ids.flatMap((id) => byId.get(id) ?? []), tracks: p.tracks, from: p }
 }
 
 type Place = {
@@ -24,13 +25,16 @@ type Place = {
 }
 /** Adds copies of items. `ids` are the new ones, in the order they were selected. */
 export function pasteItems(p: Project, copied: Copied, { after, time, rest }: Place) {
-  if (copied.items.some((item) => isShot(item) && !p.clips.some(({ id }) => id === item.clipId)))
-    throw Error('The copied source is no longer in this project.')
+  const own = copyCompounds(p, copied.from, copied.items.filter(isShot).map(({ clipId }) => clipId))
+  p = own.project
   const groups = new Map<string, string>()
   const fresh = <T extends AnyItem>(item: T): T => {
     const { group } = item
     if (group && !groups.has(group)) groups.set(group, uid())
-    return { ...item, id: uid(), locked: false, ...(group && { group: groups.get(group) }) }
+    return {
+      ...item, id: uid(), locked: false, ...(group && { group: groups.get(group) }),
+      ...(isShot(item) && { clipId: own.ids.get(item.clipId) ?? item.clipId }),
+    }
   }
   const copies = new Map(copied.items.map((item) => [item.id, fresh(item)]))
   const all = [...copies.values()]
@@ -95,6 +99,7 @@ export function pasteItems(p: Project, copied: Copied, { after, time, rest }: Pl
     ...p, tracks, segments, overlays: add(p.overlays, [...raised, ...others.filter(isShot)]),
     texts: add(p.texts, others.filter(isText)), audio: add(p.audio, others.filter(isAudio)),
   })
+  if (own.ids.size) checkDepth(project)
   const added = new Map(allItems(project).map((item) => [item.id, item]))
   const ids = copied.items.map(({ id }) => copies.get(id)!.id)
   return { project, ids, start: Math.min(...(shots.length ? shots : others).map(({ id }) => added.get(id)!.start)) }
@@ -135,7 +140,7 @@ const styleFields = [
 function groupsOf(p: Project, item: AnyItem): AttributeGroup[] {
   if (isText(item)) return ['style']
   if (isAudio(item)) return ['sound', 'speed']
-  const video = p.clips.find(({ id }) => id === item.clipId)?.kind === 'video'
+  const video = p.clips.find(({ id }) => id === item.clipId)?.kind !== 'image'
   return ['place', 'opacity', 'colour', 'keyframes', ...(video ? (['sound', 'speed'] as const) : [])]
 }
 /** What the copied item has and at least one of the others can take. */

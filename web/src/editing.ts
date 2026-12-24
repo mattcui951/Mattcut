@@ -5,6 +5,8 @@ import { allItems, isAudio, isShot, isText, type AnyItem } from './selection'
 import { isLocked, mainLocked, meets, newTrack, tolerance } from './tracks'
 
 export const shortest = 0.06
+/** A length just under one frame at 25 fps. No command leaves less of a shot. */
+export const shortestShot = 0.039
 
 export function retimeVisualKeyframes(
   segment: Segment,
@@ -49,10 +51,17 @@ export function retimeVisualKeyframes(
   return [...resized.values()].sort((a, b) => a.time - b.time)
 }
 
-/** Video repeats past the ends of its source. A picture has no position. */
+/** Video repeats past the ends of its source, a compound clip does not. A picture has no position. */
 function sourceOffset(p: Project, s: Segment, time: number) {
   const clip = p.clips.find(({ id }) => id === s.clipId)!
+  if (clip.kind === 'compound') return clamp(time, 0, clip.duration)
   return clip.kind === 'image' ? 0 : ((time % clip.duration) + clip.duration) % clip.duration
+}
+/** The time that a shot of a compound clip can cover. Others repeat, so they have no limits. */
+export function reachOf(p: Project, s: Segment) {
+  const clip = p.clips.find(({ id }) => id === s.clipId)
+  if (clip?.kind !== 'compound') return { from: -Infinity, to: Infinity }
+  return { from: s.start - s.offset / speedOf(s), to: s.start + (clip.duration - s.offset) / speedOf(s) }
 }
 /** The item with other ends. What it shows or plays at a time stays the same. */
 export function withEnds<T extends AnyItem>(p: Project, item: T, start: number, end: number): T {
@@ -140,10 +149,11 @@ export function arrange(p: Project, segments: Segment[]): Project {
 }
 export function patchShot(p: Project, s: Segment, patch: Partial<Segment>) {
   const next = { ...s, ...patch }
+  next.end = Math.min(next.end, reachOf(p, next).to)
   if (s.locked && patch.locked !== false) throw Error('Unlock this shot first.')
   const overlay = p.overlays?.includes(s)
   if (mainLocked(p) && !overlay) throw Error('Unlock the video track first.')
-  if (next.end - next.start < 0.039 || next.start < 0 || !Number.isFinite(next.end + next.start))
+  if (next.end - next.start < shortestShot || next.start < 0 || !Number.isFinite(next.end + next.start))
     throw Error('Keep at least one frame.')
   if (!('visualKeyframes' in patch) && s.visualKeyframes?.length) {
     const rate = speedOf(next) / speedOf(s)
@@ -179,18 +189,11 @@ export function stepLayer(p: Project, s: Segment, direction: 1 | -1): Project {
 
 export function trimSource(p: Project, s: Segment, edge: 'in' | 'out', t: number) {
   const rate = speedOf(s)
-  const clip = p.clips.find((c) => c.id === s.clipId)!
   if (t <= s.start + 0.04 || t >= s.end - 0.04) throw Error('Move the playhead inside the selected shot.')
   const patch =
     edge === 'out'
       ? { end: t }
-      : {
-          start: t,
-          offset:
-            clip.kind === 'image'
-              ? 0
-              : clamp((s.offset + (t - s.start) * rate) % clip.duration, 0, clip.duration),
-        }
+      : { start: t, offset: sourceOffset(p, s, s.offset + (t - s.start) * rate) }
   return patchShot(p, s, {
     ...patch,
     visualKeyframes: retimeVisualKeyframes(s, patch.start ?? s.start, patch.end ?? s.end),

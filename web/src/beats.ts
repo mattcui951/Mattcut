@@ -61,12 +61,11 @@ function selectionMarkers(beats: Beat[], duration: number, options: CutOptions):
   return markers
 }
 
-function keepLocks(previous: Segment[], clipIds: Set<string>, duration: number): Segment[] {
+function keepLocks(previous: Segment[], clipIds: Set<string>, compounds: Set<string>, duration: number): Segment[] {
   const ordered = previous
     .filter(
       (segment) =>
-        segment.locked &&
-        clipIds.has(segment.clipId) &&
+        ((segment.locked && clipIds.has(segment.clipId)) || compounds.has(segment.clipId)) &&
         segment.start >= 0 &&
         segment.end <= duration &&
         segment.end > segment.start &&
@@ -105,7 +104,7 @@ export function planCuts(
   if (!Number.isFinite(duration) || duration <= 0) return []
 
   const playable = clips.filter(
-    (clip) => clip.kind === 'image' || (Number.isFinite(clip.duration) && clip.duration > 0),
+    (clip) => clip.kind === 'image' || (clip.kind === 'video' && Number.isFinite(clip.duration) && clip.duration > 0),
   )
   if (playable.length === 0) return []
 
@@ -116,7 +115,9 @@ export function planCuts(
       ? Math.min(options.minDuration, max)
       : Math.min(0.2, max)
   const markers = selectionMarkers(beats, duration, options)
-  const locks = keepLocks(previous, new Set(playable.map(({ id }) => id)), duration)
+  // Beat Cut never moves a compound clip.
+  const compounds = clips.filter(({ kind }) => kind === 'compound').map(({ id }) => id)
+  const locks = keepLocks(previous, new Set(playable.map(({ id }) => id)), new Set(compounds), duration)
   const usedIds = new Set(locks.map(({ id }) => id))
   const random = seededRandom(options.seed)
   const result: Segment[] = []

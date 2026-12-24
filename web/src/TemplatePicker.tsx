@@ -2,6 +2,7 @@ import { Check, Crop } from 'lucide-react'
 import { useId, useLayoutEffect, useRef, useState } from 'react'
 import { importMedia } from './import-problems'
 import { demo, seconds, type Project } from './project'
+import { footage as inProject } from './compounds'
 import { currentSequence } from './sequences'
 import { createTemplate, replaceTemplateSlot, templateDuration, templates, templateSlots } from './templates'
 import { mainLocked } from './tracks'
@@ -16,7 +17,7 @@ export function Templates({ p, project, report }: Props & { project: (p: Project
   const [footage, setFootage] = useState('sample')
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
-  const hasFootage = p.clips.some((clip) => !clip.offline)
+  const hasFootage = inProject(p).some((clip) => !clip.offline)
 
   async function openTemplate() {
     setLoading(true)

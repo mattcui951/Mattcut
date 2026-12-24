@@ -10,6 +10,7 @@ import {
   type Song,
   type TimelineData,
 } from './project'
+import { compoundClip, nesting, nestingLimit, opened, shotsOf, timelines } from './compounds'
 import { timed } from './editing'
 import {
   transitions,
@@ -46,7 +47,10 @@ type Data = {
   clips: {
     id: string
     name: string
-    index: number
+    /** A compound clip has a timeline instead of a file. */
+    kind?: 'compound'
+    sequence?: string
+    index?: number
     poster?: number
     duration?: number
     width?: number
@@ -297,6 +301,25 @@ function validateTimeline({ scene, audio }: PackedTimeline, clips: Set<string>, 
     end = shot.end
   }
 }
+/** Compound clips: every one has a timeline of its own, none contains itself, and angles are tracks of multicamera timelines. */
+function validateCompounds(data: Data, version: number) {
+  const compounds = data.clips.filter(({ kind }) => kind !== undefined)
+  const list = [{ id: 'main', ...data.activeSequence, scene: data.scene }, ...(data.sequences ?? [])]
+  check(compounds.every(({ kind }) => version > 2 && kind === 'compound'))
+  check(list.some(({ compound }) => !compound))
+  for (const { compound, multicam, scene } of list) {
+    check(compound === undefined || (version > 2 && compound === true))
+    check(multicam === undefined || (compound && object(multicam) && scene.tracks.some(({ id }) => id === multicam.sound)))
+  }
+  const byId = new Map(list.filter(({ compound }) => compound).map((one) => [one.id, one]))
+  const inside = new Map(compounds.map(({ id, sequence }) => [id, byId.get(sequence ?? '')]))
+  check([...inside.values()].every(Boolean) && new Set(inside.values()).size === inside.size)
+  for (const { angle, clipId } of list.flatMap(({ scene }) => shotsOf(scene))) {
+    const cameras = inside.get(clipId)
+    check(angle === undefined || (cameras?.multicam && cameras.scene.tracks.some(({ id, kind }) => id === angle && kind === 'overlay')))
+  }
+  check(nesting(list.map((one) => ({ ...one, timeline: one.scene })), compounds) <= nestingLimit)
+}
 export function downloadBlob(blob: Blob, name: string) {
   const href = URL.createObjectURL(blob),
     a = document.createElement('a')
@@ -306,7 +329,8 @@ export function downloadBlob(blob: Blob, name: string) {
   setTimeout(() => URL.revokeObjectURL(href), 60000)
 }
 // A length-delimited manifest and uncompressed file slices avoid base64 and copying large video buffers.
-export async function packageProject(p: Project): Promise<Blob> {
+export async function packageProject(project: Project): Promise<Blob> {
+  const p = opened(project)
   const { clips } = p
   if (clips.some((c) => c.linked && !c.file))
     throw Error('Reconnect missing files before saving a portable project.')
@@ -341,9 +365,10 @@ export async function packageProject(p: Project): Promise<Blob> {
     const tracks = (audio ?? []).map(({ file, ...item }) => ({ ...item, index: index(file) }))
     return { scene, song: soundtrack, audio: tracks }
   }
-  const items = []
+  const items: Data['clips'] = []
   for (const c of clips)
-    items.push({
+    if (c.kind === 'compound') items.push({ id: c.id, name: c.name, kind: c.kind, sequence: c.sequence, duration: c.duration, width: c.width, height: c.height })
+    else items.push({
       id: c.id,
       name: c.name,
       index: index(c.file ?? (await bundled(c.url, c.name))),
@@ -361,7 +386,7 @@ export async function packageProject(p: Project): Promise<Blob> {
     ...active,
     scene: { ...active.scene, name: p.name },
     clips: items,
-    activeSequence: p.activeSequence,
+    activeSequence: p.activeSequence && { ...p.activeSequence, path: undefined },
     sequences: sequences.length ? sequences : undefined,
     files: files.map(({ name, type, size }) => ({ name, type, size })),
   }
@@ -410,8 +435,8 @@ export async function unpackProject(file: Blob): Promise<Project> {
     return new File([blob], name, { type })
   })
   check(cursor === file.size)
-  const source = (index: number) => {
-    check(Number.isInteger(index) && index >= 0 && index < files.length)
+  const source = (index?: number) => {
+    check(index !== undefined && Number.isInteger(index) && index >= 0 && index < files.length)
     return files[index]
   }
   check(object(data.scene) && typeof data.scene.name === 'string')
@@ -421,7 +446,7 @@ export async function unpackProject(file: Blob): Promise<Project> {
       object(c) && typeof c.id === 'string' && !!c.id.length && typeof c.name === 'string' && !ids.has(c.id),
     )
     ids.add(c.id)
-    source(c.index)
+    if (c.kind === undefined) source(c.index)
     if (c.poster !== undefined) source(c.poster)
   }
   const inactive = data.sequences ?? []
@@ -452,6 +477,7 @@ export async function unpackProject(file: Blob): Promise<Project> {
     if (sequence.song !== null) source(sequence.song)
     for (const track of sequence.audio) source(track.index)
   }
+  validateCompounds(data, version)
   if (
     [data, ...inactive].some((sequence) => sequence.song !== null) &&
     typeof OfflineAudioContext === 'undefined'
@@ -471,7 +497,7 @@ export async function unpackProject(file: Blob): Promise<Project> {
   }
   const clips: Media[] = []
   try {
-    for (const c of data.clips) {
+    for (const c of data.clips.filter(({ kind }) => !kind)) {
       const original = source(c.index)
       let media: Media
       try {
@@ -506,14 +532,23 @@ export async function unpackProject(file: Blob): Promise<Project> {
     }
     const otherSequences: Sequence[] = []
     for (const sequence of inactive) {
-      const { id, name, playhead } = sequence
+      const { id, name, playhead, compound, multicam } = sequence
       const timeline = await unpackTimeline(sequence)
-      otherSequences.push({ id, name, playhead: Math.min(playhead, timeline.duration), timeline })
+      otherSequences.push({ id, name, playhead: Math.min(playhead, timeline.duration), ...(compound && { compound }), ...(multicam && { multicam }), timeline })
     }
     const project = { ...base, ...(await unpackTimeline(data)), clips, otherSequences }
     if (!data.activeSequence) return project
-    const { id, name, playhead, index } = data.activeSequence
-    return withSequenceTime({ ...project, activeSequence: { id, name, playhead: 0, index } }, playhead)
+    const { id, name, playhead, index, compound, multicam } = data.activeSequence
+    const active = withSequenceTime({ ...project, activeSequence: { id, name, playhead: 0, index, compound, multicam } }, playhead)
+    const inside = new Map(timelines(active).map((one) => [one.id, one]))
+    const all = data.clips.map((c) => {
+      const media = clips.find((clip) => clip.id === c.id)
+      if (media) return media
+      const compound = compoundClip(c.id, inside.get(c.sequence!)!)
+      check(Number.isFinite(c.duration) && Math.abs(compound.duration - c.duration!) <= tolerance)
+      return compound
+    })
+    return opened({ ...active, clips: all })
   } catch (e) {
     clips.forEach((c) => URL.revokeObjectURL(c.url))
     throw e

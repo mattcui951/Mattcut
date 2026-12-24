@@ -1,3 +1,4 @@
+import { footage } from './compounds'
 import type { Segment, Visual } from './model'
 import { blank, type Media, type Project } from './project'
 import { assertEditable } from './editing'
@@ -72,7 +73,7 @@ export function createTemplate(
   template: Template,
   source: Pick<Project, 'clips'> & Partial<Pick<Project, 'song'>>,
 ): Project {
-  const clips = source.clips.filter((clip) => !clip.offline)
+  const clips = footage(source).filter((clip) => !clip.offline)
   if (!clips.length) throw Error('Import a video or photo first, or choose sample footage.')
 
   const project = blank()

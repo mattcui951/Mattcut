@@ -26,6 +26,7 @@ import {
   X,
 } from 'lucide-react'
 import { clock, seconds, type Project } from './project'
+import { footage, isCompound } from './compounds'
 import { TitlePanel } from './TitlePanel'
 import { CanvasFill } from './CanvasFill'
 import { AudioPanel } from './AudioPanel'
@@ -80,6 +81,7 @@ export function Library({
   const input = useRef<HTMLInputElement>(null),
     folder = useRef<HTMLInputElement>(null),
     audio = useRef<HTMLInputElement>(null)
+  const sources = footage(p)
   const pick = (files: FileList | null) => {
     if (files?.length) add(Array.from(files))
   }
@@ -151,10 +153,10 @@ export function Library({
       <div className="library">
         {slots}
         <div className="smallheading">
-          Footage <span>{p.clips.length}</span>
+          Footage <span>{sources.length}</span>
         </div>
         <div className="bin">
-          {p.clips.map((c) => (
+          {sources.map((c) => (
             <div
               className="asset"
               key={c.id}
@@ -210,7 +212,7 @@ export function Library({
             </div>
           ))}
         </div>
-        {!p.clips.length && (
+        {!sources.length && (
           <button className="dropzone" onClick={() => input.current?.click()}>
             <FolderPlus size={26} />
             Drop footage here <small>or choose videos and photos</small>
@@ -344,7 +346,8 @@ export function Inspector({
   const analysis = p.song?.analysis,
     clip = p.clips.find((c) => c.id === selected?.clipId)
   const opts = (v: Partial<Project['options']>) => edit({ ...p, options: { ...p.options, ...v } })
-  const count = p.segments.filter((s) => s.locked).length
+  // Beat Cut leaves compound clips where they are, like locked shots.
+  const count = p.segments.filter((s) => s.locked || isCompound(p, s)).length
   const readOnly = !!selected && isLocked(p, selected)
   // Only a shot that follows another one directly can have a transition.
   const follows = !isLayer && p.segments.some((s) => Math.abs(s.end - (selected?.start ?? 0)) < tolerance)
@@ -631,7 +634,7 @@ export function Inspector({
               onClick={generate}
               disabled={
                 mainLocked(p) ||
-                !p.clips.length ||
+                !footage(p).length ||
                 !p.song ||
                 !p.beats.length ||
                 (count === p.segments.length && count > 0)

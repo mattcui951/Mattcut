@@ -1,6 +1,7 @@
 import { Download, FileMusic, FileVideo, FolderOpen } from 'lucide-react'
 import { useEffect, useRef, useState, type RefObject } from 'react'
 import { downloadWav, mixdown } from './audio'
+import { usedClips } from './compounds'
 import { clock, type Project } from './project'
 import { useStoredChoice } from './choice'
 import {
@@ -100,11 +101,7 @@ export function ExportPanel({
   async function render() {
     if (abort.current || !validBitrate) return
     if (
-      p.clips.some(
-        (clip) =>
-          clip.offline &&
-          [...p.segments, ...(p.overlays ?? [])].some((segment) => segment.clipId === clip.id),
-      )
+      p.clips.some((clip) => clip.offline && usedClips(p, true).has(clip.id))
     ) {
       setMessage({ text: 'Relink unavailable videos in Media before exporting.', error: true })
       return

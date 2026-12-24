@@ -1,3 +1,5 @@
+import { copyCompounds, shotsOf, timelines, usedElsewhere } from './compounds'
+import type { Segment } from './model'
 import { blank, clamp, uid, type Project, type Sequence, type TimelineData } from './project'
 
 export const sequenceNameLimit = 80
@@ -6,11 +8,9 @@ export function currentSequence(p: Project) {
   return p.activeSequence ?? { id: 'main', name: 'Timeline 1', playhead: 0, index: 0 }
 }
 
+/** The timelines to switch between. Compounds are opened from their shots. */
 export function sequenceList(p: Project) {
-  const { index, ...active } = currentSequence(p)
-  const entries = (p.otherSequences ?? []).map(({ id, name }) => ({ id, name }))
-  entries.splice(index, 0, active)
-  return entries
+  return timelines(p).filter(({ compound }) => !compound).map(({ id, name }) => ({ id, name }))
 }
 
 export function timelineData(p: TimelineData): TimelineData {
@@ -76,12 +76,7 @@ export function withSequenceTime(p: Project, time: number): Project {
   return sequence.playhead === playhead ? p : { ...p, activeSequence: { ...sequence, playhead } }
 }
 
-function snapshot(p: Project, time: number) {
-  const { index, ...info } = currentSequence(withSequenceTime(p, time))
-  const sequences = [...(p.otherSequences ?? [])]
-  sequences.splice(index, 0, { ...info, timeline: timelineData(p) })
-  return sequences
-}
+const snapshot = (p: Project, time: number) => timelines(withSequenceTime(p, time))
 
 function openSequence(p: Project, sequences: Sequence[], index: number): Project {
   const [active] = sequences.splice(index, 1)
@@ -136,34 +131,30 @@ export function renameSequence(p: Project, name: string): Project {
 }
 
 export function duplicateSequence(p: Project, name: string, time: number): Project {
-  const all = snapshot(p, time)
+  const { project, ids } = copyCompounds(p, p, shotsOf(p).map(({ clipId }) => clipId))
+  const all = snapshot(project, time)
   const source = all[currentSequence(p).index]
   const { song, audio, ...edits } = source.timeline
+  const own = (shot: Segment) => ({ ...shot, clipId: ids.get(shot.clipId) ?? shot.clipId })
   all.push({
     id: uid(),
     name: validName(name),
     playhead: source.playhead,
     timeline: {
-      ...structuredClone(edits),
+      ...structuredClone({ ...edits, segments: edits.segments.map(own), overlays: edits.overlays?.map(own) }),
       song,
       audio: audio?.map((track) => ({ ...track, mix: track.mix && { ...track.mix } })),
     },
   })
-  return openSequence(p, all, all.length - 1)
+  return openSequence(project, all, all.length - 1)
 }
 
 export function deleteSequence(p: Project): Project {
-  if (!p.otherSequences?.length) return p
-  const index = currentSequence(p).index
-  return openSequence(p, [...p.otherSequences], Math.max(0, index - 1))
+  const others = p.otherSequences ?? [], normal = others.flatMap(({ compound }, i) => (compound ? [] : [i]))
+  if (!normal.length) return p
+  return openSequence(p, [...others], normal.findLast((i) => i < currentSequence(p).index) ?? normal[0])
 }
 
 export function usesClipInOtherSequence(p: Project, id: string): boolean {
-  return (
-    p.otherSequences?.some(
-      ({ timeline }) =>
-        timeline.segments.some(({ clipId }) => clipId === id) ||
-        timeline.overlays?.some(({ clipId }) => clipId === id),
-    ) ?? false
-  )
+  return usedElsewhere(p, id)
 }

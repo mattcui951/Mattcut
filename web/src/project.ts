@@ -4,6 +4,7 @@ import type { AudioItem, Mix } from './audio'
 import { formatVersion, newerVersion, packageProject, unpackProject } from './portable'
 import { mainTrack, tolerance, upgradeTimeline, type OldTimeline } from './tracks'
 import { mediaForStorage, restoreMedia } from './links'
+import { footage, opened, outside } from './compounds'
 import { deletedAt, keptFor, takeBack, throwAway } from './trash'
 
 export type Media = Clip & {
@@ -29,7 +30,17 @@ export type TimelineData = Omit<Scene, 'clips'> & {
   options: CutOptions
   emphasis: 'all' | 'strong' | 'bass' | 'sections'
 }
-export type SequenceInfo = { id: string; name: string; playhead: number }
+export type SequenceInfo = {
+  id: string
+  name: string
+  playhead: number
+  /** The inside of a compound clip. */
+  compound?: true
+  /** Every overlay track is a camera. Only the track `sound` is heard. */
+  multicam?: { sound: string }
+}
+/** The shot that a compound was opened from, on its timeline. */
+export type Way = { sequence: string; shot: string }
 export type Sequence = SequenceInfo & { timeline: TimelineData }
 export type Project = TimelineData & {
   id: string
@@ -37,7 +48,8 @@ export type Project = TimelineData & {
   upgradedFrom?: string
   name: string
   clips: Media[]
-  activeSequence?: SequenceInfo & { index: number }
+  /** `path` leads from the outer timeline to the open compound. It is not saved. */
+  activeSequence?: SequenceInfo & { index: number; path?: Way[] }
   otherSequences?: Sequence[]
 }
 export const emptyAnalysis: Analysis = { beats: [], peaks: [], bpm: 0, accents: [], sections: [] }
@@ -76,7 +88,7 @@ export function atTime(segments: Segment[], time: number): Segment | undefined {
 }
 export const clamp = (n: number, a: number, b: number) => Math.min(b, Math.max(a, n))
 export function recut(p: Project, keep = true): Project {
-  if (!p.clips.length || !p.song) return p
+  if (!footage(p).length || !p.song) return p
   const { analysis } = p.song
   const highlights =
     p.emphasis === 'bass' ? analysis.accents : p.emphasis === 'sections' ? analysis.sections : null
@@ -289,7 +301,8 @@ export async function saveProject(p: Project): Promise<void> {
   return job
 }
 type BinaryDraft = DraftInfo & { formatVersion?: number; packed: ArrayBuffer }
-async function writeProject(p: Project) {
+async function writeProject(open: Project) {
+  const p = outside(open)
   const base = await db()
   const record: Saved = {
     ...p,
@@ -447,7 +460,7 @@ export async function restore(id: string): Promise<Project> {
         timeline: current({ ...timeline, song: await restoreSong(timeline.song) }),
       })),
     ))
-  return {
+  return opened({
     ...current({ ...record, song }),
     ...origin,
     otherSequences,
@@ -456,5 +469,5 @@ export async function restore(id: string): Promise<Project> {
         c.linked ? restoreMedia(c) : c.file ? { ...c, url: URL.createObjectURL(c.file) } : c,
       ),
     ),
-  }
+  })
 }

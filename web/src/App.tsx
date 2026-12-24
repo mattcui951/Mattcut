@@ -34,6 +34,7 @@ import { LinkedMedia } from './LinkedMedia'
 import { Capture } from './Capture'
 import { useDraftFolder } from './DraftFolder'
 import { followMain, timed, assertEditable, patchShot, stepLayer } from './editing'
+import { followCompound, footage, isCompound, opened } from './compounds'
 import { copyItems, duplicateItems, pasteAttributes, pasteItems, sharedGroups, type AttributeGroup, type Copied } from './clipboard'
 import { AttributesDialog } from './AttributesDialog'
 import { ScenesDialog } from './ScenesDialog'
@@ -96,6 +97,7 @@ import { previewDimensions, previewQualities, type PreviewQuality } from './rend
 
 import { exportDimensions, resolutions, type Resolution, type Segment } from './model'
 
+const openToDo = 'Open the compound clip to do this.'
 const offlineMedia = 'Video unavailable here. Relink it in Media or try Chrome. Only a still preview is shown.'
 const clickKey = isMac ? '⌘' : 'Ctrl'
 
@@ -193,7 +195,7 @@ export default function App() {
   const changed = useRef(0),
     keyboardFocus = useRef(false)
   /** Every edit goes through here. Returns false when it would change something locked. */
-  function edit(n: Project, t = time): boolean {
+  function edit(n: Project, t = time, removed = 0): boolean {
     if (n === p) return true
     if (currentSequence(n).id !== currentSequence(p).id) {
       gesture.current = 'idle'
@@ -202,11 +204,13 @@ export default function App() {
     } else {
       try {
         protect(p, n)
+        const followed = followCompound(p, timed(settle(p, n)))
+        n = followed.project
+        removed += followed.removed
       } catch (e) {
         error(e)
         return false
       }
-      n = settle(p, n)
     }
     n = timed(n)
     seek(Math.min(t, n.duration))
@@ -217,13 +221,12 @@ export default function App() {
     if (gesture.current === 'start') gesture.current = 'moving'
     future.current = []
     set(n)
+    if (removed) say(`Removed ${removed} linked ${removed === 1 ? 'item' : 'items'}.`)
     return true
   }
   const editMain: EditMain = (n, t, own, trimmed) => {
     const { project, removed } = followMain(p, n, own, trimmed)
-    if (!edit(project, t)) return false
-    if (removed) say(`Removed ${removed} linked ${removed === 1 ? 'item' : 'items'}.`)
-    return true
+    return edit(project, t, removed)
   }
   function history(undo: boolean) {
     const source = undo ? past : future,
@@ -245,6 +248,7 @@ export default function App() {
     showPanel(allItems(next).find((item) => item.id === chosen.at(-1)))
   }
   function project(n: Project) {
+    n = opened(n)
     seek(currentSequence(n).playhead)
     past.current = []
     future.current = []
@@ -566,7 +570,8 @@ export default function App() {
   }
   function replace(target: string, clipId: string) {
     const seg = p.segments.find((s) => s.id === target)
-    if (seg && p.clips.some((c) => c.id === clipId))
+    if (seg && isCompound(p, seg)) say(openToDo)
+    else if (seg && p.clips.some((c) => c.id === clipId))
       safe(() => {
         if (edit(patchShot(p, seg, { clipId, offset: 0 }), seg.start)) select(target)
       })
@@ -736,6 +741,10 @@ export default function App() {
   function generate() {
     if (mainLocked(p)) {
       say('Unlock the video track first.')
+      return
+    }
+    if (p.song && p.segments.some((s) => isCompound(p, s) && s.end > p.song!.buffer.duration)) {
+      say('A compound clip extends past the music.')
       return
     }
     if (p.song && p.segments.some((s) => s.locked && s.end > p.song!.buffer.duration)) {
@@ -1303,7 +1312,7 @@ export default function App() {
           {p.segments.length} {p.segments.length === 1 ? 'shot' : 'shots'}
         </span>
         <span>
-          {p.clips.length} {p.clips.length === 1 ? 'source' : 'sources'}
+          {footage(p).length} {footage(p).length === 1 ? 'source' : 'sources'}
         </span>
         <span>{p.ratio}</span>
         <div className="grow" />

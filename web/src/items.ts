@@ -1,6 +1,6 @@
 import type { Segment, Track, TrackKind } from './model'
 import { clamp, uid, type Project } from './project'
-import { arrange, assertEditable, shortest, timed, trimSource, withEnds, withoutFade } from './editing'
+import { arrange, assertEditable, reachOf, shortest, timed, trimSource, withEnds, withoutFade } from './editing'
 import { allItems, isAudio, isShot, updateItems, type AnyItem } from './selection'
 import { isLocked, meets, newTrack, tolerance } from './tracks'
 
@@ -192,6 +192,11 @@ export function trimEdge(p: Project, item: AnyItem, edge: 'start' | 'end', time:
     before = Math.max(before, item.start - item.offset / speed)
     if (item.sourceDuration !== undefined) after = Math.min(after, item.start + (item.sourceDuration - item.offset) / speed)
   }
+  if (isShot(item)) {
+    const { from, to } = reachOf(p, item)
+    before = Math.max(before, from)
+    after = Math.min(after, to)
+  }
   const start = edge === 'start' ? clamp(time, before, item.end - shortest) : item.start
   const end = edge === 'end' ? clamp(time, item.start + shortest, after) : item.end
   if (start === item.start && end === item.end) return p
@@ -203,7 +208,8 @@ export function trimEdge(p: Project, item: AnyItem, edge: 'start' | 'end', time:
 /** Moves the cut between two shots that touch. */
 export function moveCut(p: Project, index: number, time: number): Project {
   const left = p.segments[index], right = p.segments[index + 1]
-  const t = clamp(time, left.start + shortest, right.end - shortest)
+  const from = Math.max(left.start + shortest, reachOf(p, right).from), to = Math.min(right.end - shortest, reachOf(p, left).to)
+  const t = clamp(time, from, Math.max(from, to))
   return updateItems(p, [left.id, right.id], (item) =>
     item.id === left.id ? withEnds(p, left, left.start, t) : withEnds(p, right, t, right.end))
 }

@@ -73,7 +73,9 @@ export type Clip = {
   file?: File
   id: string
   name: string
-  kind: 'video' | 'image'
+  kind: 'video' | 'image' | 'compound'
+  /** The timeline that a compound clip shows. It has no file. */
+  sequence?: string
   duration: number
   url: string
   thumb: string
@@ -99,6 +101,8 @@ export type Segment = TrackItem & {
   mix?: Mix
   transition?: Transition
   transitionDuration?: number
+  /** The track of a multicamera timeline that is shown. */
+  angle?: string
   id: string
   clipId: string
   start: number
