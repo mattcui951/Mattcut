@@ -10,9 +10,12 @@ import { work } from './work'
 
 const start = () => new Worker(new URL('./sync-worker.ts', import.meta.url), { type: 'module' })
 
+/** Playback reads the sound of a camera in its own way. It has the length of the video then. */
+type Source = { file: File; camera?: number }
+
 /** Decodes on the main thread, as playback does, what the worker cannot read. */
-async function readHere(file: File, camera?: Media) {
-  const buffer = camera ? await decodeCameraAudio(file, camera.duration) : await decodeAudioFile(file)
+async function readHere({ file, camera }: Source) {
+  const buffer = camera ? await decodeCameraAudio(file, camera) : await decodeAudioFile(file)
   if (!buffer) return new Float32Array(0)
   const context = new OfflineAudioContext(1, Math.ceil(buffer.duration * monoRate), monoRate)
   const source = context.createBufferSource()
@@ -32,34 +35,32 @@ export function SyncDialog({ items, clips, done, close }: { items: Sounding[]; c
   useLayoutEffect(() => dialog.current!.showModal(), [])
   useEffect(() => {
     const control = new AbortController(), { signal } = control
-    const sounds = new Map<File, Float32Array<ArrayBuffer>>()
-    const sources = items.map((item) => {
-      const camera = isShot(item) ? clips.find(({ id }) => id === item.clipId)! : undefined
-      return { camera, file: camera ? camera.file! : (item as Exclude<Sounding, { clipId: string }>).file }
+    const sources = items.map((item): Source => {
+      if (!isShot(item)) return { file: item.file, camera: item.loopDuration }
+      const clip = clips.find(({ id }) => id === item.clipId)!
+      return { file: clip.file!, camera: clip.duration }
     })
+    // Two items of one file are read once.
+    const firsts = sources.map(({ file, camera }) => sources.findIndex((other) => other.file === file && !other.camera === !camera))
+    const files = [...new Set(firsts)]
     async function compare() {
-      for (const [i, { file, camera }] of sources.entries()) {
-        const share = (part: number) => setProgress((i + part) / (sources.length + 1))
-        if (!sounds.has(file)) {
-          const sound = await work<Float32Array<ArrayBuffer>>(start(), { file } satisfies SyncRequest, share, signal).catch((error) => {
-            if (signal.aborted) throw error
-            return readHere(file, camera).catch(() => new Float32Array(0))
-          })
-          signal.throwIfAborted()
-          sounds.set(file, sound)
-        }
+      const sounds: Float32Array<ArrayBuffer>[] = []
+      const share = (part: number) => setProgress((sounds.length + part) / (files.length + 1))
+      for (const index of files) {
+        const { file, camera } = sources[index]
+        const sound = await work<Float32Array<ArrayBuffer>>(start(), { file, camera: !!camera } satisfies SyncRequest, share, signal).catch((error) => {
+          if (signal.aborted) throw error
+          return readHere(sources[index]).catch(() => new Float32Array(0))
+        })
+        signal.throwIfAborted()
+        sounds.push(sound)
       }
-      const files = [...sounds.keys()], first = sources[0].file
-      const others = files.filter((file) => file !== first)
-      const list = [first, ...others].map((file) => sounds.get(file)!)
-      const matches = await work<Match[]>(start(), { sounds: list } satisfies SyncRequest,
-        (part) => setProgress((sources.length + part) / (sources.length + 1)), signal, [...new Set(list.map(({ buffer }) => buffer))])
+      const matches = await work<Match[]>(start(), { sounds } satisfies SyncRequest, share, signal, sounds.map(({ buffer }) => buffer))
       const lags = new Map<string, number>()
-      sources.slice(1).forEach(({ file }, i) => {
-        const match = matches[others.indexOf(file)]
-        // Two items of one file fit where they are the same.
-        if (file === first) lags.set(items[i + 1].id, 0)
-        else if (match.ratio >= clear) lags.set(items[i + 1].id, match.lag)
+      items.slice(1).forEach(({ id }, i) => {
+        // An item of the same file as the reference fits where they are the same.
+        const place = files.indexOf(firsts[i + 1]), match = place ? matches[place - 1] : { lag: 0, ratio: clear }
+        if (match.ratio >= clear) lags.set(id, match.lag)
       })
       done(lags)
     }

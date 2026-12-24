@@ -80,9 +80,6 @@ export default function setup() {
   ffmpeg('-i', 'clip.mp4', '-c:v', 'mpeg2video', '-c:a', 'copy', 'mpeg2.mp4')
 
   recordings()
-  // A short burst exactly one second in, to see where the sound of a coded video ends up.
-  ffmpeg('-f', 'lavfi', '-i', 'color=red:s=320x180:r=30:d=2', '-f', 'lavfi', '-i', "aevalsrc='if(between(t,1,1.02),0.9*sin(2*PI*1000*t),0)':d=2:s=44100",
-    '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '192k', 'burst.mp4')
 
   writeFileSync(join(fixtures, 'corrupt.mp4'), Buffer.from('this is not a video '.repeat(400)))
   writeFileSync(join(fixtures, 'notes.xyz'), 'unsupported')

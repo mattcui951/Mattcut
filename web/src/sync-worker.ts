@@ -4,7 +4,7 @@ import type { WorkerReply } from './work'
 
 export type Match = { lag: number; ratio: number }
 /** Reads the sound of a file at the low rate, or finds where other sounds begin in the first one. */
-export type SyncRequest = { file: File } | { sounds: Float32Array<ArrayBuffer>[] }
+export type SyncRequest = { file: File; camera: boolean } | { sounds: Float32Array<ArrayBuffer>[] }
 /** A gap or an overlap of the decoded pieces that is longer than this is real, and not the rounding of the container. */
 const slip = 0.02
 
@@ -16,10 +16,13 @@ function progress(share: number) {
   reply({ progress: share })
 }
 
-async function read(file: File) {
-  const track = await new Input({ formats: ALL_FORMATS, source: new BlobSource(file) }).getPrimaryAudioTrack()
+async function read(file: File, camera: boolean) {
+  const input = new Input({ formats: ALL_FORMATS, source: new BlobSource(file) })
+  const track = await input.getPrimaryAudioTrack()
   if (!track) return new Float32Array(0)
   if (!(await track.canDecode())) throw Error('unreadable')
+  // The place of the sound in playback, see audio.ts: a camera's sound begins with the first packet of its file.
+  const origin = camera ? Math.min(0, await input.getFirstTimestamp()) : 0
   const length = await track.computeDuration()
   let mono: Resampler | undefined
   for await (const sample of new AudioSampleSink(track).samples()) {
@@ -31,8 +34,7 @@ async function read(file: File) {
       for (let i = 0; i < numberOfFrames; i++) sum[i] += plane[i] / numberOfChannels
     }
     sample.close()
-    // Time 0 of the file is where the players begin. What a codec needs before that is left out.
-    const gap = Math.round(timestamp * sampleRate) - mono.given
+    const gap = Math.round((timestamp - origin) * sampleRate) - mono.given
     const off = !mono.given || Math.abs(gap) > slip * sampleRate ? gap : 0
     if (off > 0) mono.add(new Float32Array(off))
     mono.add(off < 0 ? sum.subarray(Math.min(numberOfFrames, -off)) : sum)
@@ -44,7 +46,7 @@ async function read(file: File) {
 globalThis.addEventListener('message', async ({ data }: MessageEvent<SyncRequest>) => {
   try {
     if ('file' in data) {
-      const sound = await read(data.file)
+      const sound = await read(data.file, data.camera)
       return reply({ done: sound }, [sound.buffer])
     }
     const [reference, ...others] = data.sounds
