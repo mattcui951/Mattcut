@@ -14,6 +14,8 @@ export async function devServer() {
   const cacheDir = mkdtempSync(join(tmpdir(), 'mattcut-vite-'))
   const server = await createServer({
     root: web, cacheDir, logLevel: 'error',
+    // The tested modules need no packages made ready, and that work could outlive the server.
+    optimizeDeps: { noDiscovery: true, include: [] },
     server: { host: '127.0.0.1', port: 0, strictPort: false, hmr: false, watch: null },
   })
   await server.listen()
