@@ -1382,6 +1382,12 @@ export default function App() {
                   same media.
                 </p>
                 <p>
+                  Drag items along the timeline or to another track, and drag their edges to trim them. The
+                  buttons beside a track hide, mute or lock it. The main track closes its gaps while the
+                  magnet is on. Linked items chooses what moves with it. Right-click an item or choose{' '}
+                  <b>More</b> for every command.
+                </p>
+                <p>
                   Drag media onto a shot to replace it. Adjust cuts by dragging the boundary between two
                   shots. Beat Cut rearranges unlocked shots to match the music. Use the project menu to save
                   or open a .mattcut file.
@@ -1394,13 +1400,31 @@ export default function App() {
                     ['⌥ or Alt + ← / →', 'Jump ' + (p.frameStep ?? 5) + ' frames'],
                     ['⌥ or Alt + ↑ / ↓', 'Previous or next marker'],
                     ['[ / ]', 'Trim start / end to playhead'],
+                    ['Q / W', 'Ripple trim start / end'],
                     ['Shift + M', 'Add or remove marker'],
                     ['Ctrl / ⌘ + C, X, V, D', 'Copy, cut, paste, duplicate'],
+                    ['Ctrl / ⌘ + ⌥ or Alt + C, V', 'Copy, paste attributes'],
+                    ['Ctrl / ⌘ + A', 'Select all'],
+                    ['Ctrl / ⌘ + Click', 'Add an item or take it out'],
+                    ['Shift + Click', 'Select everything between two items'],
+                    ['Ctrl / ⌘ + G', 'Group'],
+                    ['Ctrl / ⌘ + Shift + G', 'Ungroup'],
+                    ['Menu key or Shift + F10', 'Open the item menu'],
+                    ['Delete', 'Delete the selection'],
                     ['Ctrl / ⌘ + S', 'Save portable project'],
                     ['M', 'Add or remove a beat'],
                     ['B', 'Split at the playhead'],
-                    ['L', 'Lock or unlock a shot'],
-                    ['←  →', 'Move by one frame'],
+                    ['Ctrl / ⌘ + Shift + B', 'Split all tracks'],
+                    ['A / C', 'Select tool, blade'],
+                    ['L', 'Lock or unlock'],
+                    ['V', 'Disable or enable'],
+                    [', / .', 'Move the selection by one frame'],
+                    ['Shift + , / .', 'Move the selection by ' + (p.frameStep ?? 5) + ' frames'],
+                    ['⌥ or Alt + Shift + ↑ / ↓', 'Move the selection to the next track'],
+                    ['S', 'Preview under pointer'],
+                    ['Ctrl / ⌘ + Wheel', 'Zoom the timeline'],
+                    ['Shift + Wheel', 'Scroll in time'],
+                    ['←  →', 'Step one frame'],
                     ['Shift + ←  →', 'Previous or next cut'],
                     ['Ctrl / ⌘ + Z', 'Undo'],
                     ['Ctrl + Y or Ctrl / ⌘ + Shift + Z', 'Redo'],

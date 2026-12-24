@@ -8,6 +8,7 @@ The hosted editor and browser check require the site password. Local development
 
 - Import folders or record your screen, camera or both. Review takes before adding them to the timeline.
 - Cut, trim, arrange and retime shots across timelines with named markers, layered visuals, blend modes, custom backgrounds, keyframes and transitions.
+- Use as many video, title, caption and sound tracks as you need. Hide, mute or lock each one. Select, group, link, copy and move several items together.
 - Mix original sound, local music and microphone recordings. Snap cuts to beats.
 - Search color filters with clip previews, blend them with manual adjustments, and customize caption templates, outlines, shadows and spacing.
 - Transcribe speech, group voices and translate timed captions on the device. Edit speaker names, original text, translations and timings. Burn captions into a movie or export SRT, WebVTT and timed text.

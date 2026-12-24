@@ -45,12 +45,26 @@ Select a shot, open **Clip > Color** and browse Natural, Film or Black & white. 
 - Use **Clip > Canvas background** to choose a solid color, blurred video, a picture or a pattern. Set framing to Fit to see the background around a differently shaped clip. Flip either axis or set a blend mode on an overlay. A chosen background picture is embedded at a reduced size in the project.
 - Drop sources into Media. A fresh project places videos and images end to end. Importing footage over the untouched demo replaces the sample sequence and bundled music. Importing your own song preserves manual cuts. The first song is the beat soundtrack. Use Audio to add independent tracks.
 - Click a shot to select it. Set the working resolution and frame rate in **Projects**. Use the Clip inspector for source in, length, playback speed, framing, color, opacity, crop, rotation and alignment. Drag or resize on the paused monitor. Set the canvas ratio and the preview quality above the preview. Preview quality changes only what you see while editing. Export always uses its own resolution. Animate position, scale, opacity or rotation with keyframes. Shorter sources loop if a shot extends past available footage.
-- Move a cut between adjacent shots by dragging its handle. The magnet snaps to nearby beats. Use the arrow controls to reorder full shots. A shot lock preserves timing during recuts. A video track lock prevents timing edits to the primary sequence.
-- Click the layers icon on a thumbnail to place it above the main video at the playhead. Overlay shots can overlap. Drag their bars to retime them. Use Send back and Bring forward to change drawing order. The camera audio of an imported video layer can be muted from Audio.
+- Move a cut between adjacent shots by dragging its handle. **Snap** lets cuts, edges and dragged items stop at the playhead, other items, markers and beats. Use the arrow controls to reorder full shots. A shot lock preserves timing during recuts. A video track lock prevents timing edits to the primary sequence.
+- Click the layers icon on a thumbnail to place it above the main video at the playhead. Use Send back and Bring forward to change drawing order. The camera audio of an imported video layer can be muted from Audio.
 - In Audio, set clip volume, mute or extract the original sound, add multiple local audio tracks, split and retime tracks, set fades, or record from the microphone. Recording starts only after the user presses Record and permits microphone access. Stop recording before switching tools.
 - In Text, create titles or captions and edit their style and timing. The video export burns all visible text into the picture.
 - Beat Cut can rearrange unlocked shots to the song. Choose 1, 2, 4 or 8 beats, emphasis and shot lengths. Bass accents and energy changes come from signal analysis. They do not identify lyrics or verse/chorus structure. Use Recut to beat to apply. Choose a transition for the edit, or override the incoming transition on individual shots. Click **Preview transition** to play across a selected cut.
 - Export renders the composition at 480, 720, 1080, 1440 or 2160 on the short edge, with 24, 25, 30 or 60 fps. Sizes the browser cannot encode in the chosen format are marked **not supported here**. **Encoder** chooses between the graphics card and the processor and is remembered on the device. Choose MP4, MOV or WebM and an automatic or custom bitrate. Automatic format prefers H.264/AAC in MP4 and tries VP9/Opus in WebM when needed. Save the finished download. Save audio as WAV renders the mix separately.
+
+## Work with tracks
+
+- Titles, captions, overlays and sounds each have their own tracks. A higher track is drawn over a lower one, and text is drawn over all pictures. The buttons beside a track hide, mute or lock it. Two items on one track never overlap. An item that lands on an occupied place goes to a new track.
+- While **Main track magnet** is on, the main track closes its gaps, and a dragged shot goes in at the nearest cut. Turn it off to leave gaps, which show the canvas background.
+- Drag an item in time or to another track of its kind. Drop it between two rows for a new track. Shots can move between the main track and overlay tracks. Drag either edge to trim. Escape gives a drag up.
+- Hold Ctrl or Command and click to select several items. Hold Shift and click to select everything between two items, or draw a box on an empty place. **Group** keeps items together. Right-click an item, or choose **More**, for every command.
+- **Linked items** chooses whether titles and captions, sound and overlays move with the shot in which they start. If that shot is deleted, its linked items are deleted as well.
+- **Split** cuts the selection at the playhead. The **Blade** cuts where you click, and with Shift through all unlocked tracks. **Ripple trim** also moves the later items on that track.
+- **Copy attributes** and **Paste attributes** carry a look, sound settings, speed or text style over to other items.
+- The wheel scrolls through the rows, or through time when all rows fit. Shift and the wheel scroll through time. Ctrl or Command and the wheel zoom. **Preview under pointer** shows the time under the mouse without moving the playhead.
+- On a touch screen, tap to select and drag a selected item to move it. **More** contains Select all.
+
+Projects from earlier versions are upgraded in a copy when you open them. The original stays under **Projects > Originals from before the update**. Earlier versions of MattCut cannot open files saved in the new format.
 
 ## Organize projects
 
@@ -75,12 +89,27 @@ The portable format consists of a magic header, a big-endian manifest length, UT
 | Alt or Option + Up / Down | Previous or next marker |
 | Left / Right | Step one frame |
 | Shift + Left / Right | Jump between cuts |
-| B | Split video |
+| B, or Ctrl or Command + B | Split the selection |
+| Ctrl or Command + Shift + B | Split all tracks |
+| A / C | Select tool, blade |
 | [ / ] | Trim start or end to the playhead |
-| L | Lock or unlock shot |
+| Q / W | Ripple trim start or end |
+| L | Lock or unlock the selection |
+| V | Disable or enable the selection |
+| , / . | Move the selection by one frame |
+| Shift + , / . | Move the selection by the configured number of frames |
+| Alt or Option + Shift + Up / Down | Move the selection to the next track |
+| Ctrl or Command + A | Select all |
+| Ctrl or Command + click, Shift + click | Add or take out an item, select everything between two items |
+| Ctrl or Command + G | Group, with Shift ungroup |
+| Menu key or Shift + F10 | Open the item menu |
+| Delete or Backspace | Delete the selection |
+| S | Preview under pointer |
+| Ctrl or Command + wheel, Shift + wheel | Zoom, scroll through time |
 | M | Toggle beat on music, otherwise toggle marker |
 | Shift + M | Toggle timeline marker |
-| Ctrl or Command + C, X, V, D | Copy, cut, paste or duplicate a shot |
+| Ctrl or Command + C, X, V, D | Copy, cut, paste or duplicate the selection |
+| Ctrl or Command + Alt or Option + C, V | Copy or paste attributes |
 | Ctrl or Command + Z | Undo |
 | Ctrl + Y, or Ctrl or Command + Shift + Z | Redo |
 | Ctrl or Command + S | Save portable project file |

@@ -3,6 +3,7 @@ import { copyFileSync, existsSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect, fixture, privateExports, probe, type Draft, type Studio } from '../studio'
 import { journeys } from '../journeys'
+import { layers, openProject } from '../project'
 import { root } from '../paths'
 import { electronPath, test, type DesktopStudio } from './app'
 
@@ -112,6 +113,65 @@ test('[DSK-04][DSK-05][DSK-06][DSK-07][DSK-08][DSK-09][DSK-10] the Edit menu act
   await step('Cut', 1)
   await step('Paste', 2)
   await step('Select All', 2)
+})
+test('[DSK-32] an old draft is upgraded in a copy, Select All takes every item, and items move between tracks', async ({ app: s }, info) => {
+  const { page } = s
+  await openProject(s, info, layers())
+  // The same project the way the version before tracks stored it.
+  await page.evaluate(async () => {
+    const db = await new Promise<IDBDatabase>((ok) => {
+      const request = indexedDB.open('mattcut-studio', 1)
+      request.onsuccess = () => ok(request.result)
+    })
+    const store = db.transaction('projects', 'readwrite').objectStore('projects')
+    await new Promise<void>((ok, bad) => {
+      const all = store.getAll()
+      all.onsuccess = () => {
+        const newest = all.result.sort((a, b) => b.updated - a.updated)[0]
+        const plain = (items: { track?: string }[]) => items.map(({ track, ...item }) => item)
+        const { formatVersion, tracks, magnet, follow, ...old } = newest
+        const put = store.put({ ...old, id: 'old', name: 'Old draft', updated: newest.updated + 1, overlays: plain(old.overlays), texts: plain(old.texts), audio: plain(old.audio) })
+        put.onsuccess = () => ok()
+        put.onerror = () => bad(put.error)
+      }
+    })
+    db.close()
+  })
+  const old = await s.draft('Old draft')
+  await page.reload()
+  await s.idle()
+  await expect(page.locator('.projectname')).toHaveText('Old draft')
+  await s.item('o-low').click()
+  await s.menu('Edit', 'Select All')
+  await expect(page.locator('[data-item].selected')).toHaveCount(14)
+  const track = (d: Draft) => d.overlays.find((x: Draft) => x.id === 'o-late').track
+  // A single item again, then up to the other overlay track.
+  await s.item('o-late').click()
+  await s.saved()
+  const target = (await s.item('o-top').boundingBox())!, from = (await s.item('o-late').boundingBox())!
+  await s.edits((d) => track(d) === d.overlays.find((x: Draft) => x.id === 'o-top').track, () => s.drag(s.item('o-late'), 0, target.y - from.y), true)
+  const now = await s.draft('Old draft')
+  expect([now.upgradedFrom, now.formatVersion, now.id === 'old']).toEqual(['old', 3, false])
+  await s.click('Projects')
+  await page.getByText('Originals from before the update').click()
+  await page.locator('details', { hasText: 'Originals from before the update' }).getByRole('button', { name: 'Old draft' }).click()
+  await s.idle()
+  await s.saved()
+  const again = await s.draft('Old draft')
+  expect([again.upgradedFrom, again.id === now.id]).toEqual(['old', false])
+  expect(old.formatVersion).toBeUndefined()
+  expect(await page.evaluate(async () => {
+    const db = await new Promise<IDBDatabase>((ok) => {
+      const request = indexedDB.open('mattcut-studio', 1)
+      request.onsuccess = () => ok(request.result)
+    })
+    const record = await new Promise<Record<string, unknown>>((ok) => {
+      const request = db.transaction('projects').objectStore('projects').get('old')
+      request.onsuccess = () => ok(request.result)
+    })
+    db.close()
+    return [record.updated, 'tracks' in record, 'formatVersion' in record]
+  })).toEqual([old.updated, false, false])
 })
 test('[DSK-04][DSK-05][DSK-26] one press of an Edit shortcut is one action, with the menu listening', async ({ app: s }) => {
   await s.start('quad.png')
