@@ -15,6 +15,8 @@ if (process.versions.electron && process.type === 'browser') {
     log.messageBoxes.push(options)
     return { response: reply.box, checkboxChecked: false }
   }
+  // A second app would not belong to the test. The file outlives the app that quits.
+  app.relaunch = () => require('node:fs').writeFileSync(require('node:path').join(app.getPath('userData'), 'relaunched'), '')
   dialog.showErrorBox = (title, content) => log.errorBoxes.push({ title, content })
   shell.openExternal = async (url) => { log.opened.push(url) }
 

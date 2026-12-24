@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { expect, fixture, framePixel, privateExports, probe, type Draft, type Studio } from '../studio'
 import { journeys } from '../journeys'
 import { layers, openProject, project, shot } from '../project'
+import { copyButton, expectVideos, makeCopy, playing, stored, until, watchVideos } from '../cache'
 import { root } from '../paths'
 import { electronPath, test, type DesktopStudio } from './app'
 
@@ -238,7 +239,7 @@ test('[DSK-11][DSK-14][DSK-15] the window can be minimized, resized, maximized a
   await s.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].restore())
   await expect.poll(() => s.window('isMinimized')).toBe(false)
   const labels = await s.app.evaluate(({ Menu }) => Menu.getApplicationMenu()!.items.map((i) => [i.label, i.submenu?.items.filter((x) => x.type !== 'separator').map((x) => x.label)]))
-  expect(labels.map(([top]) => top)).toEqual(['Edit', 'Window', 'Help'])
+  expect(labels.map(([top]) => top)).toEqual(['Edit', 'Performance', 'Window', 'Help'])
   const size = await s.app.evaluate(({ BrowserWindow }) => {
     const window = BrowserWindow.getAllWindows()[0]
     window.setSize(300, 300)
@@ -520,4 +521,78 @@ test('[DSK-38] the angles of a multicamera clip are switched with the native men
   await s.expectDraft(angles, ['b', 'a', 'b'])
   await s.menu('Edit', 'Undo')
   await s.expectDraft(angles, ['b'])
+})
+
+test('[DSK-39] a preview copy is made in the store, and the preview plays it', async ({ launch }) => {
+  test.setTimeout(90_000)
+  const s = await launch(), { page } = s
+  await watchVideos(page)
+  await page.reload()
+  await s.start('numbers.mp4')
+  await makeCopy(s, 'numbers.mp4')
+  await expectVideos(page, 540)
+  const { files, records } = await stored(page)
+  expect(Object.keys(files)).toEqual(records.map(({ name }) => name))
+  await page.keyboard.press('Home')
+  const seen = await playing(s, async () => {
+    await page.keyboard.press('p')
+    await until(s, 2)
+    await page.keyboard.press('k')
+  })
+  expect(seen.map(({ frame }) => frame)).not.toContain(-1)
+  expect(Math.max(...seen.map(({ frame }) => frame))).toBeGreaterThan(50)
+  // The copy is still there after a restart.
+  await s.app.close()
+  const again = await launch(s.profile)
+  await expect(copyButton(again, 'numbers.mp4', 'Remove')).toBeAttached()
+})
+
+test('[DSK-40] the Performance menu turns the graphics card off and on again, now or with the next start', async ({ launch }) => {
+  test.setTimeout(120_000)
+  const read = (s: DesktopStudio) => s.app.evaluate(({ app, Menu }) => ({
+    items: Menu.getApplicationMenu()!.items.find(({ label }) => label === 'Performance')!.submenu!.items.map(({ label, type, checked, enabled }) => [label, type, checked, enabled]),
+    decode: app.commandLine.hasSwitch('disable-accelerated-video-decode'),
+  }))
+  const menu = (card: boolean, decoding = true) => [['Use Graphics Card', 'checkbox', card, true], ['Decode Video on Graphics Card', 'checkbox', decoding, card]]
+  const relaunched = (s: DesktopStudio) => existsSync(join(s.profile, 'relaunched'))
+  const drawnBy = async (s: DesktopStudio) => {
+    await s.click('Settings')
+    const text = await s.dialog('Settings').getByText(/^Video is drawn by/).innerText()
+    await s.page.keyboard.press('Escape')
+    return text
+  }
+  let s = await launch()
+  expect(await read(s)).toEqual({ items: menu(true), decode: false })
+  await s.start('numbers.mp4')
+
+  await s.reply({ box: 2 })
+  await s.menu('Performance', 'Use Graphics Card')
+  await expect.poll(async () => (await s.native()).messageBoxes.length).toBe(1)
+  expect((await s.native()).messageBoxes[0]).toMatchObject({
+    message: 'MattCut has to restart for this.', detail: 'A running export or recording stops. Your project is saved.', buttons: ['Restart now', 'Later', 'Cancel'],
+  })
+  expect((await read(s)).items).toEqual(menu(true))
+
+  // Later: the choice waits for the next start.
+  await s.reply({ box: 1 })
+  await s.menu('Performance', 'Use Graphics Card')
+  await expect.poll(async () => (await read(s)).items).toEqual(menu(false))
+  expect(relaunched(s)).toBe(false)
+  await s.app.close()
+  s = await launch(s.profile)
+  expect(await read(s)).toEqual({ items: menu(false), decode: true })
+  // The editor needs WebGL 2 without the card too.
+  await expect(s.shots).toHaveCount(1)
+  await s.expectPixel(0.06, 0.7, [200, 60, 40])
+  expect(await drawnBy(s)).toBe('Video is drawn by the processor. Turn on graphics acceleration for smooth playback.')
+
+  // Restart now.
+  await s.reply({ box: 0 })
+  const closed = s.app.waitForEvent('close')
+  await s.menu('Performance', 'Use Graphics Card')
+  await closed
+  expect(relaunched(s)).toBe(true)
+  s = await launch(s.profile)
+  expect(await read(s)).toEqual({ items: menu(true), decode: false })
+  await expect(s.shots).toHaveCount(1)
 })

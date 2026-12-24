@@ -7,6 +7,7 @@ files:
   - main.cjs
   - protocol.cjs
   - updates.cjs
+  - performance.cjs
 extraResources:
   - from: ../web/dist
     to: web-dist

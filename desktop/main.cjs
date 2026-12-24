@@ -4,8 +4,10 @@ const {
 const path = require('node:path')
 const { appURL, scheme, matchesAppOrigin, isAppPage, canRequest, createAssetHandler } = require('./protocol.cjs')
 const { createUpdateChecker, updateInterval } = require('./updates.cjs')
+const { applyPerformance, performanceMenu, readPerformance } = require('./performance.cjs')
 
 app.enableSandbox()
+applyPerformance(app, readPerformance(app.getPath('userData')))
 protocol.registerSchemesAsPrivileged([{
   scheme,
   privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, stream: true },
@@ -172,6 +174,16 @@ function configureUpdates() {
   Menu.setApplicationMenu(Menu.buildFromTemplate([
     ...(mac ? [{ role: 'appMenu' }] : []),
     editMenu(),
+    performanceMenu({
+      folder: app.getPath('userData'),
+      getWindow: () => mainWindow,
+      showMessageBox: dialog.showMessageBox,
+      showErrorBox: dialog.showErrorBox,
+      restart: () => {
+        app.relaunch()
+        app.quit()
+      },
+    }),
     // The ready-made menu has a Zoom entry that only works on macOS.
     mac ? { role: 'windowMenu' } : { label: 'Window', submenu: [{ role: 'minimize' }, { role: 'close' }] },
     { role: 'help', submenu: [{ label: 'Check for Updates…', click: () => check(true) }] },

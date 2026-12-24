@@ -75,6 +75,7 @@ import {
 import { allKeysOf, commandAt, currentShortcuts, hint, keyOf, shortcuts, useShortcuts, type CommandId } from './shortcuts'
 import { Settings } from './Settings'
 import { PlaybackSettings } from './PlaybackSettings'
+import { PerformanceSettings } from './PerformanceSettings'
 import { useOutputDevice } from './output-device'
 import { NewProjectSettings } from './NewProjectSettings'
 import { NumberSetting } from './NumberSetting'
@@ -1622,6 +1623,7 @@ export default function App() {
             {modal === 'settings' && (
               <Settings>
                 <PlaybackSettings scrub={scrubSound === 'on'} setScrub={(on) => setScrubSound(on ? 'on' : 'off')} output={output} />
+                <PerformanceSettings {...copies} />
                 <NewProjectSettings open={p} />
               </Settings>
             )}
