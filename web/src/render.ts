@@ -203,7 +203,7 @@ export class Preview {
   private waiting: number | undefined
   private redrawRequest = 0
   private paintedShot: string | undefined
-  private grid: (AngleGrid & { compositor: Compositor }) | undefined
+  private grid: (AngleGrid & { compositor: Compositor; painted: boolean }) | undefined
   /** Peeking leaves the grid at the playhead. */
   private playhead = 0
 
@@ -248,7 +248,7 @@ export class Preview {
   showAngles(grid: AngleGrid | undefined): void {
     const same = this.grid?.canvas === grid?.canvas
     if (!same) this.grid?.compositor.dispose()
-    this.grid = grid && { ...grid, compositor: same ? this.grid!.compositor : new Compositor(grid.canvas, this.scheduleRedraw) }
+    this.grid = grid && { ...grid, compositor: same ? this.grid!.compositor : new Compositor(grid.canvas, this.scheduleRedraw), painted: same && this.grid!.painted }
     this.scheduleRedraw()
   }
 
@@ -305,9 +305,12 @@ export class Preview {
       }
     }
 
-    if (grid && angles) {
+    // The angles keep their last pictures too.
+    const wait = grid?.painted && angles && mediaLayers(angles).some((layer) => !pictureOf(layer) && this.assets.get(assetKey(layer))?.busy)
+    if (grid && angles && !wait) {
       try {
         grid.compositor.paint(angles, undefined, undefined, [], pictureOf)
+        grid.painted = true
       } catch {
         // The program reports what cannot be drawn.
       }

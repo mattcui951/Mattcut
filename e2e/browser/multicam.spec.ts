@@ -284,3 +284,34 @@ test('[ANG-07] at 390 px the angles lie above the program and answer to the keyb
   await s.expectDraft((d) => d.overlays.map((one: Draft) => one.angle), ['b'])
   await expect(angle(s, 2)).toHaveAttribute('aria-pressed', 'true')
 })
+
+test('[ANG-08] the angles keep their last pictures while a stopped video is being read', async ({ studio: s, page }, info) => {
+  await openAngles(s, info)
+  // A slow computer has no picture while it looks for the exact frame.
+  await page.evaluate(() => {
+    const state = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'readyState')!.get!
+    Object.defineProperty(HTMLMediaElement.prototype, 'readyState', { get() { return this.seeking ? 1 : state.call(this) } })
+  })
+  const first = () => grid(s).locator('canvas').evaluate((el: HTMLCanvasElement) => {
+    const copy = new OffscreenCanvas(el.width, el.height).getContext('2d')!
+    copy.drawImage(el, 0, 0)
+    return [...copy.getImageData(el.width * 0.12, el.height * 0.35, 1, 1).data.slice(0, 3)].map((value) => Math.round(value / 64)).join()
+  })
+  await expect.poll(first).toBe(red)
+  const seen = await grid(s).locator('canvas').evaluate(async (el: HTMLCanvasElement) => {
+    const seen = new Set<string>(), copy = new OffscreenCanvas(el.width, el.height).getContext('2d', { willReadFrequently: true })!
+    const look = async (ms: number) => {
+      for (const until = performance.now() + ms; performance.now() < until;) {
+        await new Promise(requestAnimationFrame)
+        copy.drawImage(el, 0, 0)
+        seen.add([...copy.getImageData(el.width * 0.12, el.height * 0.35, 1, 1).data.slice(0, 3)].map((value) => Math.round(value / 64)).join())
+      }
+    }
+    for (let i = 0; i < 3; i++) for (const ms of [700, 400]) {
+      document.querySelector<HTMLButtonElement>('.play')!.click()
+      await look(ms)
+    }
+    return [...seen]
+  })
+  expect(seen).toEqual([red])
+})
