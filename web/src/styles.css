@@ -422,13 +422,20 @@ main > *,
 }
 .viewer {
   display: grid;
-  grid-template-rows: 49px minmax(0, 1fr) 54px;
+  grid-template: 49px minmax(0, 1fr) 54px / minmax(0, 1fr);
   background: #1b1d20;
 }
 .viewer .panelhead {
   border-bottom: 0;
 }
+/* In the narrowest preview the first choice gives way. */
+.viewer .grow + select {
+  flex: 0 1 auto;
+  min-width: 0;
+  text-overflow: ellipsis;
+}
 .viewer select {
+  flex: none;
   font-size: 12px;
   padding-block: 4px;
   border-color: #414348;
