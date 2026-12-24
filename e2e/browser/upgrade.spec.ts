@@ -1,8 +1,8 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Page, TestInfo } from '@playwright/test'
-import { oldApp } from '../paths'
-import { cue, openProject, pack, shot } from '../project'
+import { lastApp, oldApp } from '../paths'
+import { cue, layers, openProject, pack, shot } from '../project'
 import { test, expect, Studio } from '../studio'
 
 type Json = Record<string, unknown>
@@ -162,11 +162,11 @@ const record = (page: Page, id: string) =>
     return JSON.stringify(await describe(value))
   }, id)
 
-/** Until the returned function is called, the page gets the build from before tracks, on the same storage. */
-async function serveOldApp(page: Page) {
+/** Until the returned function is called, the page gets another build, on the same storage. */
+async function serveOldApp(page: Page, app = oldApp) {
   const handler = (route: import('@playwright/test').Route) => {
     const name = new URL(route.request().url()).pathname.replace(/^\/mattcut\//, '')
-    return route.fulfill({ path: join(oldApp, name || 'index.html') })
+    return route.fulfill({ path: join(app, name || 'index.html') })
   }
   await page.route(/\/mattcut\/(assets\/.*)?$/, handler)
   return () => page.unroute(/\/mattcut\/(assets\/.*)?$/, handler)
@@ -232,6 +232,60 @@ test('[UPG-01] an old draft with several timelines opens as a copy that looks an
   }
   console.log(`upgrade parity: worst mean ${worst.mean}, worst share far off ${worst.far}, most samples one step off ${worst.samples}`)
 })
+
+/** What a project holds, without what differs in every record. */
+const content = ({ id, updated, revision, clips, ...draft }: Json) =>
+  ({ ...draft, clips: (clips as Json[]).map((clip) => ({ ...clip, url: 0 })) })
+
+for (const packed of [false, true])
+  test(`drafts and files go to the version without revisions and back, ${packed ? 'packed' : 'as records'}`, async ({ studio: s, page }, info) => {
+    test.slow()
+    if (packed) await page.addInitScript(() => {
+      const put = IDBObjectStore.prototype.put
+      IDBObjectStore.prototype.put = function (value, ...key) {
+        if (!('packed' in value) && value.clips?.some((c: { file?: File }) => c.file)) throw new DOMException('No files here', 'DataCloneError')
+        return put.call(this, value, ...key)
+      }
+    })
+    const read = async () => {
+      const draft = await s.draft('Layers')
+      return packed ? { id: draft.id, name: draft.name } : content(draft)
+    }
+    const save = async () => readFileSync((await s.download(() => page.keyboard.press('Control+s'))).path)
+    // Closed and opened again, each version writes the record itself.
+    const reopen = async () => {
+      await s.open()
+      await expect(page.locator('.projectname')).toHaveText('Layers')
+      await s.saved()
+    }
+    let serveNewApp = await serveOldApp(page, lastApp)
+    await s.open()
+    await openProject(s, info, layers())
+    await s.saved()
+    const made = await read(), file = await save()
+    expect((await s.draft('Layers')).revision).toBeUndefined()
+
+    await serveNewApp()
+    await reopen()
+    expect([await read(), (await s.draft('Layers')).revision]).toEqual([made, 0])
+    expect((await save()).equals(file), 'the same file').toBe(true)
+    await page.getByLabel('Canvas aspect ratio').selectOption('1:1')
+    await page.keyboard.press('Control+z')
+    await page.keyboard.press('Control+y')
+    await expect(page.getByLabel('Canvas aspect ratio')).toHaveValue('1:1')
+    await expect.poll(async () => (await s.draft('Layers')).revision).toBe(3)
+    await reopen()
+    expect((await s.draft('Layers')).revision, 'opening is not a change').toBe(3)
+    const changed = await read(), later = await save()
+    expect(later.includes('"revision"')).toBe(false)
+
+    serveNewApp = await serveOldApp(page, lastApp)
+    await reopen()
+    await expect(page.getByLabel('Canvas aspect ratio')).toHaveValue('1:1')
+    expect(await read()).toEqual(changed)
+    expect((await save()).equals(later), 'the same file').toBe(true)
+    await serveNewApp()
+  })
 
 /** Changes stored drafts directly, as another version or browser would have written them. */
 const rewrite = (page: Page, change: string) =>
