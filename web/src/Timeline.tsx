@@ -153,8 +153,13 @@ export function Timeline({
   const mainRow = rows.findIndex(({ track }) => track.kind === 'main')
   const extra = rows.length - 1
   const labels = useRef<HTMLDivElement>(null)
+  const level = useRef(0)
   const follow = (other: RefObject<HTMLElement | null>) => (e: UIEvent<HTMLElement>) => {
-    if (other.current) other.current.scrollTop = e.currentTarget.scrollTop
+    const { scrollTop } = e.currentTarget
+    // The answer to our own change comes late, and must not take a new place back.
+    if (!other.current || scrollTop === level.current) return
+    level.current = scrollTop
+    other.current.scrollTop = scrollTop
   }
   // The main track, and the music below it, are in view when a project opens.
   useLayoutEffect(() => {
@@ -169,6 +174,8 @@ export function Timeline({
     const el = scroller.current!, { left, top } = scrolled.current
     el.scrollLeft = left * el.scrollWidth
     el.scrollTop = top
+    // Otherwise a late scroll event of the labels takes the rows back to where the labels were.
+    labels.current!.scrollTop = el.scrollTop
   }, [layout])
   const wave = useMemo(() => {
     const peaks = p.song?.analysis.peaks ?? []
