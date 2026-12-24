@@ -2,7 +2,15 @@ import { Download, FileMusic, FileVideo, FolderOpen } from 'lucide-react'
 import { useEffect, useRef, useState, type RefObject } from 'react'
 import { downloadWav, mixdown } from './audio'
 import { clock, type Project } from './project'
-import { defaultVideoBitrate, exportDimensions, resolutions, type Resolution } from './model'
+import { useStoredChoice } from './choice'
+import {
+  defaultVideoBitrate,
+  encoders,
+  exportDimensions,
+  resolutions,
+  type EncoderChoice,
+  type Resolution,
+} from './model'
 import { dismissExport, exportVideo, type VideoFormat } from './render'
 import './ExportPanel.css'
 
@@ -38,6 +46,8 @@ export function ExportPanel({
   const [resolution, setResolution] = useState<Resolution>(p.resolution ?? 720)
   const [format, setFormat] = useState<Format>('auto')
   const [quality, setQuality] = useState<Quality>('auto')
+  const [encoder, setEncoder] = useStoredChoice<EncoderChoice>('mattcut-encoder', encoders, 'no-preference')
+  const [unsupported, setUnsupported] = useState<Resolution[]>([])
   const [customBitrate, setCustomBitrate] = useState('')
   const [progress, setProgress] = useState<number | null>(null)
   const [result, setResult] = useState<Result | null>(null)
@@ -67,6 +77,18 @@ export function ExportPanel({
       .replace(/[<>:"/\\|?*\x00-\x1f]/g, '_')
       .replace(/\.(mp4|mov|webm|wav)$/i, '')
       .replace(/[. ]+$/g, '') || 'MattCut'
+
+  useEffect(() => {
+    let current = true
+    void import('./render-export')
+      .then(({ unsupportedSizes }) => unsupportedSizes(p.ratio, fps, format))
+      .then((sizes) => current && setUnsupported(sizes))
+      // The export itself explains a size that does not work.
+      .catch(() => undefined)
+    return () => {
+      current = false
+    }
+  }, [p.ratio, fps, format])
 
   useEffect(() => {
     if (!result) return
@@ -101,6 +123,7 @@ export function ExportPanel({
       blob = await exportVideo(p, audio, resolution, setProgress, controller.signal, {
         format,
         bitrate: target,
+        encoder,
         onVideoBitrate: (value) => {
           videoBitrate = value
         },
@@ -205,8 +228,9 @@ export function ExportPanel({
             {resolutions.map((value) => {
               const { width, height } = exportDimensions(p.ratio, value)
               return (
-                <option value={value} key={value}>
+                <option value={value} key={value} disabled={unsupported.includes(value)}>
                   {width} × {height}
+                  {unsupported.includes(value) && ' (not supported here)'}
                 </option>
               )
             })}
@@ -247,6 +271,20 @@ export function ExportPanel({
             <option value="small">Smaller file</option>
             <option value="high">Higher quality</option>
             <option value="custom">Custom bitrate</option>
+          </select>
+        </label>
+        <label>
+          Encoder
+          <select
+            value={encoder}
+            disabled={disabled}
+            onChange={(e) => setEncoder(e.target.value as EncoderChoice)}
+          >
+            {Object.entries(encoders).map(([key, label]) => (
+              <option key={key} value={key}>
+                {label}
+              </option>
+            ))}
           </select>
         </label>
       </div>

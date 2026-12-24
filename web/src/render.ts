@@ -1,7 +1,7 @@
 import { Compositor } from './compositor'
 import { exportInWorker, exportScene } from './export-client'
 import { holdExport } from './export-file'
-import { exportDimensions, type Clip, type Resolution, type Scene } from './model'
+import { exportDimensions, type Clip, type EncoderChoice, type Resolution, type Scene } from './model'
 import {
   Composition,
   disposeVideo,
@@ -16,6 +16,7 @@ export type VideoFormat = 'mp4' | 'mov' | 'webm'
 export type ExportOptions = {
   format?: VideoFormat | 'auto'
   bitrate?: number
+  encoder?: EncoderChoice
   onVideoBitrate?: (averageBitsPerSecond: number) => void
 }
 

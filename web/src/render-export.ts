@@ -12,8 +12,16 @@ import {
   canEncodeAudio,
   canEncodeVideo,
 } from 'mediabunny'
-import { defaultVideoBitrate, exportDimensions, type Resolution, type Scene } from './model'
-import type { ExportOptions } from './render'
+import {
+  defaultVideoBitrate,
+  encoders,
+  exportDimensions,
+  resolutions,
+  type EncoderChoice,
+  type Resolution,
+  type Scene,
+} from './model'
+import type { ExportOptions, VideoFormat } from './render'
 import { Compositor } from './compositor'
 import { ExportError, openExportFile } from './export-file'
 import { Composition } from './render-composition'
@@ -39,6 +47,19 @@ const PROFILES = {
   mov: [MOV, { ...MOV, audio: 'pcm-s16' }],
 } as const
 type Encoder = (typeof PROFILES)[keyof typeof PROFILES][number]
+
+/** The sizes that no encoder of this browser can do in the format. */
+export async function unsupportedSizes(ratio: Scene['ratio'], fps: number, format: VideoFormat | 'auto') {
+  const supported = await Promise.all(
+    resolutions.map(async (size) => {
+      const quality = new Quality({ bitrate: defaultVideoBitrate(size) })
+      const options = { ...exportDimensions(ratio, size), quality, frameRate: fps }
+      const checks = PROFILES[format].map(({ video }) => canEncodeVideo(video, options).catch(() => false))
+      return (await Promise.all(checks)).some(Boolean)
+    }),
+  )
+  return resolutions.filter((_size, index) => !supported[index])
+}
 
 function renderPlan(composition: Composition, frameCount: number, fps: number) {
   const videoTimes = new Map<string, number[]>()
@@ -84,6 +105,7 @@ async function encode(
   track: Sound | null,
   audioLength: number,
   videoQuality: Quality,
+  hardwareAcceleration: EncoderChoice,
   expectedBytes: number,
   onProgress: (fraction: number) => void,
   signal: AbortSignal,
@@ -103,6 +125,7 @@ async function encode(
   const video = new CanvasSource(canvas, {
     codec: encoder.video,
     quality: videoQuality,
+    hardwareAcceleration,
     onEncodedPacket: (packet) => {
       videoBytes += packet.data.byteLength
     },
@@ -185,7 +208,7 @@ export async function renderExport(
   height: Resolution,
   onProgress: (fraction: number) => void,
   signal: AbortSignal,
-  { format = 'auto', bitrate = defaultVideoBitrate(height), onVideoBitrate }: ExportOptions,
+  { format = 'auto', bitrate = defaultVideoBitrate(height), encoder: acceleration = 'no-preference', onVideoBitrate }: ExportOptions,
   surroundings: Surroundings,
 ): Promise<Blob> {
   signal.throwIfAborted()
@@ -236,7 +259,13 @@ export async function renderExport(
     for (const encoder of PROFILES[format]) {
       const canEncode = await abortable(
         Promise.all([
-          canEncodeVideo(encoder.video, { width, height: outputHeight, quality: videoQuality, frameRate: fps }),
+          canEncodeVideo(encoder.video, {
+            width,
+            height: outputHeight,
+            quality: videoQuality,
+            frameRate: fps,
+            hardwareAcceleration: acceleration,
+          }),
           audio && audioLength > 0
             ? canEncodeAudio(encoder.audio, {
                 numberOfChannels: Math.min(audio.channels.length, 2),
@@ -263,6 +292,7 @@ export async function renderExport(
           audio,
           audioLength,
           videoQuality,
+          acceleration,
           expectedBytes,
           report,
           signal,
@@ -284,7 +314,8 @@ export async function renderExport(
 
   const detail = encodeError instanceof Error ? ` ${encodeError.message}` : ''
   const selection = format === 'auto' ? 'Video' : format.toUpperCase()
+  const choice = acceleration === 'no-preference' ? '' : ` with the encoder set to ${encoders[acceleration]}`
   throw new Error(
-    `${selection} export is unavailable at ${width} × ${outputHeight}, ${fps} fps and ${bitrate / 1000} kbps. Try a different export setting or browser.${detail}`,
+    `${selection} export is unavailable at ${width} × ${outputHeight}, ${fps} fps and ${bitrate / 1000} kbps${choice}. Try a different export setting or browser.${detail}`,
   )
 }

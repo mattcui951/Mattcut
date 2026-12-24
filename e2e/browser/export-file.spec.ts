@@ -170,6 +170,18 @@ test('the space message gives gigabytes for a long export', async ({ studio: s, 
   await expect(panel(s).getByRole('alert')).toHaveText(`Not enough free space for this export. It needs about ${size} GB.`)
 })
 
+test('a mov export without AAC keeps uncompressed sound', async ({ studio: s }) => {
+  await patchWorker(s.page, 'self.AudioEncoder = undefined')
+  await s.start('clip.mp4')
+  await s.click('Export')
+  await panel(s).getByLabel('Format').selectOption('mov')
+  await s.click('Export video')
+  await expect(link(s)).toBeVisible({ timeout: 50_000 })
+  const info = probe((await s.download(() => link(s).click())).path)
+  expect(info).toMatchObject({ video: 'h264', audio: 'pcm_s16le' })
+  expect(Math.abs(info.duration - 3)).toBeLessThan(0.1)
+})
+
 test('without private storage the export stays in memory', async ({ studio: s, page }) => {
   await patchWorker(page, 'StorageManager.prototype.getDirectory = async () => { throw new DOMException("no", "SecurityError") }')
   await s.start('clip.mp4')

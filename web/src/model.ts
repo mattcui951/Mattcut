@@ -56,6 +56,14 @@ export function exportDimensions(ratio: Scene['ratio'], height: number) {
   }
 }
 
+/** Which encoder an export asks the browser for. */
+export const encoders = {
+  'no-preference': 'Automatic',
+  'prefer-hardware': 'Graphics card',
+  'prefer-software': 'Processor',
+}
+export type EncoderChoice = keyof typeof encoders
+
 const videoBitrates = { 480: 2_000_000, 720: 4_000_000, 1080: 8_000_000, 1440: 16_000_000, 2160: 35_000_000 }
 export const defaultVideoBitrate = (height: Resolution) => videoBitrates[height]
 
