@@ -10,7 +10,7 @@ import {
   type VisualChannel,
   type VisualKeyframe,
 } from './model'
-import { byTrack } from './tracks'
+import { byTrack, shown, tolerance } from './tracks'
 
 export type Layer = { clip: Clip; segment: Segment; time: number; visual: Required<Visual> }
 type Shot = Pick<Layer, 'clip' | 'segment'>
@@ -179,9 +179,10 @@ export class Composition {
         const clip = clips.get(segment.clipId)
         return clip && segment.end > segment.start ? [{ clip, segment }] : []
       })
-    this.shots = resolve(scene.segments).sort((a, b) => a.segment.start - b.segment.start)
-    this.overlays = resolve(byTrack(scene.overlays ?? [], scene.tracks))
-    this.texts = byTrack(scene.texts ?? [], scene.tracks)
+    const { segments, overlays, texts } = shown(scene)
+    this.shots = resolve(segments).sort((a, b) => a.segment.start - b.segment.start)
+    this.overlays = resolve(byTrack(overlays, scene.tracks))
+    this.texts = byTrack(texts, scene.tracks)
     this.beats = [...scene.beats].sort((a, b) => a.time - b.time)
   }
 
@@ -191,7 +192,9 @@ export class Composition {
     const shot = this.shots[index]
     const next = this.shots[index + 1]
     const current = shot && time < shot.segment.end ? layer(shot, time) : undefined
-    const previousShot = this.shots[index - 1]
+    const neighbor = this.shots[index - 1]
+    // A shot after a gap starts without a transition.
+    const previousShot = shot && neighbor && Math.abs(neighbor.segment.end - shot.segment.start) < tolerance ? neighbor : undefined
     const transition = current?.segment.transition ?? this.scene.transition
     let previous: Layer | undefined
     let mix = 1
@@ -204,7 +207,7 @@ export class Composition {
           ? Math.min(0.21, (from.end - from.start) * 0.4, (to.end - to.start) * 0.4)
           : between(to.transitionDuration, 0, to.end - to.start)
       const progress = span > 0 ? (time - to.start) / span : 1
-      if (Math.abs(from.end - to.start) < 1e-4 && progress < 1 - 1e-7) {
+      if (progress < 1 - 1e-7) {
         previous = layer(previousShot, time)
         mix = progress * progress * (3 - 2 * progress)
       }
@@ -218,7 +221,7 @@ export class Composition {
     if (current && transition === 'flash') {
       const { start, end, transitionDuration, transition: override } = current.segment
       const span = transitionDuration === undefined ? 0.14 : between(transitionDuration, 0, end - start)
-      const cutFlash = index > 0 && span > 0 ? clamp(1 - (time - start) / span) ** 2 * 0.44 : 0
+      const cutFlash = previousShot && span > 0 ? clamp(1 - (time - start) / span) ** 2 * 0.44 : 0
       const musicFlash =
         override === undefined
           ? Math.max(beatPulse(latestBeat, time, 0.035, 0.115), beatPulse(upcomingBeat, time, 0.035, 0.115))

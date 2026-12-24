@@ -2,7 +2,7 @@ import type { Analysis, Clip, CutOptions, Follow, Scene, Segment, Track } from '
 import { analyzeInWorker, planCuts } from './beats'
 import type { AudioItem, Mix } from './audio'
 import { formatVersion, newerVersion, packageProject, unpackProject } from './portable'
-import { mainTrack, upgradeTimeline, type OldTimeline } from './tracks'
+import { mainTrack, tolerance, upgradeTimeline, type OldTimeline } from './tracks'
 import { mediaForStorage, restoreMedia } from './links'
 
 export type Media = Clip & {
@@ -60,7 +60,8 @@ export const blank = (): Project => ({
   follow: { text: true, audio: true, overlay: true },
   options: { every: 4, strongOnly: false, minDuration: 0.2, maxDuration: 8, seed: 0 },
 })
-export function atTime(segments: Segment[], time: number) {
+/** The shot at this time, nothing inside a gap, and the last shot after the end. */
+export function atTime(segments: Segment[], time: number): Segment | undefined {
   let lo = 0,
     hi = segments.length
   while (lo < hi) {
@@ -68,7 +69,8 @@ export function atTime(segments: Segment[], time: number) {
     if (segments[i].end <= time) lo = i + 1
     else hi = i
   }
-  return segments[Math.min(lo, segments.length - 1)]
+  const found = segments[Math.min(lo, segments.length - 1)]
+  return found && found.start - time > tolerance ? undefined : found
 }
 export const clamp = (n: number, a: number, b: number) => Math.min(b, Math.max(a, n))
 export function recut(p: Project, keep = true): Project {
@@ -84,7 +86,10 @@ export function recut(p: Project, keep = true): Project {
     : p.beats
   const opts = { ...p.options, strongOnly: p.emphasis === 'strong' }
   const duration = p.song.buffer.duration
+  const layers = new Set(p.overlays?.map(({ id }) => id))
   const segments = planCuts(p.clips, duration, beats, opts, keep ? p.segments : [])
+    // A shot that was moved to an overlay track keeps its id, which a new cut must not take.
+    .map((s) => (layers.has(s.id) ? { ...s, id: uid() } : s))
   return { ...p, duration, segments }
 }
 function ready(el: HTMLMediaElement, event: string) {

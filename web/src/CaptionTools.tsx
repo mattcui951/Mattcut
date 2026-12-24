@@ -14,7 +14,7 @@ export function CaptionTools({
   time,
 }: {
   p: Project
-  edit: (p: Project) => void
+  edit: (p: Project) => boolean
   activeId: string
   seek: (t: number) => void
   time: number
@@ -40,8 +40,7 @@ export function CaptionTools({
   const selected = visible.filter((c) => ids.has(c.id))
   if (!captions.length) return null
   function update(texts: TextCue[]) {
-    edit({ ...p, texts })
-    say('Updated ' + selected.length + ' ' + (selected.length === 1 ? 'caption.' : 'captions.'))
+    if (edit({ ...p, texts })) say('Updated ' + selected.length + ' ' + (selected.length === 1 ? 'caption.' : 'captions.'))
   }
   function download(format: 'txt' | 'vtt') {
     const data = format === 'txt' ? formatTxt(captions) : formatVtt(captions)

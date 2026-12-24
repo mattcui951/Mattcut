@@ -1,18 +1,16 @@
-import { readFileSync, writeFileSync } from 'node:fs'
+import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Page, TestInfo } from '@playwright/test'
 import { oldApp } from '../paths'
-import { test, expect, fixture, type Studio } from '../studio'
+import { cue, openProject, pack, shot } from '../project'
+import { test, expect, type Studio } from '../studio'
 
 type Json = Record<string, unknown>
-const shot = (id: string, clipId: string, start: number, end: number, more: Json = {}) =>
-  ({ id, clipId, start, end, offset: 0, locked: false, ...more })
-const text = (id: string, kind: string, start: number, end: number, more: Json = {}) => ({ id, kind, start, end, text: id + ' 文字', ...more })
+const text = (id: string, kind: 'title' | 'caption', start: number, end: number, more: Json = {}) =>
+  cue(id, kind, start, end, { text: id + ' 文字', ...more })
 
 /** A project as the version before tracks could make it: things overlap within the overlays, the texts and the sound. */
 function oldProject() {
-  const files = ['clip.mp4', 'quad.png', 'brown.png', 'tone.wav'].map((name) => ({ name, data: readFileSync(fixture(name)) }))
-  const types: Record<string, string> = { mp4: 'video/mp4', png: 'image/png', wav: 'audio/wav' }
   const common = {
     ratio: '16:9', transition: 'dissolve', zoom: false, emphasis: 'all', beats: [], duration: 8,
     options: { every: 4, strongOnly: false, minDuration: 0.2, maxDuration: 8, seed: 0 },
@@ -45,16 +43,13 @@ function oldProject() {
     { id: 'a2', name: 'tone.wav', index: 3, start: 1, end: 2.5, offset: 0, mix: { volume: 0.5, fadeOut: 0.3 } },
     { id: 'a3', name: 'clip.mp4 audio', index: 0, start: 2, end: 7, offset: 1, loopDuration: 3, sourceDuration: 3 },
   ]
-  const manifest = new TextEncoder().encode(JSON.stringify({
+  const names = ['clip.mp4', 'quad.png', 'brown.png', 'tone.wav']
+  return pack({
     formatVersion: 2, scene: { ...first, name: 'Old edit' }, song: null, audio: sound,
-    clips: [['clip', 0], ['quad', 1], ['brown', 2]].map(([id, index]) => ({ id, index, name: files[index as number].name })),
+    clips: ['clip', 'quad', 'brown'].map((id, index) => ({ id, index, name: names[index] })),
     activeSequence: { id: 'one', name: 'First cut', playhead: 0, index: 0 },
     sequences: [{ id: 'two', name: 'Second cut', playhead: 0, scene: second, song: null, audio: [{ ...sound[1], id: 'b1' }, { ...sound[2], id: 'b2', end: 5 }] }],
-    files: files.map(({ name, data }) => ({ name, size: data.length, type: types[name.split('.')[1]] })),
-  }))
-  const size = Buffer.alloc(4)
-  size.writeUInt32BE(manifest.length)
-  return Buffer.concat([Buffer.from('MattCut1'), size, manifest, ...files.map(({ data }) => data)])
+  }, names)
 }
 /** The same file without its version number, as version 1 was. */
 function asVersion1(file: Buffer) {
@@ -67,13 +62,8 @@ function asVersion1(file: Buffer) {
 }
 
 async function openFile(s: Studio, info: TestInfo, name: string, data: Buffer) {
-  const path = info.outputPath(name)
-  writeFileSync(path, data)
-  await s.click('Projects')
-  await s.page.getByLabel('Open MattCut project').setInputFiles(path)
-  await s.idle()
+  await openProject(s, info, data, name)
   await expect(s.page.locator('.projectname')).toHaveText('Old edit')
-  await s.saved()
 }
 async function timeline(s: Studio, name: string) {
   await s.page.locator('.sequence-trigger').click()

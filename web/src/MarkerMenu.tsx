@@ -20,7 +20,7 @@ type Props = {
   p: Project
   time: number
   times: number[]
-  edit: (next: Project, time?: number) => void
+  edit: (next: Project, time?: number) => boolean
   jump: (time: number) => void
   report: (message: string) => void
   ref: Ref<MarkerMenuHandle>

@@ -1,5 +1,6 @@
 import { prepareAudio, scheduleAudio } from './audio'
 import { uid, type Project } from './project'
+import { heard } from './tracks'
 import type { TextCue } from './titles'
 const rate = 16000
 type Interval = { from: number; to: number; start: number; end: number }
@@ -11,10 +12,11 @@ export class NoSpeechError extends Error {
 }
 export function speechSources(p: Project) {
   const sources = []
-  const used = new Set([...p.segments, ...(p.overlays ?? [])].map((s) => s.clipId))
+  const { segments, overlays, audio } = heard({ ...p, tracks: [] })
+  const used = new Set([...segments, ...overlays].map((s) => s.clipId))
   const videos = p.clips.filter((c) => used.has(c.id) && c.file && !c.offline && c.kind === 'video')
   if (videos.length) sources.push({ id: 'camera', label: 'Original video audio' })
-  for (const a of p.audio ?? [])
+  for (const a of audio)
     sources.push({ id: 'audio:' + a.id, label: a.name + ' · ' + Number(a.start.toFixed(2)) + 's' })
   if (p.song) sources.push({ id: 'song', label: 'Soundtrack · ' + p.song.name })
   if (videos.length > 1)
@@ -22,13 +24,14 @@ export function speechSources(p: Project) {
   if (sources.length) sources.push({ id: 'mix', label: 'Full timeline mix' })
   return sources
 }
-// Soloing a source deliberately ignores its mute and gain settings. Keep every
+// Soloing a source deliberately ignores its mute and gain settings, also those of its track. Keep every
 // timeline position, playback rate, cut and source offset intact.
 export function solo(p: Project, source: string): Project {
   if (source === 'mix') return p
   const keep = (clipId: string) => source === 'camera' || source === 'clip:' + clipId
   return {
     ...p,
+    tracks: p.tracks.map((track) => ({ ...track, muted: false })),
     song: source === 'song' ? p.song : null,
     musicMix: undefined,
     audio: p.audio?.filter((a) => 'audio:' + a.id === source).map((a) => ({ ...a, mix: undefined })),

@@ -34,7 +34,7 @@ async function embedImage(source: File | string) {
   }
 }
 
-export function CanvasFill({ p, edit }: { p: Project; edit: (next: Project) => void }) {
+export function CanvasFill({ p, edit }: { p: Project; edit: (next: Project) => boolean }) {
   const fill = p.canvasFill
   const mode = fill?.mode ?? 'solid'
   const images = p.clips.filter((clip) => clip.kind === 'image' && !clip.offline)

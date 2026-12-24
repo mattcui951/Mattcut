@@ -1,11 +1,11 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { arrange, patchShot, pasteShot, splitShot, timed, trimSource } from '../src/editing'
-import { blank, type Project } from '../src/project'
+import { arrange, overlapsLayer, patchShot, pasteShot, splitShot, stepLayer, timed, trimSource } from '../src/editing'
+import { atTime, blank, type Project } from '../src/project'
 import { unpackProject } from '../src/portable'
 import type { Segment } from '../src/model'
 import { patchTrack } from '../src/tracks'
-import { resolveVisual } from '../src/render-composition'
+import { Composition, resolveVisual } from '../src/render-composition'
 
 function example() {
   const a: Segment = { clipId: 'v', start: 0, end: 4, offset: 0, locked: false, id: 'a', speed: 2 }
@@ -99,4 +99,41 @@ test('speed edits retime keyframes and moving an overlay keeps them relative', (
 test('truncated portable projects cannot overwrite a draft', async () => {
   await assert.rejects(unpackProject(new Blob(['MattCut1'])))
   await assert.rejects(unpackProject(new Blob(['other file contents'])))
+})
+
+test('with the magnet off shots keep their time, and gaps show no shot', () => {
+  const { p, a, b } = example()
+  const free = { ...p, magnet: false }
+  const next = arrange(free, [{ ...b, start: 7, end: 9 }, { ...a, start: 1, end: 3 }])
+  assert.deepEqual(next.segments.map(({ id, start, end }) => [id, start, end]), [['a', 1, 3], ['b', 7, 9]])
+  assert.equal(next.duration, 9)
+  assert.throws(() => arrange(free, [a, { ...b, start: 3.9 }]), { message: 'There is no room on the main track.' })
+  assert.throws(() => patchShot(free, a, { end: 5 }), { message: 'There is no room on the main track.' })
+  const at = (time: number) => atTime(next.segments, time)?.id
+  assert.deepEqual([0, 0.99, 1, 2.9, 3, 5, 7, 8.9, 9, 50].map(at), [undefined, undefined, 'a', 'a', undefined, undefined, 'b', 'b', 'b', 'b'])
+  assert.equal(atTime([], 0), undefined)
+
+  for (const transition of ['dissolve', 'flash', 'dip'] as const) {
+    const joined = new Composition({ ...p, transition }).frame(4.01), apart = new Composition({ ...next, transition }).frame(7.01)
+    assert.equal(!!joined.previous || joined.flash > 0, true)
+    assert.deepEqual([apart.current?.segment.id, apart.previous, apart.flash], ['b', undefined, 0])
+  }
+  assert.equal(new Composition(next).frame(5).current, undefined)
+})
+
+test('an overlay moves one track at a time, and gets a new track where there is no room', () => {
+  const { p, a } = example()
+  const on = (id: string, track: string, start: number, end: number): Segment => ({ ...a, id, track, start, end })
+  const scene: Project = {
+    ...p, tracks: [...p.tracks, ...['low', 'middle', 'top'].map((id) => ({ id, kind: 'overlay' as const }))],
+    overlays: [on('a', 'low', 0, 2), on('b', 'middle', 1, 3), on('c', 'top', 5, 6)],
+  }
+  const order = (q: Project) => q.tracks.slice(1).map(({ id }) => q.overlays!.filter((o) => o.track === id).map((o) => o.id).join(''))
+  const [low, middle, top] = scene.overlays!
+  assert.deepEqual([overlapsLayer(scene, low, 1), overlapsLayer(scene, low, -1), overlapsLayer(scene, middle, -1), overlapsLayer(scene, top, -1)], [true, false, true, false])
+  assert.deepEqual(order(stepLayer(scene, low, 1)), ['', 'b', 'a', 'c'])
+  assert.deepEqual(order(stepLayer(scene, middle, 1)), ['a', '', 'bc'])
+  assert.deepEqual(order(stepLayer(scene, middle, -1)), ['b', 'a', '', 'c'])
+  assert.equal(stepLayer(scene, top, 1), scene)
+  assert.deepEqual(order(stepLayer(patchTrack(scene, 'top', { locked: true }), middle, 1)), ['a', '', 'c', 'b'])
 })

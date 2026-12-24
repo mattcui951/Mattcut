@@ -107,7 +107,7 @@ function lanesFor(p: Project) {
 }
 type Props = {
   report: (s: string) => void
-  edit: (p: Project, t?: number) => void
+  edit: (p: Project, t?: number) => boolean
   pickLane: (kind: string, id: string, t: number) => void
   tool: string
   activeId: string
@@ -120,7 +120,7 @@ type Props = {
   split: () => void
   lock: () => void
   remove: () => void
-  move: (n: number) => void
+  move: (n: 1 | -1) => void
   beat: () => void
   resize: (i: number, t: number) => void
   replace: (target: string, id: string) => void

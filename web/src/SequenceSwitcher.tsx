@@ -18,7 +18,7 @@ import './sequences.css'
 type Props = {
   p: Project
   time: number
-  edit: (p: Project, t?: number) => void
+  edit: (p: Project, t?: number) => boolean
   report: (message: string) => void
 }
 type Action = 'create' | 'rename' | 'duplicate' | 'delete'

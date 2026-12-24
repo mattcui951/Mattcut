@@ -38,7 +38,7 @@ export function ExportPanel({
   abort,
 }: {
   p: Project
-  edit: (p: Project) => void
+  edit: (p: Project) => boolean
   report: (message: string) => void
   abort: RefObject<AbortController | null>
   close: () => void

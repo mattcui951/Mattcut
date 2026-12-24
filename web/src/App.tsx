@@ -33,7 +33,7 @@ import { ExportPanel } from './ExportPanel'
 import { LinkedMedia } from './LinkedMedia'
 import { Capture } from './Capture'
 import { useDraftFolder } from './DraftFolder'
-import { timed, arrange, assertEditable, patchShot, pasteShot, splitShot, trimSource } from './editing'
+import { timed, arrange, assertEditable, patchShot, pasteShot, splitShot, stepLayer, trimSource } from './editing'
 import { downloadBlob, newerVersion, packageProject, unpackProject } from './portable'
 import { Timeline } from './Timeline'
 import { adjacentMarker, markerNear } from './markers'
@@ -60,7 +60,7 @@ import {
 } from './project'
 import { usePlayer } from './player'
 import { useStoredChoice } from './choice'
-import { mainLocked } from './tracks'
+import { mainLocked, protect, settle } from './tracks'
 import { previewDimensions, previewQualities, type PreviewQuality } from './render'
 
 import { exportDimensions, resolutions, type Resolution, type Segment } from './model'
@@ -141,12 +141,21 @@ export default function App() {
   const stored = useRef(new Set<string>())
   const changed = useRef(0),
     keyboardFocus = useRef(false)
-  function edit(n: Project, t = time) {
-    if (n === p) return
+  /** Every edit goes through here. Returns false when it would change something locked. */
+  function edit(n: Project, t = time): boolean {
+    if (n === p) return true
     if (currentSequence(n).id !== currentSequence(p).id) {
       gesture.current = 'idle'
       select('')
       switchTool('Clip')
+    } else {
+      try {
+        protect(p, n)
+      } catch (e) {
+        error(e)
+        return false
+      }
+      n = settle(p, n)
     }
     n = timed(n)
     seek(Math.min(t, n.duration))
@@ -157,6 +166,7 @@ export default function App() {
     if (gesture.current === 'start') gesture.current = 'moving'
     future.current = []
     set(n)
+    return true
   }
   function history(undo: boolean) {
     const source = undo ? past : future,
@@ -298,7 +308,7 @@ export default function App() {
         }
       : p
     const next = { ...base, clips: [...base.clips, ...items] }
-    edit(mainLocked(p) ? next : append(next, items))
+    if (!edit(mainLocked(p) ? next : append(next, items))) return
     switchTool('Clip')
     select('')
   }
@@ -366,7 +376,7 @@ export default function App() {
       }
       if (sample) next = { ...next, segments: [], overlays: [], duration: 0 }
       if (!mainLocked(p)) next = append(next, loaded)
-      edit(next, loaded.length ? 0 : time)
+      if (!edit(next, loaded.length ? 0 : time)) return
       select('')
       switchTool(cues.length ? 'Text' : replaced ? 'Beat Cut' : 'Clip')
       if (cues.length) active(cues[0].id)
@@ -400,8 +410,7 @@ export default function App() {
     if (s)
       safe(() => {
         const result = splitShot(p, s, time)
-        edit(result.project)
-        select(result.right.id)
+        if (edit(result.project)) select(result.right.id)
       })
   }
   function trim(edge: 'in' | 'out') {
@@ -419,13 +428,11 @@ export default function App() {
     safe(() => {
       for (const s of [...p.segments, ...(p.overlays ?? [])]) if (matches(s)) assertEditable(p, s)
       const clips = clipId ? p.clips.filter((c) => c.id !== clipId) : p.clips
-      edit(
-        arrange(
-          { ...p, clips, overlays: p.overlays?.filter((s) => !matches(s)) },
-          p.segments.filter((s) => !matches(s)),
-        ),
+      const next = arrange(
+        { ...p, clips, overlays: p.overlays?.filter((s) => !matches(s)) },
+        p.segments.filter((s) => !matches(s)),
       )
-      select('')
+      if (edit(next)) select('')
     })
   }
   function copy(cut = false) {
@@ -442,7 +449,7 @@ export default function App() {
     }
     safe(() => {
       const { project, copy } = pasteShot(p, value.shot, selected, time, value.overlay)
-      edit(project, copy.start)
+      if (!edit(project, copy.start)) return
       select(copy.id)
       switchTool('Clip')
     })
@@ -452,7 +459,7 @@ export default function App() {
       assertEditable(p)
       const next = append(p, [p.clips.find((c) => c.id === clipId)!])
       const added = next.segments.at(-1)!
-      edit(next, added.start)
+      if (!edit(next, added.start)) return
       select(added.id)
       switchTool('Clip')
     })
@@ -470,7 +477,7 @@ export default function App() {
       offset: 0,
       locked: false,
     }
-    edit({ ...p, overlays: [...(p.overlays ?? []), item] }, start)
+    if (!edit({ ...p, overlays: [...(p.overlays ?? []), item] }, start)) return
     select(item.id)
     switchTool('Clip')
     tab('preview')
@@ -479,22 +486,21 @@ export default function App() {
     const seg = p.segments.find((s) => s.id === target)
     if (seg && p.clips.some((c) => c.id === clipId))
       safe(() => {
-        edit(patchShot(p, seg, { clipId, offset: 0 }), seg.start)
-        select(target)
+        if (edit(patchShot(p, seg, { clipId, offset: 0 }), seg.start)) select(target)
       })
   }
-  function move(n: number) {
+  function move(n: 1 | -1) {
     if (!selected || selected.locked) return
-    const items = isLayer ? [...p.overlays!] : p.segments.slice()
+    if (isLayer) {
+      edit(stepLayer(p, selected, n))
+      return
+    }
+    const items = p.segments.slice()
     const i = items.indexOf(selected),
       other = items[i + n]
     if (!other || other.locked) return
     items[i] = other
     items[i + n] = selected
-    if (isLayer) {
-      edit({ ...p, overlays: items })
-      return
-    }
     safe(() => {
       assertEditable(p)
       const next = arrange(p, items)
@@ -516,15 +522,13 @@ export default function App() {
         b.offset + (t - b.start) * (b.speed ?? 1),
       ),
     }
-    edit({ ...p, segments: segs }, t)
-    select(b.id)
+    if (edit({ ...p, segments: segs }, t)) select(b.id)
   }
   function relink(id: string, file: File) {
     void run('Relinking media…', async () => {
       const source = await loadMedia(file)
       const clips = p.clips.map((c) => (c.id === id ? { ...source, id } : c))
-      edit({ ...p, clips })
-      say('Source replaced throughout this edit. Shorter sources loop to fit.')
+      if (edit({ ...p, clips })) say('Source replaced throughout this edit. Shorter sources loop to fit.')
     })
   }
   function marker() {
@@ -544,13 +548,11 @@ export default function App() {
   }
   function discard() {
     if (tool === 'Text' && p.texts?.some((x) => x.id === activeId)) {
-      edit({ ...p, texts: p.texts.filter((x) => x.id !== activeId) })
-      active('')
+      if (edit({ ...p, texts: p.texts.filter((x) => x.id !== activeId) })) active('')
       return
     }
     if (tool === 'Audio' && p.audio?.some((x) => x.id === activeId)) {
-      edit({ ...p, audio: p.audio.filter((x) => x.id !== activeId) })
-      active('')
+      if (edit({ ...p, audio: p.audio.filter((x) => x.id !== activeId) })) active('')
       return
     }
     remove()
@@ -577,7 +579,7 @@ export default function App() {
       return
     }
     const n = recut({ ...p, options: { ...p.options, seed: p.options.seed + 1 } })
-    edit(n, 0)
+    if (!edit(n, 0)) return
     select('')
     tab('preview')
     say(n.segments.length + ' shots · ' + n.beats.length + ' beat markers')

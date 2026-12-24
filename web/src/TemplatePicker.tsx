@@ -87,7 +87,7 @@ export function Templates({ p, project, report }: Props & { project: (p: Project
 }
 
 type SlotProps = Props & {
-  edit: (p: Project, time?: number) => void
+  edit: (p: Project, time?: number) => boolean
   frame?: (id: string, time: number) => void
 }
 
@@ -122,7 +122,10 @@ export function Slots({ p, edit, report, frame }: SlotProps) {
       try {
         const slot = templateSlots(current.p).find(({ segment }) => segment.id === id)
         if (slot?.clip.id !== original.clip.id) throw Error('The slot changed. Choose the replacement again.')
-        current.edit(replaceTemplateSlot(current.p, id, media), slot.segment.start)
+        if (!current.edit(replaceTemplateSlot(current.p, id, media), slot.segment.start)) {
+          URL.revokeObjectURL(media.url)
+          return
+        }
       } catch (error) {
         URL.revokeObjectURL(media.url)
         throw error

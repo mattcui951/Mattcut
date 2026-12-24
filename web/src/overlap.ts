@@ -3,6 +3,7 @@ import type { Segment } from './model'
 import { emptyAnalysis, type Project } from './project'
 import { NoSpeechError, solo, speechSources, type Progress } from './speech'
 import type { TextCue } from './titles'
+import { heard } from './tracks'
 
 type Source = { id: string; label: string }
 type Recording = Source & { audio: AudioItem[]; clips: Set<string> }
@@ -19,6 +20,7 @@ function audible(project: Project, range: AudioItem | Segment) {
 }
 
 function recordings(project: Project): Recording[] {
+  const { segments, overlays, audio } = heard(project)
   const names = new Map(speechSources(project).map(({ id, label }) => [id, label]))
   // Timeline splits and detached camera audio share the original File.
   const groups = new Map<File, Recording>()
@@ -27,11 +29,11 @@ function recordings(project: Project): Recording[] {
     groups.set(file, group)
     return group
   }
-  for (const item of project.audio ?? []) {
+  for (const item of audio) {
     if (audible(project, item)) add(item.file, 'audio:' + item.id, item.name).audio.push(item)
   }
   const used = new Set(
-    [...project.segments, ...(project.overlays ?? [])]
+    [...segments, ...overlays]
       .filter((segment) => audible(project, segment))
       .map((segment) => segment.clipId),
   )
@@ -48,9 +50,10 @@ export function overlapSources(project: Project): Source[] {
 }
 
 function isolate(project: Project, recording: Recording, cameraOnly = false): Project {
+  const { segments, overlays } = heard(project)
   const keep = (segment: Segment) => recording.clips.has(segment.clipId) && audible(project, segment)
   return {
-    ...solo({ ...project, segments: project.segments.filter(keep), overlays: project.overlays?.filter(keep) }, 'camera'),
+    ...solo({ ...project, segments: segments.filter(keep), overlays: overlays.filter(keep) }, 'camera'),
     audio: cameraOnly ? [] : recording.audio.map((item) => ({ ...item, mix: undefined })),
   }
 }

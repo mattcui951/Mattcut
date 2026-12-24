@@ -29,7 +29,8 @@ import { CanvasFill } from './CanvasFill'
 import { AudioPanel } from './AudioPanel'
 import { VisualEditor, pipDefaults } from './visual'
 import type { Segment } from './model'
-import { mainLocked } from './tracks'
+import { overlapsLayer } from './editing'
+import { mainLocked, tolerance } from './tracks'
 
 function TransitionOptions() {
   return (
@@ -249,7 +250,7 @@ export function Library({
 type EditorProps = {
   p: Project
   selected?: Segment
-  edit: (p: Project) => void
+  edit: (p: Project) => boolean
   generate: () => void
   lock: () => void
   remove: () => void
@@ -265,7 +266,7 @@ type EditorProps = {
   isLayer: boolean
   trim: (edge: 'in' | 'out') => void
   duplicate: () => void
-  move: (n: number) => void
+  move: (n: 1 | -1) => void
 }
 function TimeField({
   label,
@@ -330,6 +331,8 @@ export function Inspector({
   const opts = (v: Partial<Project['options']>) => edit({ ...p, options: { ...p.options, ...v } })
   const count = p.segments.filter((s) => s.locked).length
   const readOnly = selected?.locked || (!isLayer && mainLocked(p))
+  // Only a shot that follows another one directly can have a transition.
+  const follows = !isLayer && p.segments.some((s) => Math.abs(s.end - (selected?.start ?? 0)) < tolerance)
   return (
     <aside className="right panel">
       <header className="panelhead tabs edit-tabs">
@@ -444,13 +447,13 @@ export function Inspector({
                 </div>
                 {isLayer && (
                   <div className="compactRow">
-                    <button className="soft" onClick={() => move(-1)} disabled={p.overlays?.[0] === selected}>
+                    <button className="soft" onClick={() => move(-1)} disabled={!overlapsLayer(p, selected, -1)}>
                       Send back
                     </button>
                     <button
                       className="soft"
                       onClick={() => move(1)}
-                      disabled={p.overlays?.at(-1) === selected}
+                      disabled={!overlapsLayer(p, selected, 1)}
                     >
                       Bring forward
                     </button>
@@ -466,7 +469,7 @@ export function Inspector({
                   defaults={isLayer ? pipDefaults : undefined}
                   onChange={change}
                 />
-                {!isLayer && selected.start > 0 && (
+                {follows && (
                   <div className="timeFields">
                     <label>
                       Transition in
@@ -494,7 +497,7 @@ export function Inspector({
                     )}
                   </div>
                 )}
-                {!isLayer && selected.start > 0 && (
+                {follows && (
                   <button className="soft wide" onClick={() => previewCut(selected)}>
                     <Play size={14} /> Preview transition
                   </button>

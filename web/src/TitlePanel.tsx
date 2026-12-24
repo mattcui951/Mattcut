@@ -22,7 +22,7 @@ import { renameSpeaker } from './caption-track'
 type Props = {
   p: Project
   time: number
-  edit: (p: Project) => void
+  edit: (p: Project) => boolean
   activeId: string
   select: (id: string) => void
   seek: (time: number) => void
@@ -104,23 +104,20 @@ export function TitlePanel({ p, time, edit, activeId, select, seek, report }: Pr
       ...(kind === 'caption' ? templateStyle : {}),
       id: uid(), kind, start, end, text: kind === 'title' ? 'Your title' : 'Your caption',
     }
-    edit({ ...p, texts: [...texts, cue] })
+    if (!edit({ ...p, texts: [...texts, cue] })) return
     select(cue.id)
     seek(cue.start)
   }
 
   function update(patch: Partial<TextCue>) {
-    edit({ ...p, texts: texts.map((cue) => (cue.id === activeId ? { ...cue, ...patch } : cue)) })
+    return edit({ ...p, texts: texts.map((cue) => (cue.id === activeId ? { ...cue, ...patch } : cue)) })
   }
 
   function split() {
     if (!active || !canSplit) return
     const tail = { ...active, start: splitTime, id: uid() }
-    edit({
-      ...p,
-      texts: texts.flatMap((cue) => (cue.id === activeId ? [{ ...cue, end: splitTime }, tail] : cue)),
-    })
-    select(tail.id)
+    const next = texts.flatMap((cue) => (cue.id === activeId ? [{ ...cue, end: splitTime }, tail] : cue))
+    if (edit({ ...p, texts: next })) select(tail.id)
   }
 
   async function importSubtitles(file: File) {
@@ -130,7 +127,7 @@ export function TitlePanel({ p, time, edit, activeId, select, seek, report }: Pr
       const cues = /\.lrc$/i.test(file.name) ? imported.map((cue) => ({ ...cue, ...templateStyle })) : imported
       const current = latest.current
       if (current.p.id !== p.id) return
-      current.edit({ ...current.p, texts: [...(current.p.texts ?? []), ...cues] })
+      if (!current.edit({ ...current.p, texts: [...(current.p.texts ?? []), ...cues] })) return
       current.select(cues[0].id)
       current.seek(cues[0].start)
       current.report(`Imported ${cues.length} ${cues.length === 1 ? 'caption' : 'captions'}.`)
@@ -195,7 +192,7 @@ export function TitlePanel({ p, time, edit, activeId, select, seek, report }: Pr
         apply={(cues, replace, action) => {
           if (action !== 'generate') {
             const byId = new Map(cues.map((c) => [c.id, c]))
-            edit({ ...p, texts: texts.map((c) => byId.get(c.id) ?? c) })
+            if (!edit({ ...p, texts: texts.map((c) => byId.get(c.id) ?? c) })) return
             if (!active || active.kind !== 'caption') {
               select(cues[0].id)
               seek(cues[0].start)
@@ -209,7 +206,7 @@ export function TitlePanel({ p, time, edit, activeId, select, seek, report }: Pr
             return
           }
           const old = replace ? texts.filter((t) => t.kind !== 'caption') : texts
-          edit({ ...p, texts: [...old, ...cues.map((cue) => ({ ...cue, ...templateStyle }))] })
+          if (!edit({ ...p, texts: [...old, ...cues.map((cue) => ({ ...cue, ...templateStyle }))] })) return
           select(cues[0].id)
           seek(cues[0].start)
           report(
@@ -229,8 +226,7 @@ export function TitlePanel({ p, time, edit, activeId, select, seek, report }: Pr
         value={templateId}
         choose={(id) => setTemplateSelection({ project: p.id, id })}
         apply={active?.kind === 'caption' ? () => {
-          update(templateStyle)
-          report(`Applied ${captionTemplates[templateId].name}.`)
+          if (update(templateStyle)) report(`Applied ${captionTemplates[templateId].name}.`)
         } : undefined}
       />
       <CaptionTools {...{ p, edit, activeId, seek, time }} />
@@ -561,8 +557,7 @@ export function TitlePanel({ p, time, edit, activeId, select, seek, report }: Pr
             <button
               type="button"
               onClick={() => {
-                edit({ ...p, texts: texts.filter((cue) => cue.id !== activeId) })
-                select('')
+                if (edit({ ...p, texts: texts.filter((cue) => cue.id !== activeId) })) select('')
               }}
             >
               <Trash2 size={14} /> Remove

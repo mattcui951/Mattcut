@@ -1,7 +1,7 @@
 import { clamp, uid, type Project } from './project'
 import { visualChannels, type Segment, type VisualKeyframe } from './model'
 import { sampleVisualChannel, speedOf } from './render-composition'
-import { mainLocked } from './tracks'
+import { mainLocked, meets, newTrack, tolerance } from './tracks'
 
 export function retimeVisualKeyframes(
   segment: Segment,
@@ -60,6 +60,12 @@ export function assertEditable(p: Project, s?: Segment) {
     throw Error('Unlock the shot or video track first.')
 }
 export function arrange(p: Project, segments: Segment[]): Project {
+  if (!p.magnet) {
+    const ordered = [...segments].sort((a, b) => a.start - b.start)
+    if (ordered.some((s, i) => i && s.start < ordered[i - 1].end - tolerance))
+      throw Error('There is no room on the main track.')
+    return timed({ ...p, segments: ordered })
+  }
   let start = 0
   const ordered = segments.map((s) => {
     if (s.locked && Math.abs(s.start - start) > 0.00001)
@@ -88,6 +94,25 @@ export function patchShot(p: Project, s: Segment, patch: Partial<Segment>) {
     p,
     p.segments.map((a) => (a === s ? next : a)),
   )
+}
+/** Whether another overlay lies over this one (1) or under it (-1) at some time. */
+export function overlapsLayer(p: Project, s: Segment, direction: 1 | -1) {
+  const order = p.tracks.map(({ id }) => id)
+  const own = order.indexOf(s.track!)
+  return !!p.overlays?.some((o) => (order.indexOf(o.track!) - own) * direction > 0 && meets(o, s))
+}
+/** Moves an overlay one track up (1) or down (-1), to a new track beyond that one when it has no room. */
+export function stepLayer(p: Project, s: Segment, direction: 1 | -1): Project {
+  const layers = p.tracks.filter(({ kind }) => kind === 'overlay')
+  let target = layers[layers.findIndex(({ id }) => id === s.track) + direction]
+  if (!target) return p
+  let { tracks } = p
+  if (target.locked || p.overlays!.some((o) => o.track === target.id && meets(o, s))) {
+    const index = tracks.indexOf(target) + (direction > 0 ? 1 : 0)
+    target = newTrack('overlay')
+    tracks = tracks.toSpliced(index, 0, target)
+  }
+  return { ...p, tracks, overlays: p.overlays!.map((o) => (o === s ? { ...s, track: target.id } : o)) }
 }
 export function splitShot(p: Project, s: Segment, t: number) {
   assertEditable(p, s)

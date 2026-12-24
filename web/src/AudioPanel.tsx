@@ -9,7 +9,7 @@ type Props = {
   p: Project
   time: number
   selected?: Segment
-  edit: (p: Project) => void
+  edit: (p: Project) => boolean
   activeId: string
   select: (id: string) => void
   report: (message: string) => void
@@ -143,8 +143,7 @@ export function AudioPanel({ p, time, selected, edit, activeId, select, report }
     if (detach && [...next.segments, ...(next.overlays ?? [])].some((s) => s.id === detach.id)) {
       next = { ...setCameraMix(next, detach.id, detach.mix), audio: next.audio }
     }
-    now.edit(next)
-    now.select(items.at(-1)!.id)
+    if (now.edit(next)) now.select(items.at(-1)!.id)
   }
 
   async function addFiles(files: File[], start: number, projectId: string) {
@@ -296,8 +295,8 @@ export function AudioPanel({ p, time, selected, edit, activeId, select, report }
       mix: { ...item.mix, fadeIn: 0 },
     }
     if (right.loopDuration) right.offset %= right.loopDuration
-    edit({ ...p, audio: audio.flatMap((track) => (track.id === item.id ? [left, right] : [track])) })
-    select(right.id)
+    if (edit({ ...p, audio: audio.flatMap((track) => (track.id === item.id ? [left, right] : [track])) }))
+      select(right.id)
   }
 
   const duration = current ? current.end - current.start : 0
@@ -430,8 +429,7 @@ export function AudioPanel({ p, time, selected, edit, activeId, select, report }
                   type="button"
                   className="soft"
                   onClick={() => {
-                    edit({ ...p, audio: audio.filter((track) => track.id !== current.id) })
-                    select('')
+                    if (edit({ ...p, audio: audio.filter((track) => track.id !== current.id) })) select('')
                   }}
                 >
                   <Trash2 size={14} /> Remove

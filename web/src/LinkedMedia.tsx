@@ -17,7 +17,7 @@ type Props = {
   p: Project
   report: (message: string) => void
   add: (items: Media[]) => void
-  edit: (p: Project) => void
+  edit: (p: Project) => boolean
 }
 
 function cancelled(error: unknown) {

@@ -1,5 +1,6 @@
 import type { TrackItem } from './model'
 import type { Project } from './project'
+import { heard } from './tracks'
 import type { WrappedAudioBuffer } from 'mediabunny'
 
 export type Mix = { volume?: number; mute?: boolean; fadeIn?: number; fadeOut?: number }
@@ -189,13 +190,14 @@ export async function prepareAudio(p: Project, report?: Report): Promise<Prepare
     )
   }
   const clips = new Map(p.clips.map((clip) => [clip.id, clip]))
-  for (const segment of [...p.segments, ...(p.overlays ?? [])]) {
+  const { segments, overlays, audio } = heard(p)
+  for (const segment of [...segments, ...overlays]) {
     const clip = clips.get(segment.clipId)
     const file = clip?.file
     if (clip?.kind !== 'video' || !file) continue
     add({ ...segment, loopDuration: clip.duration }, file, () => decodeCameraAudio(file, clip.duration))
   }
-  for (const item of p.audio ?? []) {
+  for (const item of audio) {
     const { file, loopDuration } = item
     add(item, file, () => (loopDuration ? decodeCameraAudio(file, loopDuration) : decodeAudioFile(file)))
   }
