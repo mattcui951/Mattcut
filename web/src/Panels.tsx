@@ -32,6 +32,7 @@ import type { Segment } from './model'
 import { overlapsLayer } from './editing'
 import { TrimButtons, type Trim } from './TrimButtons'
 import { isLocked, mainLocked, tolerance } from './tracks'
+import { keyOf } from './shortcuts'
 
 function TransitionOptions() {
   return (
@@ -595,7 +596,7 @@ export function Inspector({
             {!analysis ? (
               <p className="tip">Add a soundtrack to cut automatically.</p>
             ) : !p.beats.length ? (
-              <p className="tip">No steady beat found. Use M to mark beats while listening.</p>
+              <p className="tip">No steady beat found.{keyOf('beat') && ` Use ${keyOf('beat')} to mark beats while listening.`}</p>
             ) : count > 0 ? (
               <p className="tip">
                 {count} locked {count === 1 ? 'shot stays' : 'shots stay'} in place.

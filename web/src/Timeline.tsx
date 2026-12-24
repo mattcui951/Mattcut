@@ -37,6 +37,7 @@ import { snapPoints, snapTo } from './items'
 import { withCommand } from './popover'
 import { allItems, selectBox, selectRange, toggleSelected, wholeGroups, type AnyItem } from './selection'
 import { TrackLabel } from './TrackLabel'
+import { hint } from './shortcuts'
 import './timeline.css'
 
 const lists = { overlay: 'overlays', title: 'texts', caption: 'texts', audio: 'audio' } as const
@@ -328,15 +329,15 @@ export function Timeline({
         <Sequences p={p} time={time} edit={edit} report={report} />
         <i className="divider" />
         <div className="toolpair" role="group" aria-label="Tool">
-          <button title="Select (A)" aria-label="Select" aria-pressed={!blade} className={blade ? '' : 'lit'} onClick={() => setBlade(false)}>
+          <button title={hint('Select', 'select')} aria-label="Select" aria-pressed={!blade} className={blade ? '' : 'lit'} onClick={() => setBlade(false)}>
             <MousePointer2 />
           </button>
-          <button title="Blade (C)" aria-label="Blade" aria-pressed={blade} className={blade ? 'lit' : ''} onClick={() => setBlade(true)}>
+          <button title={hint('Blade', 'blade')} aria-label="Blade" aria-pressed={blade} className={blade ? 'lit' : ''} onClick={() => setBlade(true)}>
             <Slice />
           </button>
         </div>
         <button
-          title="Split at playhead (B)"
+          title={hint('Split at playhead', 'split')}
           onClick={split.run}
           disabled={split.off}
         >
@@ -363,14 +364,14 @@ export function Timeline({
           <ChevronsRight />
         </button>
         <button
-          title={single ? (allLocked ? 'Unlock shot (L)' : 'Keep this shot when recutting (L)') : lock.label + ' (L)'}
+          title={hint(single ? (allLocked ? 'Unlock shot' : 'Keep this shot when recutting') : lock.label, 'lock')}
           onClick={lock.run}
           disabled={lock.off}
           className={allLocked ? 'lit' : ''}
         >
           {allLocked ? <LockKeyhole /> : <LockKeyholeOpen />}
         </button>
-        <button title={chosen.length > 1 ? 'Delete (Delete)' : 'Remove shot (Delete)'} disabled={remove.off} onClick={remove.run}>
+        <button title={hint(chosen.length > 1 ? 'Delete' : 'Remove shot', 'remove')} disabled={remove.off} onClick={remove.run}>
           <Trash2 />
         </button>
         {menu}
@@ -387,7 +388,7 @@ export function Timeline({
         <button
           onClick={beat}
           disabled={!p.song || time >= p.duration}
-          title="Toggle beat marker (M)"
+          title={hint('Toggle beat marker', 'beat')}
           className="beat-tool"
           aria-label={near ? 'Remove beat' : 'Add beat'}
         >
@@ -415,7 +416,7 @@ export function Timeline({
           <Magnet />
         </button>
         <button
-          title="Preview under pointer (S)"
+          title={hint('Preview under pointer', 'hover')}
           aria-label="Preview under pointer"
           aria-pressed={hovering}
           onClick={() => setHovering(!hovering)}

@@ -246,6 +246,6 @@ test('[MNU-02] every command and the attributes dialog can be reached by touch a
 test('[HLP-01] Help lists the shortcuts of the timeline', async ({ studio: s, page }) => {
   await s.start('quad.png')
   await page.getByTitle('Keyboard shortcuts and help').click()
-  for (const line of ['Split all tracksCtrl / ⌘ + Shift + B', 'Select tool, bladeA / C', 'Ripple trim start / endQ / W', 'Disable or enableV', 'Preview under pointerS', 'Copy, paste attributesCtrl / ⌘ + ⌥ or Alt + C, V'])
+  for (const line of ['Split all tracksCtrl+Shift+B', 'Select toolA', 'BladeC', 'Ripple trim startQ', 'Ripple trim endW', 'Disable or enableV', 'Preview under pointerS', 'Copy attributesCtrl+Alt+C', 'Paste attributesCtrl+Alt+V'])
     await expect(s.dialog('Editor help')).toContainText(line)
 })

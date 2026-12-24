@@ -11,6 +11,7 @@ export function besideAnchor({ left, top, bottom }: Pick<DOMRect, 'left' | 'top'
   } as CSSProperties
 }
 
+export const isDesktop = globalThis.location?.protocol === 'mattcut:'
 export const isMac = /Mac|iPhone|iPad/.test(navigator.platform)
 /** Ctrl, or Command on a Mac, where Ctrl with a click opens the menu. */
 export const withCommand = (e: { ctrlKey: boolean; metaKey: boolean }) => (isMac ? e.metaKey : e.ctrlKey)

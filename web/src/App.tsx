@@ -21,6 +21,7 @@ import {
   VolumeX,
   X,
   FileVideo,
+  Settings as Gear,
   Clapperboard,
   Copy,
   Save,
@@ -62,10 +63,12 @@ import {
   type Project,
   type Media,
 } from './project'
+import { allKeysOf, commandAt, currentShortcuts, hint, keyOf, shortcuts, useShortcuts, type CommandId } from './shortcuts'
+import { Settings } from './Settings'
+import { isMac } from './popover'
 import { usePlayer } from './player'
 import { useStoredChoice } from './choice'
 import { ItemMenu, type Command, type ItemMenuHandle } from './ItemMenu'
-import { isMac } from './popover'
 import {
   allItems, groupItems, isShot, isText, removeItems, selectAll, toggleItems, ungroupItems, wholeGroups, type AnyItem,
 } from './selection'
@@ -75,6 +78,8 @@ import { isLocked, mainLocked, patchTrack, protect, settle } from './tracks'
 import { previewDimensions, previewQualities, type PreviewQuality } from './render'
 
 import { exportDimensions, resolutions, type Resolution, type Segment } from './model'
+
+const clickKey = isMac ? '⌘' : 'Ctrl'
 
 function append(current: Project, clips: Media[]) {
   let t = current.segments.at(-1)?.end ?? 0
@@ -89,6 +94,7 @@ function append(current: Project, clips: Media[]) {
 
 export default function App() {
   const newVersion = useSyncExternalStore(subscribeUpdates, updateReady)
+  useShortcuts()
   const [p, set] = useState<Project>(blank),
     [ready, init] = useState(false),
     // Selected items in the order they were selected. The last one is the primary item, which the panels edit.
@@ -108,7 +114,7 @@ export default function App() {
   const [busy, wait] = useState('Opening your studio…'),
     [msg, say] = useState(''),
     [saved, status] = useState('Local project')
-  const [modal, open] = useState<'export' | 'files' | 'help' | ''>('')
+  const [modal, open] = useState<'export' | 'files' | 'help' | 'settings' | ''>('')
   const [recent, list] = useState<Awaited<ReturnType<typeof projects>>>([])
   const [drag, dragging] = useState(false),
     [mobile, tab] = useState('preview')
@@ -418,7 +424,7 @@ export default function App() {
         sample ? 'Sample footage replaced. Undo to restore.' : '',
         loaded.length && mainLocked(p) ? 'Video track locked. Footage added to Media.' : '',
         replaced && !next.beats.length
-          ? 'No beats found. Use M to mark beats.'
+          ? 'No beats found.' + (keyOf('beat') ? ` Use ${keyOf('beat')} to mark beats.` : '')
           : replaced
             ? 'Choose Cut to beat to sync footage.'
             : '',
@@ -551,13 +557,11 @@ export default function App() {
     })
   }
   /** Moves the selection by some frames. */
-  function nudge(e: KeyboardEvent, direction: 1 | -1) {
-    e.preventDefault()
+  function nudge(e: KeyboardEvent, frames: number) {
     if (!targets.length) return
     // While the key is held, only the first step goes into the history.
     if (!e.repeat) gesture.current = 'start'
-    const dt = (direction * (e.shiftKey ? (p.frameStep ?? 5) : 1)) / fps
-    safe(() => editMain(nudgeItems(p, targets, dt), time, targets) && setIds(targets))
+    safe(() => editMain(nudgeItems(p, targets, frames / fps), time, targets) && setIds(targets))
   }
 
   function relink(id: string, file: File) {
@@ -586,42 +590,41 @@ export default function App() {
   const blocked = !some.length || some.some((item) => isLocked(p, item))
   const ownTrack = p.tracks.find(({ id }) => some.length && id === (some.at(-1)!.track ?? 'main'))
   const flip = (key: 'hidden' | 'muted' | 'locked') => () => edit(patchTrack(p, ownTrack!.id, { [key]: !ownTrack![key] }))
-  const ctrl = isMac ? '⌘' : 'Ctrl+'
   const commands = {
-    split: { label: 'Split', keys: 'B', off: !some.some((item) => canSplit(item, time)) || some.some((item) => isLocked(p, item) && canSplit(item, time)), run: split },
+    split: { label: 'Split', keys: keyOf('split'), off: !some.some((item) => canSplit(item, time)) || some.some((item) => isLocked(p, item) && canSplit(item, time)), run: split },
     splitAll: {
-      label: 'Split all tracks', keys: (isMac ? '⇧⌘' : 'Ctrl+Shift+') + 'B', off: !underPlayhead(p, time).length, run: () => cut(time),
+      label: 'Split all tracks', keys: keyOf('splitAll'), off: !underPlayhead(p, time).length, run: () => cut(time),
     },
-    cut: { label: 'Cut', keys: ctrl + 'X', off: blocked, run: () => copy(true) },
-    copy: { label: 'Copy', keys: ctrl + 'C', off: !some.length, run: () => copy() },
-    paste: { label: 'Paste', keys: ctrl + 'V', off: !clipboard, run: () => paste() },
-    duplicate: { label: 'Duplicate', keys: ctrl + 'D', off: !some.length, run: () => paste(true) },
-    copyAttributes: { label: 'Copy attributes', keys: (isMac ? '⌥⌘' : 'Ctrl+Alt+') + 'C', off: !some.length, run: copyAttributes },
+    cut: { label: 'Cut', keys: keyOf('cut'), off: blocked, run: () => copy(true) },
+    copy: { label: 'Copy', keys: keyOf('copy'), off: !some.length, run: () => copy() },
+    paste: { label: 'Paste', keys: keyOf('paste'), off: !clipboard, run: () => paste() },
+    duplicate: { label: 'Duplicate', keys: keyOf('duplicate'), off: !some.length, run: () => paste(true) },
+    copyAttributes: { label: 'Copy attributes', keys: keyOf('copyAttributes'), off: !some.length, run: copyAttributes },
     pasteAttributes: {
-      label: 'Paste attributes', keys: (isMac ? '⌥⌘' : 'Ctrl+Alt+') + 'V', off: blocked || !attributes || !sharedGroups(p, attributes, targets).length,
+      label: 'Paste attributes', keys: keyOf('pasteAttributes'), off: blocked || !attributes || !sharedGroups(p, attributes, targets).length,
       run: () => offer(sharedGroups(p, attributes!, targets)),
     },
     group: {
-      label: 'Group', keys: ctrl + 'G',
+      label: 'Group', keys: keyOf('group'),
       off: blocked || some.length < 2 || (!!some[0].group && some.every(({ group }) => group === some[0].group)),
       run: () => edit(groupItems(p, targets)),
     },
     ungroup: {
-      label: 'Ungroup', keys: (isMac ? '⇧⌘' : 'Ctrl+Shift+') + 'G', off: blocked || !some.some(({ group }) => group),
+      label: 'Ungroup', keys: keyOf('ungroup'), off: blocked || !some.some(({ group }) => group),
       run: () => edit(ungroupItems(p, targets)),
     },
     disable: {
-      label: some.length && some.every(({ disabled }) => disabled) ? 'Enable' : 'Disable', keys: 'V', off: blocked,
+      label: some.length && some.every(({ disabled }) => disabled) ? 'Enable' : 'Disable', keys: keyOf('disable'), off: blocked,
       run: () => edit(toggleItems(p, targets, 'disabled')),
     },
-    lock: { label: some.length && some.every(({ locked }) => locked) ? 'Unlock' : 'Lock', keys: 'L', off: !some.length, run: () => lock() },
-    all: { label: 'Select all', keys: ctrl + 'A', off: !items.size, run: () => choose(selectAll(p)) },
+    lock: { label: some.length && some.every(({ locked }) => locked) ? 'Unlock' : 'Lock', keys: keyOf('lock'), off: !some.length, run: () => lock() },
+    all: { label: 'Select all', keys: keyOf('all'), off: !items.size, run: () => choose(selectAll(p)) },
     before: { label: 'Select everything before the playhead', off: !items.size, run: () => choose(selectAll(p, 'before', time)) },
     after: { label: 'Select everything after the playhead', off: !items.size, run: () => choose(selectAll(p, 'after', time)) },
     hide: { label: ownTrack?.hidden ? 'Show track' : 'Hide track', off: !ownTrack || !canHide(ownTrack), run: flip('hidden') },
     mute: { label: ownTrack?.muted ? 'Unmute track' : 'Mute track', off: !ownTrack || !canMute(ownTrack), run: flip('muted') },
     lockTrack: { label: ownTrack?.locked ? 'Unlock track' : 'Lock track', off: !ownTrack, run: flip('locked') },
-    remove: { label: 'Delete', keys: 'Delete', off: blocked, run: () => remove() },
+    remove: { label: 'Delete', keys: keyOf('remove'), off: blocked, run: () => remove() },
   } satisfies Record<string, Command>
   const perform = ({ off, run }: Command) => {
     if (!off) run()
@@ -712,6 +715,75 @@ export default function App() {
     window.addEventListener('mattcut:edit', menu)
     return () => window.removeEventListener('mattcut:edit', menu)
   })
+  const step = p.frameStep ?? 5
+  const toMarker = (direction: 1 | -1) => {
+    const target = adjacentMarker((p.markers ?? []).filter((m) => m <= p.duration), time, direction)
+    if (target !== undefined) jump(target)
+  }
+  const toTrack = (direction: 1 | -1) =>
+    targets.length && safe(() => editMain(stepItems(p, targets, direction), time, targets) && setIds(targets))
+  /** What each keyboard command does. The keys are in shortcuts.ts. */
+  const actions: Record<CommandId, (e: KeyboardEvent) => void> = {
+    play: () => void play(),
+    reverse,
+    pause: stop,
+    forward: () => {
+      stop()
+      void play()
+    },
+    start: () => jump(0),
+    end: () => jump(p.duration),
+    back: () => jump(time - 1 / fps),
+    on: () => jump(time + 1 / fps),
+    backFar: () => jump(time - step / fps),
+    onFar: () => jump(time + step / fps),
+    previousCut: () => next(-1),
+    nextCut: () => next(1),
+    previousMarker: () => toMarker(-1),
+    nextMarker: () => toMarker(1),
+    undo: () => history(true),
+    redo: () => history(false),
+    cut: () => copy(true),
+    copy: () => copy(),
+    paste: () => paste(),
+    duplicate: () => paste(true),
+    remove: () => remove(),
+    copyAttributes: () => perform(commands.copyAttributes),
+    pasteAttributes: () => perform(commands.pasteAttributes),
+    split,
+    splitAll: () => commands.splitAll.run(),
+    trimStart: () => trim('start'),
+    trimEnd: () => trim('end'),
+    rippleStart: () => trim('start', true),
+    rippleEnd: () => trim('end', true),
+    // The command itself reports a locked item.
+    disable: () => some.length && commands.disable.run(),
+    lock: () => perform(commands.lock),
+    all: () => perform(commands.all),
+    group: () => some.length > 1 && commands.group.run(),
+    ungroup: () => commands.ungroup.run(),
+    nudgeBack: (e) => nudge(e, -1),
+    nudgeOn: (e) => nudge(e, 1),
+    nudgeBackFar: (e) => nudge(e, -step),
+    nudgeOnFar: (e) => nudge(e, step),
+    trackUp: () => toTrack(1),
+    trackDown: () => toTrack(-1),
+    select: () => setBlade(false),
+    blade: () => setBlade(true),
+    hover: () => setHovering(hovering === 'on' ? 'off' : 'on'),
+    beat: () => (p.song ? beat() : marker()),
+    marker,
+    save: () => void saveCopy(),
+    itemMenu: (e) => {
+      const focused = (e.target as HTMLElement).closest<HTMLElement>('[data-item]')
+      const anchor = focused ?? document.querySelector(`[data-item="${CSS.escape(targets.at(-1) ?? '')}"]`) ?? document.querySelector('.timeline')!
+      openMenu(anchor.getBoundingClientRect(), focused?.dataset.item)
+    },
+    // These two only keep their keys. Escape is handled below, and Tab by the browser.
+    escape: () => {},
+    tab: () => {},
+    tabBack: () => {},
+  }
   useEffect(() => {
     function key(e: KeyboardEvent) {
       if (e.key === 'Tab') keyboardFocus.current = true
@@ -720,101 +792,13 @@ export default function App() {
         close()
         return
       }
-      if (modal || busy || typing(e.target)) return
-      const k = e.key.toLowerCase()
-      if (k === 'home' || k === 'end' || (e.metaKey && (k === 'arrowleft' || k === 'arrowright'))) {
-        e.preventDefault()
-        jump(k === 'home' || k === 'arrowleft' ? 0 : p.duration)
-        return
-      }
-      if (e.altKey && (k === 'arrowup' || k === 'arrowdown')) {
-        e.preventDefault()
-        if (e.shiftKey) {
-          if (targets.length) safe(() => editMain(stepItems(p, targets, k === 'arrowup' ? 1 : -1), time, targets) && setIds(targets))
-          return
-        }
-        const target = adjacentMarker(
-          (p.markers ?? []).filter((m) => m <= p.duration),
-          time,
-          k === 'arrowup' ? -1 : 1,
-        )
-        if (target !== undefined) jump(target)
-        return
-      }
-      if (k === 'contextmenu' || (k === 'f10' && e.shiftKey)) {
-        const target = e.target as HTMLElement
-        if (target.closest('.flag')) return
-        e.preventDefault()
-        const focused = target.closest<HTMLElement>('[data-item]')
-        const anchor = focused ?? document.querySelector(`[data-item="${CSS.escape(targets.at(-1) ?? '')}"]`) ?? document.querySelector('.timeline')!
-        openMenu(anchor.getBoundingClientRect(), focused?.dataset.item)
-        return
-      }
-      if (e.ctrlKey || e.metaKey) {
-        if (k === 'a' || k === 'g') {
-          e.preventDefault()
-          // The command itself reports a locked item.
-          if (k === 'a') perform(commands.all)
-          else if (e.shiftKey) commands.ungroup.run()
-          else if (some.length > 1) commands.group.run()
-          return
-        }
-        // With Alt the letter itself can differ from the key.
-        if (e.altKey && (e.code === 'KeyC' || e.code === 'KeyV')) {
-          e.preventDefault()
-          perform(e.code === 'KeyC' ? commands.copyAttributes : commands.pasteAttributes)
-          return
-        }
-        if (['x', 'c', 'v', 'd', 's'].includes(k)) {
-          e.preventDefault()
-          if (k === 's') void saveCopy()
-          else if (k === 'x' || k === 'c') copy(k === 'x')
-          else paste(k === 'd')
-          return
-        }
-        if (k === 'z' || (k === 'y' && e.ctrlKey)) {
-          e.preventDefault()
-          history(k === 'z' && !e.shiftKey)
-        } else if (k === 'b') {
-          e.preventDefault()
-          if (e.shiftKey) commands.splitAll.run()
-          else split()
-        }
-        return
-      }
-      if (k === ' ') {
-        if (e.target instanceof HTMLButtonElement && keyboardFocus.current) return
-        e.preventDefault()
-        if (!e.repeat) void play()
-      }
-      if (k === 'arrowleft' || k === 'arrowright') {
-        e.preventDefault()
-        const d = k === 'arrowleft' ? -1 : 1
-        if (e.shiftKey) next(d)
-        else jump(time + (d * (e.altKey ? (p.frameStep ?? 5) : 1)) / fps)
-      }
-      if (!e.repeat && !e.altKey) {
-        if (k === 'j') reverse()
-        if (k === 'k') stop()
-        if (k === 'p') {
-          stop()
-          void play()
-        }
-      }
-      if (!e.altKey && (e.code === 'Comma' || e.code === 'Period')) nudge(e, e.code === 'Comma' ? -1 : 1)
-      if (k === 'm' && !e.repeat) {
-        if (e.shiftKey || !p.song) marker()
-        else beat()
-      }
-      if (k === '[' || k === 'q') trim('start', k === 'q')
-      if (k === ']' || k === 'w') trim('end', k === 'w')
-      if (k === 'a') setBlade(false)
-      if (k === 'c') setBlade(true)
-      if (k === 's' && !e.repeat) setHovering(hovering === 'on' ? 'off' : 'on')
-      if (k === 'b') split()
-      if (k === 'l' && !e.repeat) perform(commands.lock)
-      if (k === 'v' && !e.repeat && some.length) commands.disable.run()
-      if (k === 'delete' || k === 'backspace') remove()
+      if (modal || busy || typing(e.target) || e.key === 'Tab') return
+      const id = commandAt(e, currentShortcuts())
+      if (!id || (id === 'itemMenu' && (e.target as HTMLElement).closest('.flag'))) return
+      // Space and Enter press the button that has the focus.
+      if (e.target instanceof HTMLButtonElement && keyboardFocus.current && [' ', 'Enter'].includes(e.key) && !e.ctrlKey && !e.metaKey && !e.altKey) return
+      e.preventDefault()
+      if (!e.repeat || !shortcuts.find((command) => command.id === id)!.once) actions[id](e)
     }
     window.addEventListener('keydown', key)
     return () => window.removeEventListener('keydown', key)
@@ -903,13 +887,22 @@ export default function App() {
           <FolderOpen size={16} />
           Projects
         </button>
-        <button title="Undo (Ctrl+Z)" disabled={!past.current.length} onClick={() => history(true)}>
+        <button title={hint('Undo', 'undo')} disabled={!past.current.length} onClick={() => history(true)}>
           <Undo2 />
         </button>
-        <button title="Redo (Ctrl+Y or Ctrl+Shift+Z)" disabled={!future.current.length} onClick={() => history(false)}>
+        <button title={`Redo (${allKeysOf('redo')})`} disabled={!future.current.length} onClick={() => history(false)}>
           <Redo2 />
         </button>
         <i className="divider" />
+        <button
+          title="Settings"
+          onClick={() => {
+            stop()
+            open('settings')
+          }}
+        >
+          <Gear />
+        </button>
         <button
           title="Keyboard shortcuts and help"
           className="help"
@@ -1036,18 +1029,18 @@ export default function App() {
               {frameCode(time)} <span>/ {frameCode(p.duration)}</span>
             </div>
             <div className="transport-buttons">
-              <button title="Previous cut (Shift+Left)" onClick={() => next(-1)}>
+              <button title={hint('Previous cut', 'previousCut')} onClick={() => next(-1)}>
                 <SkipBack size={15} fill="currentColor" />
               </button>
               <button
                 className="play"
-                title={playing ? 'Pause (Space)' : 'Play (Space)'}
+                title={hint(playing ? 'Pause' : 'Play', 'play')}
                 disabled={!p.duration}
                 onClick={() => void play()}
               >
                 {playing ? <Pause size={17} fill="currentColor" /> : <Play size={17} fill="currentColor" />}
               </button>
-              <button title="Next cut (Shift+Right)" onClick={() => next(1)}>
+              <button title={hint('Next cut', 'nextCut')} onClick={() => next(1)}>
                 <SkipForward size={15} fill="currentColor" />
               </button>
             </div>
@@ -1169,9 +1162,8 @@ export default function App() {
         </span>
         <span>{p.ratio}</span>
         <div className="grow" />
-        <span>Space · Play</span>
-        <span>Shift+M · Marker</span>
-        <span>B · Split</span>
+        {([['play', 'Play'], ['marker', 'Marker'], ['split', 'Split']] as const).map(([id, name]) =>
+          keyOf(id) && <span key={id}>{keyOf(id)} · {name}</span>)}
         <button
           onClick={() => {
             stop()
@@ -1192,11 +1184,11 @@ export default function App() {
             className="modal"
             role="dialog"
             aria-modal="true"
-            aria-label={modal === 'export' ? 'Export video' : modal === 'files' ? 'Projects' : 'Editor help'}
+            aria-label={{ export: 'Export video', files: 'Projects', help: 'Editor help', settings: 'Settings' }[modal]}
           >
             <header>
               <h2>
-                {modal === 'export' ? 'Export video' : modal === 'files' ? 'Projects' : 'Editing in MattCut'}
+                {{ export: 'Export video', files: 'Projects', help: 'Editing in MattCut', settings: 'Settings' }[modal]}
               </h2>
               <button title="Close" onClick={close}>
                 <X />
@@ -1340,6 +1332,7 @@ export default function App() {
                 )}
               </>
             )}
+            {modal === 'settings' && <Settings />}
             {modal === 'help' && (
               <>
                 {!isDesktop && (
@@ -1394,42 +1387,13 @@ export default function App() {
                 </p>
                 <div className="keys">
                   {[
-                    ['Space', 'Play or pause'],
-                    ['J / K / P', 'Reverse silently, pause, play'],
-                    ['Home / End', 'Start or end of timeline'],
-                    ['⌥ or Alt + ← / →', 'Jump ' + (p.frameStep ?? 5) + ' frames'],
-                    ['⌥ or Alt + ↑ / ↓', 'Previous or next marker'],
-                    ['[ / ]', 'Trim start / end to playhead'],
-                    ['Q / W', 'Ripple trim start / end'],
-                    ['Shift + M', 'Add or remove marker'],
-                    ['Ctrl / ⌘ + C, X, V, D', 'Copy, cut, paste, duplicate'],
-                    ['Ctrl / ⌘ + ⌥ or Alt + C, V', 'Copy, paste attributes'],
-                    ['Ctrl / ⌘ + A', 'Select all'],
-                    ['Ctrl / ⌘ + Click', 'Add an item or take it out'],
-                    ['Shift + Click', 'Select everything between two items'],
-                    ['Ctrl / ⌘ + G', 'Group'],
-                    ['Ctrl / ⌘ + Shift + G', 'Ungroup'],
-                    ['Menu key or Shift + F10', 'Open the item menu'],
-                    ['Delete', 'Delete the selection'],
-                    ['Ctrl / ⌘ + S', 'Save portable project'],
-                    ['M', 'Add or remove a beat'],
-                    ['B', 'Split at the playhead'],
-                    ['Ctrl / ⌘ + Shift + B', 'Split all tracks'],
-                    ['A / C', 'Select tool, blade'],
-                    ['L', 'Lock or unlock'],
-                    ['V', 'Disable or enable'],
-                    [', / .', 'Move the selection by one frame'],
-                    ['Shift + , / .', 'Move the selection by ' + (p.frameStep ?? 5) + ' frames'],
-                    ['⌥ or Alt + Shift + ↑ / ↓', 'Move the selection to the next track'],
-                    ['S', 'Preview under pointer'],
-                    ['Ctrl / ⌘ + Wheel', 'Zoom the timeline'],
-                    ['Shift + Wheel', 'Scroll in time'],
-                    ['←  →', 'Step one frame'],
-                    ['Shift + ←  →', 'Previous or next cut'],
-                    ['Ctrl / ⌘ + Z', 'Undo'],
-                    ['Ctrl + Y or Ctrl / ⌘ + Shift + Z', 'Redo'],
-                  ].map(([key, label]) => (
-                    <div key={key}>
+                    ...shortcuts.map(({ id, label }) => [allKeysOf(id), label]),
+                    [clickKey + '+Click', 'Add an item or take it out'],
+                    ['Shift+Click', 'Select everything between two items'],
+                    [clickKey + '+Wheel', 'Zoom the timeline'],
+                    ['Shift+Wheel', 'Scroll in time'],
+                  ].filter(([key]) => key).map(([key, label]) => (
+                    <div key={label}>
                       {label}
                       <kbd>{key}</kbd>
                     </div>

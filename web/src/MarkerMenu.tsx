@@ -11,6 +11,7 @@ import { createPortal } from 'react-dom'
 import { Bookmark, ChevronLeft, ChevronRight } from 'lucide-react'
 import { adjacentMarker, defaultMarkerColor, markerNear, markerPalette } from './markers'
 import { besideAnchor } from './popover'
+import { hint, keyOf } from './shortcuts'
 import { seconds, type Project } from './project'
 import './markers.css'
 
@@ -84,7 +85,7 @@ export function MarkerMenu({ p, time, times, edit, jump, report, ref }: Props) {
         type="button"
         popoverTarget={menuId}
         aria-label="Timeline markers"
-        title="Timeline markers (Shift+M to toggle at playhead)"
+        title={'Timeline markers' + (keyOf('marker') ? ` (${keyOf('marker')} to toggle at playhead)` : '')}
         onClick={start}
         disabled={!p.duration}
       >
@@ -105,7 +106,7 @@ export function MarkerMenu({ p, time, times, edit, jump, report, ref }: Props) {
             <button
               type="button"
               disabled={previous === undefined}
-              title="Previous marker (Alt+Up)"
+              title={hint('Previous marker', 'previousMarker')}
               onClick={() => navigate(previous)}
             >
               <ChevronLeft size={15} /> Previous
@@ -113,7 +114,7 @@ export function MarkerMenu({ p, time, times, edit, jump, report, ref }: Props) {
             <button
               type="button"
               disabled={next === undefined}
-              title="Next marker (Alt+Down)"
+              title={hint('Next marker', 'nextMarker')}
               onClick={() => navigate(next)}
             >
               Next <ChevronRight size={15} />

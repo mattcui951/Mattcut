@@ -161,7 +161,7 @@ test('[KEY-24][KEY-29] Ctrl+Y and Ctrl+Shift+Z each redo exactly one step, and a
     await s.expectDraft(shots, ++expected, key)
   }
   await page.getByTitle('Keyboard shortcuts and help').click()
-  await expect(s.dialog('Editor help')).toContainText('RedoCtrl + Y or Ctrl / ⌘ + Shift + Z')
+  await expect(s.dialog('Editor help')).toContainText('RedoCtrl+Y or Ctrl+Shift+Z')
   await page.keyboard.press('Escape')
   await page.keyboard.press('Control+z')
   await s.expectDraft(shots, 4)

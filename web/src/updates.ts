@@ -1,7 +1,9 @@
+import { isDesktop } from './popover'
+
 // Each page keeps its current code and open project. A newer worker can stage
 // the next session in the background without interrupting playback or export.
 export const updateInterval = 30 * 60 * 1000
-export const isDesktop = location.protocol === 'mattcut:'
+export { isDesktop }
 export const privateSite = !!document.querySelector('meta[name="mattcut-access"][content="private"]')
 export const releasePage = 'https://github.com/mattcui951/Mattcut/releases/latest'
 

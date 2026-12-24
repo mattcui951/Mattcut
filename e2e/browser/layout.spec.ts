@@ -38,6 +38,7 @@ const states: Record<string, (s: Studio) => Promise<unknown>> = {
   'Beat Cut': async (s) => { await s.tool('Beat Cut'); await s.click(/Shot length/) },
   'Projects dialog': (s) => s.click('Projects'),
   'Help dialog': (s) => s.page.getByTitle('Keyboard shortcuts and help').click(),
+  'Settings dialog': (s) => s.click('Settings'),
   'Export dialog': (s) => s.click('Export'),
   'Record media dialog': (s) => s.click('Record media'),
   'Auto captions dialog': async (s) => { await s.tool('Text'); await s.click('Auto captions') },

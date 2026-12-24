@@ -1,0 +1,71 @@
+.settings section + section {
+  margin-top: 20px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+}
+.settings section:first-child {
+  margin-top: 18px;
+}
+.settings h4 {
+  margin: 16px 0 4px;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 550;
+}
+.settings input[type='search'] {
+  width: 100%;
+  margin-top: 10px;
+  font-size: 12px;
+}
+.shortcut-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.shortcut-list li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px 8px;
+  padding: 6px 0;
+  border-top: 1px solid var(--line);
+  font-size: 12px;
+}
+.shortcut-list li > span {
+  flex: 1 1 110px;
+}
+.shortcut-list li > div {
+  display: flex;
+  justify-content: flex-end;
+  margin-left: auto;
+  gap: 5px;
+}
+.shortcut-list kbd {
+  padding: 2px 6px;
+  border-radius: 4px;
+  font: 11px var(--mono);
+  background: #3a3f48;
+}
+.shortcut-list em {
+  color: var(--accent);
+  font-style: normal;
+}
+.shortcut-list button,
+.settings .ask button {
+  min-height: 26px;
+  padding: 0 9px;
+  font-size: 11.5px;
+}
+.modal .shortcut-list p,
+.modal .settings .ask {
+  display: flex;
+  flex: 1 0 100%;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  color: var(--white);
+}
+.modal .settings .ask {
+  margin-top: 14px;
+}
