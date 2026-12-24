@@ -59,6 +59,7 @@ const groups = {
     { id: 'group', label: 'Group', keys: ['ctrl+g'] },
     { id: 'ungroup', label: 'Ungroup', keys: ['ctrl+shift+g'] },
     { id: 'makeCompound', label: 'Make compound clip', keys: ['alt+g'], once: true },
+    { id: 'makeMulticam', label: 'Make multicamera clip', keys: [], once: true },
     { id: 'openCompound', label: 'Open compound clip', keys: ['enter'], once: true },
     { id: 'breakApart', label: 'Break apart compound clip', keys: ['alt+shift+g'], once: true },
     { id: 'nudgeBack', label: 'Move back one frame', keys: [','] },

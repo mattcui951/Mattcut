@@ -1,5 +1,5 @@
 import type { AudioItem } from './audio'
-import { followMain, patchShot, shortestShot, timed, withEnds, withoutFade } from './editing'
+import { arrange, followMain, patchShot, shortestShot, timed, withEnds, withoutFade } from './editing'
 import { exportDimensions, type Clip, type Segment, type Track } from './model'
 import { blank, clamp, uid, type Media, type Project, type Sequence, type SequenceInfo, type TimelineData } from './project'
 import { speedOf } from './render-composition'
@@ -194,6 +194,10 @@ export function followCompound(previous: Project, next: Project): { project: Pro
   return { project, removed }
 }
 
+/** The settings that a new compound timeline takes over. */
+const like = ({ ratio, resolution, fps, frameStep, stillSeconds, transition, magnet }: Project): Project =>
+  ({ ...blank(), ratio, resolution, fps, frameStep, stillSeconds, transition, magnet })
+
 /** Puts the selected items into a compound clip that takes their place. */
 export function makeCompound(p: Project, ids: string[]): { project: Project; id: string } {
   const wanted = new Set(ids), items = allItems(p).filter(({ id }) => wanted.has(id))
@@ -211,9 +215,8 @@ export function makeCompound(p: Project, ids: string[]): { project: Project; id:
   const { transition, transitionDuration } = shots[0] ?? {}
   if (segments[0]) segments[0] = { ...segments[0], transition: undefined, transitionDuration: undefined }
   const holding = new Set(items.map(({ track }) => track ?? 'main'))
-  const { ratio, resolution, fps, frameStep, stillSeconds } = p
   const timeline = timelineData(timed({
-    ...blank(), ratio, resolution, fps, frameStep, stillSeconds, transition: p.transition,
+    ...like(p),
     magnet: p.magnet && segments.every((shot, i) => Math.abs(shot.start - (segments[i - 1]?.end ?? 0)) < tolerance),
     tracks: [...(holding.has('main') ? [] : [mainTrack()]), ...p.tracks.filter(({ id }) => holding.has(id))],
     segments, overlays: inside(p.overlays), texts: inside(p.texts), audio: inside(p.audio),
@@ -351,4 +354,68 @@ export function breakApart(p: Project, shotId: string): { project: Project; ids:
       ...(set(shot.visual) || shot.visualKeyframes?.length || set(shot.mix) ? ["The compound clip's own look and sound settings were removed."] : []),
     ],
   }
+}
+
+export const angleLimit = 9
+const videos = (p: Project, items: AnyItem[]) => items.filter((item): item is Segment => isShot(item) && p.clips.some(({ id, kind }) => id === item.clipId && kind === 'video'))
+export const canMulticam = (p: Project, items: AnyItem[]) => videos(p, items).length > 1
+/** The angles of a new multicamera clip: by their start, then from the main track up. */
+export function anglesOf(p: Project, items: AnyItem[]): Segment[] {
+  const shots = videos(p, items), order = p.tracks.map(({ id }) => id), wanted = new Set(items), out = <T extends AnyItem>(list: T[] | undefined) => list?.filter((item) => !wanted.has(item))
+  if (shots.length < items.length) throw Error('Select only videos for a multicamera clip.')
+  if (shots.length > angleLimit) throw Error(`A multicamera clip can have up to ${angleLimit} angles.`)
+  if (shots.some((shot) => speedOf(shot) !== 1)) throw Error('Set the speed of these items to 1x before syncing.')
+  protect(p, { ...p, segments: out(p.segments)!, overlays: out(p.overlays) })
+  const row = ({ track }: Segment) => (track ? order.indexOf(track) + 1 : 0)
+  return shots.sort((a, b) => a.start - b.start || row(a) - row(b))
+}
+const placing = ['x', 'y', 'scale', 'scaleX', 'scaleY', 'rotation'] as const
+/** The whole frame for an angle. Fit, crop, color and opacity stay. */
+function filled({ visual, visualKeyframes, ...shot }: Segment): Segment {
+  const look = { ...visual }
+  for (const key of placing) delete look[key]
+  const keys = visualKeyframes?.flatMap(({ time, opacity }) => (opacity === undefined ? [] : [{ time, opacity }]))
+  return { ...shot, ...(Object.keys(look).length && { visual: look }), ...(keys?.length && { visualKeyframes: keys }) }
+}
+/** Puts several cameras into one multicamera clip. `lags` say where their files begin in the file of the first one. */
+export function makeMulticam(p: Project, angles: Segment[], sound: string, lags: Map<string, number>): { project: Project; id: string } {
+  const [reference] = angles, wanted = new Set(angles.map(({ id }) => id))
+  const starts = angles.map(({ id, start, offset }) => (lags.has(id) ? reference.start - reference.offset + lags.get(id)! + offset : start))
+  const zero = Math.min(...starts)
+  const tracks = angles.map(() => newTrack('overlay'))
+  const overlays = angles.map((angle, i): Segment => {
+    const { transition: _, transitionDuration: __, group: ___, ...shot } = filled(angle), start = starts[i] - zero
+    return { ...shot, track: tracks[i].id, start, end: start + angle.end - angle.start, ...(shot.mix?.mute && { mix: { ...shot.mix, mute: false } }) }
+  })
+  const timeline = timelineData(timed({ ...like(p), tracks: [mainTrack(), ...tracks], overlays }))
+  const name = freeName(new Set(timelines(p).map((one) => one.name)), 'Multicam')
+  const sequence: Sequence = { id: uid(), name, playhead: 0, compound: true, multicam: { sound: tracks[angles.findIndex(({ id }) => id === sound)].id }, timeline }
+  const clip = compoundClip(uid(), sequence)
+
+  const first = p.segments.find(({ id }) => wanted.has(id)), { start } = first ?? reference
+  // Linked items stay with a shot that keeps its id. A template would fill its own shots again.
+  const id = first && !first.id.startsWith('template:') ? first.id : uid()
+  const made: Segment = {
+    id, clipId: clip.id, start, end: start + timeline.duration, offset: 0, locked: false, angle: tracks[0].id,
+    ...(first?.transition && { transition: first.transition }), ...(first?.transitionDuration !== undefined && { transitionDuration: first.transitionDuration }),
+  }
+  const others = p.segments.filter((shot) => !wanted.has(shot.id)), above = p.overlays?.filter((shot) => !wanted.has(shot.id))
+  const next: Project = { ...p, clips: [...p.clips, clip], otherSequences: [...(p.otherSequences ?? []), sequence], overlays: above }
+  const raise = (track: string | undefined, list = next.tracks) => {
+    const { transition: _, transitionDuration: __, ...shot } = made
+    return timed({ ...next, tracks: list, segments: others, overlays: [...(above ?? []), { ...shot, track }] })
+  }
+  let project: Project
+  if (!first) project = raise(reference.track)
+  else if (p.magnet || !others.some((shot) => meets(shot, made))) {
+    const before = p.segments.indexOf(first)
+    project = arrange(next, others.toSpliced(before, 0, made))
+  } else {
+    // As with a paste, a clip without room on the main track goes above it.
+    const room = p.tracks.find(({ id, kind, locked }) => kind === 'overlay' && !locked && !above?.some((shot) => shot.track === id && meets(shot, made)))
+    const track = room ?? newTrack('overlay')
+    project = raise(track.id, room ? p.tracks : p.tracks.toSpliced(p.tracks.findIndex(({ kind }) => kind === 'main') + 1, 0, track))
+  }
+  checkDepth(project)
+  return { project, id }
 }

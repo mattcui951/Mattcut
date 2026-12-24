@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { duplicateItems, copyItems, pasteItems } from '../src/clipboard'
-import { breakApart, checkDepth, followCompound, footage, leaveCompound, makeCompound, openCompound, opened, outside, shownClips, thumbOf } from '../src/compounds'
+import { anglesOf, breakApart, checkDepth, followCompound, footage, leaveCompound, makeCompound, makeMulticam, openCompound, opened, outside, shownClips, thumbOf } from '../src/compounds'
 import { patchShot, timed, withEnds } from '../src/editing'
 import { moveCut, splitItem, trimEdge, trimTo } from '../src/items'
 import type { Clip, Segment, Track } from '../src/model'
@@ -457,4 +457,40 @@ test('opening and leaving a compound keep the place under the playhead', () => {
   // Outside of the shot the playhead stays where it was.
   assert.equal(currentSequence(leaveCompound(a, 1).project).playhead, 8.25)
   assert.equal(thumbOf({ ...p, clips: p.clips.map((clip) => (clip.kind === 'compound' ? clip : { ...clip, thumb: clip.id })) }, { clipId: 'A' }), 'video')
+})
+
+test('several cameras become one multicamera clip in the place of the first', () => {
+  const p = timed({
+    ...blank(), clips: [media('one', 'video', 30), media('two', 'video', 30), media('photo', 'image', 5)],
+    tracks: [track('main', 'main'), track('o1', 'overlay'), track('o2', 'overlay'), track('t1', 'title')],
+    segments: [shot('p1', 'photo', 0, 2), shot('a', 'one', 2, 12, { offset: 3, transition: 'dip', visual: { x: 0.2, scale: 2, fit: 'fill', cropLeft: 0.1, saturation: 0.5 }, visualKeyframes: [{ time: 0, x: 0.1 }, { time: 1, x: 0.3, opacity: 0.5 }] }), shot('b', 'two', 12, 15), shot('p2', 'photo', 15, 17)],
+    overlays: [shot('c', 'two', 2, 10, { track: 'o2', mix: { mute: true, volume: 0.5 } }), shot('d', 'one', 2, 6, { track: 'o1', group: 'g' })],
+  })
+  const angles = anglesOf(p, [...p.overlays!, p.segments[2], p.segments[1]])
+  assert.deepEqual(angles.map(({ id }) => id), ['a', 'd', 'c', 'b'])
+  const { project, id } = makeMulticam(p, angles, 'c', new Map([['c', 1.5], ['d', -4]]))
+  const inner = project.otherSequences![0], made = project.segments[1]
+  // The file of a begins at -1 s, so that of c at 0.5 s and that of d at -5 s, which is the start.
+  assert.deepEqual(inner.timeline.overlays!.map(({ start, end, offset }) => [start, end, offset]), [[7, 17, 3], [0, 4, 0], [5.5, 13.5, 0], [17, 20, 0]])
+  assert.deepEqual([inner.name, inner.compound, inner.multicam!.sound, inner.timeline.segments], ['Multicam 1', true, inner.timeline.tracks[3].id, []])
+  assert.deepEqual([inner.timeline.overlays![0].visual, inner.timeline.overlays![0].visualKeyframes, inner.timeline.overlays![2].mix], [{ fit: 'fill', cropLeft: 0.1, saturation: 0.5 }, [{ time: 1, opacity: 0.5 }], { mute: false, volume: 0.5 }])
+  assert.deepEqual([id, made.angle, made.transition, project.overlays], ['a', inner.timeline.tracks[1].id, 'dip', []])
+  assert.deepEqual(spans(project.segments), [['p1', 0, 2], ['a', 2, 22], ['p2', 22, 24]])
+  // Without the magnet a clip that has no room goes above the main track.
+  const free = makeMulticam({ ...p, magnet: false }, angles, 'a', new Map([['d', -4]])).project
+  assert.deepEqual([spans(free.segments), spans(free.overlays), free.overlays![0].track], [[['p1', 0, 2], ['p2', 15, 17]], [['a', 2, 22]], 'o1'])
+  // On overlay tracks it starts where the earliest one was.
+  const above = settle(p, makeMulticam(p, anglesOf(p, p.overlays!), 'd', new Map()).project)
+  assert.deepEqual([above.overlays!.map(({ start, end, track }) => [start, end, track]), above.segments], [[[2, 10, 'o1']], p.segments])
+})
+
+test('what cannot become a multicamera clip says why', () => {
+  const p = example({ overlays: [shot('o', 'video', 0, 1, { track: 'o1' }), shot('fast', 'video', 2, 3, { track: 'o1', speed: 2 })], segments: [shot('v', 'video', 0, 2), shot('locked', 'video', 2, 3, { locked: true }), shot('a', 'A', 3, 5)] })
+  const [v, locked, a] = p.segments, [o, fast] = p.overlays!
+  assert.throws(() => anglesOf(p, [v, o, a]), /^Error: Select only videos for a multicamera clip\.$/)
+  assert.throws(() => anglesOf(p, [v, o, ...p.texts!]), /Select only videos/)
+  assert.throws(() => anglesOf(p, [v, fast]), /Set the speed of these items to 1x before syncing/)
+  assert.throws(() => anglesOf(p, [v, locked]), /Unlock this item first/)
+  const many = Array.from({ length: 10 }, (_, i) => shot('m' + i, 'video', i, i + 1))
+  assert.throws(() => anglesOf({ ...p, segments: many }, many), /^Error: A multicamera clip can have up to 9 angles\.$/)
 })

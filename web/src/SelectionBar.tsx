@@ -1,8 +1,8 @@
-import { AudioLines, ClipboardCopy, ClipboardPaste, Combine, Eye, EyeOff, Group, LockKeyhole, LockKeyholeOpen, Trash2, Copy, Ungroup } from 'lucide-react'
+import { AudioLines, ClipboardCopy, ClipboardPaste, Combine, Eye, EyeOff, Grid2x2, Group, LockKeyhole, LockKeyholeOpen, Trash2, Copy, Ungroup } from 'lucide-react'
 import { tip, type Command } from './ItemMenu'
 
 const icons: Record<string, typeof Copy> = {
-  Group, Ungroup, 'Make compound clip': Combine, Disable: EyeOff, Enable: Eye, Lock: LockKeyhole, Unlock: LockKeyholeOpen, Duplicate: Copy, Delete: Trash2,
+  Group, Ungroup, 'Make compound clip': Combine, 'Make multicamera clip': Grid2x2, Disable: EyeOff, Enable: Eye, Lock: LockKeyhole, Unlock: LockKeyholeOpen, Duplicate: Copy, Delete: Trash2,
   'Copy attributes': ClipboardCopy, 'Paste attributes': ClipboardPaste, 'Sync by sound': AudioLines,
 }
 

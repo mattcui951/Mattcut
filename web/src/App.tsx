@@ -34,13 +34,14 @@ import { LinkedMedia } from './LinkedMedia'
 import { Capture } from './Capture'
 import { useDraftFolder } from './DraftFolder'
 import { followMain, timed, assertEditable, patchShot, stepLayer } from './editing'
-import { breakApart, followCompound, footage, isCompound, leaveCompound, makeCompound, openCompound, opened, openToDo } from './compounds'
+import { anglesOf, breakApart, canMulticam, followCompound, footage, isCompound, leaveCompound, makeCompound, makeMulticam, openCompound, opened, openToDo } from './compounds'
 import { copyItems, duplicateItems, pasteAttributes, pasteItems, sharedGroups, type AttributeGroup, type Copied } from './clipboard'
 import { AttributesDialog } from './AttributesDialog'
 import { ScenesDialog } from './ScenesDialog'
 import { splitAtScenes } from './scenes'
 import { placeSynced, sounding, syncing, type Sounding } from './sync'
 import { SyncDialog } from './SyncDialog'
+import { MulticamDialog } from './MulticamDialog'
 import { downloadBlob, newerVersion, packageProject, unpackProject } from './portable'
 import { Timeline } from './Timeline'
 import { adjacentMarker, markerNear } from './markers'
@@ -653,6 +654,7 @@ export default function App() {
   /** One selected video on any track, else the main shot under the playhead. */
   const sceneShot = chosen.length === 1 && primary && isShot(primary) && clipOf(primary)?.kind === 'video' ? primary : videoUnder(p, undefined, time)
   const [compared, compare] = useState<Sounding[]>()
+  const [angles, setAngles] = useState<Segment[]>()
   function placeCompared(lags: Map<string, number>) {
     const [reference, ...others] = compared!, name = (item: Sounding) => (isShot(item) ? clipOf(item).name : item.name)
     const { project, outside } = placeSynced(p, reference, lags)
@@ -728,6 +730,14 @@ export default function App() {
         if (!edit(project)) return
         setIds([id])
         setTool('Clip')
+      }),
+    },
+    makeMulticam: {
+      label: 'Make multicamera clip', keys: keyOf('makeMulticam'), off: !canMulticam(p, some),
+      run: () => safe(() => {
+        const list = anglesOf(p, some)
+        stop()
+        setAngles(list)
       }),
     },
     openCompound: { label: 'Open compound clip', keys: keyOf('openCompound'), off: !single, run: () => openShot(single!) },
@@ -897,6 +907,7 @@ export default function App() {
     group: () => some.length > 1 && commands.group.run(),
     ungroup: () => commands.ungroup.run(),
     makeCompound: () => perform(commands.makeCompound),
+    makeMulticam: () => perform(commands.makeMulticam),
     openCompound: () => perform(commands.openCompound),
     breakApart: () => perform(commands.breakApart),
     nudgeBack: (e) => nudge(e, -1),
@@ -1134,7 +1145,7 @@ export default function App() {
           <SelectionBar
             count={chosen.length}
             commands={[
-              commands.group, commands.ungroup, commands.makeCompound, commands.disable, commands.lock, commands.duplicate, commands.remove,
+              commands.group, commands.ungroup, commands.makeCompound, commands.makeMulticam, commands.disable, commands.lock, commands.duplicate, commands.remove,
               commands.copyAttributes, commands.pasteAttributes, commands.sync,
             ]}
           />
@@ -1327,7 +1338,7 @@ export default function App() {
             groups={[
               [commands.split, commands.splitAll, commands.freeze, commands.scenes, commands.sync],
               [commands.cut, commands.copy, commands.paste, commands.duplicate, commands.copyAttributes, commands.pasteAttributes],
-              [commands.group, commands.ungroup, commands.makeCompound, commands.openCompound, commands.breakApart, commands.disable, commands.lock],
+              [commands.group, commands.ungroup, commands.makeCompound, commands.makeMulticam, commands.openCompound, commands.breakApart, commands.disable, commands.lock],
               [commands.all, commands.before, commands.after],
               [commands.hide, commands.mute, commands.lockTrack],
               [commands.remove],
@@ -1345,6 +1356,19 @@ export default function App() {
       )}
       {problems.length > 0 && <ImportProblems problems={problems} close={() => setProblems([])} />}
       {compared && <SyncDialog items={compared} clips={p.clips} done={placeCompared} close={() => compare(undefined)} />}
+      {angles && (
+        <MulticamDialog
+          angles={angles}
+          clips={p.clips}
+          done={(sound, lags) => safe(() => {
+            const { project, id } = makeMulticam(p, angles, sound, lags)
+            if (!editMain(project, time, [...angles.map(({ id }) => id), id])) return
+            setIds([id])
+            setTool('Clip')
+          })}
+          close={() => setAngles(undefined)}
+        />
+      )}
       {offered && attributes && (
         <AttributesDialog
           groups={offered}
