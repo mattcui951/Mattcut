@@ -1,7 +1,28 @@
+/* Scrolls by itself, without scroll bars. Inside, 100cqw and 100cqh are the size of this area. */
+.preview-area {
+  position: absolute;
+  inset: 0;
+  container-type: size;
+  overflow: hidden;
+  touch-action: none;
+}
+.preview-area:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+/* The part that can be scrolled to: the picture, or the area where that is larger. */
+.preview-stage {
+  display: grid;
+  place-items: center;
+  width: max-content;
+  min-width: 100%;
+  min-height: 100%;
+  overflow: clip;
+}
 .frame {
   position: relative;
-  min-height: 0;
-  min-width: 0;
+  width: calc(var(--zoom) * min(100cqw, var(--ratio) * 100cqh));
+  aspect-ratio: var(--ratio);
 }
 .preview .frame canvas {
   width: 100%;

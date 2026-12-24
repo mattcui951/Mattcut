@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react'
 import { isDesktop, privateSite, releasePage, signOut, subscribeUpdates, updateReady } from './updates'
 import {
   ArrowUpRight,
@@ -71,6 +71,7 @@ import { frameRates, jumpLimits, newProject, ratios, stillLimits } from './new-p
 import { LayoutMenu, useLayout } from './LayoutMenu'
 import { isMac } from './popover'
 import { usePlayer } from './player'
+import { usePreviewZoom, zoomChoices, zoomLabel } from './preview-zoom'
 import { useStoredChoice } from './choice'
 import { ItemMenu, type Command, type ItemMenuHandle } from './ItemMenu'
 import {
@@ -130,6 +131,7 @@ export default function App() {
   const [quality, setQuality] = useStoredChoice<PreviewQuality>('mattcut-preview-quality', previewQualities, 'auto')
   const { canvas, play, reverse, stop, seek, peek, time, playing, mute, toggleMute, problem } = usePlayer(p, quality, error)
   const items = useMemo(() => new Map(allItems(p).map((item) => [item.id, item])), [p.segments, p.overlays, p.texts, p.audio])
+  const view = usePreviewZoom(p.id)
   const chosen = useMemo(() => ids.filter((id) => items.has(id)), [ids, items])
   const primary = items.get(chosen.at(-1) ?? '')
   // With nothing else selected the shot under the playhead is the one to edit.
@@ -775,6 +777,9 @@ export default function App() {
     trackDown: () => toTrack(-1),
     select: () => setBlade(false),
     blade: () => setBlade(true),
+    zoomIn: () => view.zoomBy(1),
+    zoomOut: () => view.zoomBy(-1),
+    zoomFit: () => view.zoomTo(1),
     hover: () => setHovering(hovering === 'on' ? 'off' : 'on'),
     beat: () => (p.song ? beat() : marker()),
     marker,
@@ -808,6 +813,11 @@ export default function App() {
     window.addEventListener('keydown', key)
     return () => window.removeEventListener('keydown', key)
   })
+  const zoomKeys = [
+    ['in', keyOf('zoomIn')],
+    ['out', keyOf('zoomOut')],
+    ['fit', keyOf('zoomFit')],
+  ].flatMap(([name, key]) => (key ? `${name} ${key}` : []))
   const [rw, rh] = p.ratio.split(':').map(Number)
   const { width, height } = previewDimensions(p.ratio, p.resolution ?? 720, quality)
   const frameCode = (t: number) => {
@@ -842,6 +852,20 @@ export default function App() {
           ))}
         </select>
         <select
+          aria-label="Preview zoom"
+          title={'Preview zoom' + (zoomKeys.length ? ` (${zoomKeys.join(', ')})` : '')}
+          value={view.zoom}
+          disabled={view.full}
+          onChange={(e) => view.zoomTo(Number(e.target.value))}
+        >
+          {!zoomChoices.includes(view.zoom) && <option value={view.zoom}>{zoomLabel(view.zoom)}</option>}
+          {[1, ...zoomChoices.filter((one) => one !== 1)].map((one) => (
+            <option key={one} value={one}>
+              {zoomLabel(one)}
+            </option>
+          ))}
+        </select>
+        <select
           aria-label="Canvas aspect ratio"
           value={p.ratio}
           onChange={(e) => edit({ ...p, ratio: e.target.value as Project['ratio'] })}
@@ -853,28 +877,37 @@ export default function App() {
       </header>
       <div className="preview">
         <div
-          className="frame"
-          style={{ width: 'min(100cqw, ' + (100 * rw) / rh + 'cqh)', aspectRatio: rw + '/' + rh }}
+          className="preview-area"
+          ref={view.area}
+          {...view.handlers}
+          {...(view.zoom > 1 && { role: 'region', 'aria-label': 'Enlarged preview', tabIndex: 0 })}
           hidden={!visible || !!problem}
         >
-          <canvas
-            ref={canvas}
-            width={width}
-            height={height}
-            onClick={() => void play()}
-            aria-label="Video preview"
-            style={{ aspectRatio: rw + '/' + rh }}
-            hidden={!visible}
-          />
-          {tool === 'Clip' &&
-            !playing &&
-            selected &&
-            !selected.locked &&
-            (isLayer || !mainLocked(p)) &&
-            time >= selected.start &&
-            time < selected.end && (
-              <Placement segment={selected} time={time} clip={selectedClip} onChange={change} />
-            )}
+          <div className="preview-stage">
+            <div
+              className="frame"
+              style={{ '--zoom': view.zoom, '--ratio': rw / rh } as CSSProperties}
+            >
+              <canvas
+                ref={canvas}
+                width={width}
+                height={height}
+                onClick={() => void play()}
+                aria-label="Video preview"
+                style={{ aspectRatio: rw + '/' + rh }}
+                hidden={!visible}
+              />
+              {tool === 'Clip' &&
+                !playing &&
+                selected &&
+                !selected.locked &&
+                (isLayer || !mainLocked(p)) &&
+                time >= selected.start &&
+                time < selected.end && (
+                  <Placement segment={selected} time={time} clip={selectedClip} onChange={change} />
+                )}
+            </div>
+          </div>
         </div>
         {problem && (
           <p className="preview-problem" role="alert">
@@ -917,7 +950,10 @@ export default function App() {
             title="Full screen"
             onClick={() => {
               if (document.fullscreenElement) void document.exitFullscreen()
-              else void document.querySelector('.viewer')?.requestFullscreen?.().catch(error)
+              else {
+                view.remember()
+                void document.querySelector('.viewer')?.requestFullscreen?.().catch(error)
+              }
             }}
           >
             <Expand />

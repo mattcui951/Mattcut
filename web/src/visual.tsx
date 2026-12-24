@@ -14,6 +14,7 @@ import {
   AlignEndHorizontal,
 } from 'lucide-react'
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react'
+import { flushSync } from 'react-dom'
 import { colorFilterIds, colorFilters, filterCategories, type ColorFilter } from './color'
 import {
   blendModes,
@@ -633,6 +634,7 @@ type Drag = {
   width: number
   height: number
   visual: Required<Visual>
+  moved?: boolean
 }
 
 export function Placement({
@@ -676,7 +678,8 @@ export function Placement({
       )
     }
     measure()
-    const observer = new ResizeObserver(measure)
+    // At once, so that the box is never a frame behind the picture.
+    const observer = new ResizeObserver(() => flushSync(measure))
     observer.observe(node)
     return () => observer.disconnect()
   }, [])
@@ -705,6 +708,9 @@ export function Placement({
     if (!state || event.pointerId !== state.id) return
     const dx = event.clientX - state.mouseX
     const dy = event.clientY - state.mouseY
+    // A second finger that comes down in time zooms instead.
+    if (event.pointerType === 'touch' && !state.moved && Math.hypot(dx, dy) < 4) return
+    state.moved = true
     const initial = state.visual
     if (state.mode === 'move') {
       moveClip(initial.x + dx / state.width, initial.y + dy / state.height)

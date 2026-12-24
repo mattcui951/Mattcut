@@ -28,6 +28,9 @@ const groups = {
     { id: 'nextCut', label: 'Next cut', keys: ['shift+arrowright'] },
     { id: 'previousMarker', label: 'Previous marker', keys: ['alt+arrowup'] },
     { id: 'nextMarker', label: 'Next marker', keys: ['alt+arrowdown'] },
+    { id: 'zoomIn', label: 'Zoom preview in', keys: ['='] },
+    { id: 'zoomOut', label: 'Zoom preview out', keys: ['-'] },
+    { id: 'zoomFit', label: 'Fit preview', keys: ['0'] },
   ],
   Editing: [
     { id: 'undo', label: 'Undo', keys: ['ctrl+z'], fixed: true },

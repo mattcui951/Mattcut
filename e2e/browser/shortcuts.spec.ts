@@ -4,6 +4,7 @@ import { test, expect, type Studio } from '../studio'
 
 /** How to get ready for a command, when the common start is not enough for it. */
 const prepare: Record<string, (s: Studio) => Promise<unknown>> = {
+  zoomFit: (s) => s.page.getByLabel('Preview zoom').selectOption('2'),
   pause: (s) => s.page.getByTitle(/^Play( |$)/).click(),
   select: (s) => s.page.getByRole('button', { name: 'Blade', exact: true }).click(),
   group: (s) => s.item('o-top').click({ modifiers: ['Control'], position: { x: 40, y: 8 } }),
