@@ -125,6 +125,7 @@ function copySources() {
   const h264 = ['-c:v', 'libx264', '-crf', '12', '-c:a', 'aac']
   const sound = (seconds: number) => ['-f', 'lavfi', '-i', `sine=frequency=440:duration=${seconds}:sample_rate=48000`]
   ffmpeg('-f', 'lavfi', '-i', picture(4.2, large), ...sound(4.2), ...h264, ...tags, 'numbers.mp4')
+  ffmpeg('-f', 'lavfi', '-i', picture(8.4, large), ...h264, ...tags, 'numbers long.mp4')
   ffmpeg('-f', 'lavfi', '-i', picture(4.2, large + ",settb=1/9000,setpts='(N+0.35*mod(N,3))/30/TB'"), ...h264, ...tags,
     '-fps_mode', 'passthrough', '-enc_time_base', '1:9000', '-video_track_timescale', '9000', 'numbers uneven.mp4')
   ffmpeg('-display_rotation', '-90', '-i', 'numbers.mp4', '-c', 'copy', 'numbers phone.mp4')

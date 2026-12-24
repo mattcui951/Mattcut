@@ -92,7 +92,7 @@ export class Signer {
       if (!touches(shot, part)) return []
       const before = shots[i - 1]
       // The shot before is seen during the transition.
-      return before && Math.abs(before.end - shot.start) < tolerance && !touches(before, part) ? [before, shot] : [shot]
+      return before && (shot.transition ?? scene.transition) !== 'cut' && Math.abs(before.end - shot.start) < tolerance && !touches(before, part) ? [before, shot] : [shot]
     })
     const flashes = inPart.some(({ transition }) => (transition ?? scene.transition) === 'flash')
     // The nearest beat on each side can reach into the part.

@@ -81,6 +81,8 @@ const groups = {
     { id: 'hover', label: 'Preview under pointer', keys: ['s'], once: true },
     { id: 'beat', label: 'Add or remove a beat', keys: ['m'], once: true },
     { id: 'marker', label: 'Add or remove a marker', keys: ['shift+m'], once: true },
+    { id: 'renderTimeline', label: 'Render the timeline', keys: [], once: true },
+    { id: 'renderSelected', label: 'Render the selected part', keys: [], once: true },
     { id: 'save', label: 'Save the project as a file', keys: ['ctrl+s'] },
   ],
   General: [

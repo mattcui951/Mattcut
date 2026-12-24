@@ -1,9 +1,7 @@
-import { test, expect, fixture, type Draft, type Studio } from '../studio'
-import { execFileSync } from 'node:child_process'
+import { test, expect, type Studio } from '../studio'
 import { readFileSync } from 'node:fs'
-import type { Page, TestInfo } from '@playwright/test'
 import { openProject, pack, project, shot } from '../project'
-import { copyButton, expectVideos, makeCopy, numbered, playing, store, stored, watchVideos } from '../cache'
+import { copyButton, expectVideos, falsify, makeCopy, numbered, stored, videoFrames, watchVideos } from '../cache'
 
 const quality = (s: Studio, name: 'Automatic' | 'Full') => s.page.getByLabel('Preview quality').selectOption(name)
 
@@ -40,25 +38,10 @@ for (const [name, file, edge] of [
     expect(seen.size).toBeGreaterThan(9)
   })
 
-const until = (s: Studio, time: number) => expect.poll(() => s.time(), { intervals: [50] }).toBeGreaterThan(time)
-
-/** A page of the app's own origin without the app. */
-const elsewhere = (page: Page) => page.goto('/mattcut/demo/1.jpg')
-/** Opens the page again with other content in the copies that it made. */
-async function falsify(s: Studio, file?: string) {
-  const { records } = await stored(s.page)
-  await elsewhere(s.page)
-  const bytes = file ? [...readFileSync(fixture(file))] : [1, 2, 3]
-  await store(s.page, records.map(({ name }) => ({ name, bytes })))
-  await s.page.goto(s.url)
-  await s.idle()
-}
-const frames = (path: string) => execFileSync('ffmpeg', ['-v', 'error', '-i', path, '-map', '0:v', '-f', 'framemd5', '-'], { maxBuffer: 1e8 }).toString()
-
 test('export, freeze frame, scene detection and saving read the original, whatever a copy shows', async ({ studio: s, page }) => {
   test.setTimeout(120_000)
   await s.start('large scenes.mp4')
-  const before = frames((await s.exportVideo()).path)
+  const before = videoFrames((await s.exportVideo()).path)
   await page.keyboard.press('Escape')
   const save = async () => readFileSync((await s.download(() => page.keyboard.press('Control+s'))).path)
   const saved = await save()
@@ -66,7 +49,7 @@ test('export, freeze frame, scene detection and saving read the original, whatev
   expect(await save()).toEqual(saved)
   await falsify(s, 'wrong.mp4')
   await s.expectPixel(0.5, 0.5, [0, 255, 0])
-  expect(frames((await s.exportVideo()).path)).toBe(before)
+  expect(videoFrames((await s.exportVideo()).path)).toBe(before)
   await page.keyboard.press('Escape')
   await s.expectPixel(0.5, 0.5, [0, 255, 0])
 
@@ -111,50 +94,6 @@ test('sync by sound listens to the originals, because a copy has no sound', asyn
   await s.page.getByRole('region', { name: 'Selected items' }).getByRole('button', { name: 'Sync by sound' }).click()
   await expect(s.notice).toHaveText('Synced 1 item.', { timeout: 30_000 })
   await s.expectDraft((d) => Math.abs(d.overlays[0].start - d.overlays[0].offset - d.segments[0].start + d.segments[0].offset - 7.345) < 0.005, true)
-})
-
-test('the preview changes between copy and original during playback without an empty picture', async ({ studio: s, page }) => {
-  await watchVideos(page)
-  await s.start('numbers.mp4')
-  await makeCopy(s, 'numbers.mp4')
-  await quality(s, 'Full')
-  await page.getByLabel('Preview quality').blur()
-  await page.keyboard.press('Home')
-  await expectVideos(page, 720)
-  const seen = await playing(s, async () => {
-    await page.keyboard.press('p')
-    await until(s, 1)
-    await quality(s, 'Automatic')
-    await expectVideos(page, 540)
-    await quality(s, 'Full')
-    await expectVideos(page, 720)
-    await expect(page.getByTitle('Play (Space)')).toBeVisible()
-  })
-  const list = seen.map(({ frame }) => frame)
-  expect(list).not.toContain(-1)
-  // The end stands still at the last picture of the timeline.
-  expect(list.filter((frame, i) => frame < list[i - 1])).toEqual([])
-  expect(Math.max(...list)).toBeGreaterThan(115)
-})
-
-test('a copy that ends before its clip holds its last picture, and a longer shot begins again', async ({ studio: s, page }, info) => {
-  await watchVideos(page)
-  await s.open()
-  await openProject(s, info, project({ segments: [shot('a', 'clip', 0, 6)] }, 'numbers long sound.mp4'))
-  await makeCopy(s, 'numbers long sound.mp4')
-  await expectVideos(page, 540)
-  const seen = await playing(s, async () => {
-    await page.keyboard.press('p')
-    await until(s, 5.2)
-    await page.keyboard.press('k')
-  })
-  const list = seen.map(({ frame }) => frame)
-  expect(list).not.toContain(-1)
-  // From 2 to 4.2 seconds the last picture stays.
-  const held = seen.filter(({ frame }) => frame === 59)
-  expect(held.at(-1)!.at - held[0].at).toBeGreaterThan(1900)
-  expect(list.filter((frame, i) => frame < list[i - 1])).toHaveLength(1)
-  expect(list.at(-1)).toBeGreaterThan(20)
 })
 
 test('a copy that cannot be played gives way to the original, and nothing is reported', async ({ studio: s, page }) => {

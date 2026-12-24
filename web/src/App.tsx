@@ -97,7 +97,10 @@ import { importMedia, whyNot } from './import-problems'
 import { ProjectList } from './ProjectList'
 import { canHide, canMute } from './TrackLabel'
 import { isLocked, mainLocked, patchTrack, protect, settle, tolerance } from './tracks'
-import { useCopies } from './copies'
+import { cacheState } from './cache'
+import { makeCopies, useCopies, withoutCopy } from './copies'
+import { renderParts, useParts } from './parts'
+import { SmoothPlayback } from './SmoothPlayback'
 import { previewDimensions, previewQualities, type PreviewQuality } from './render'
 
 import { exportDimensions, resolutions, type Resolution, type Segment } from './model'
@@ -156,7 +159,10 @@ export default function App() {
   const [switches, setSwitches] = useState<Switch[]>([])
   /** The project as it plays. The angle of a switch goes on until the next one. */
   const live = useMemo(() => (switches.length ? applySwitches(p, switches, Infinity) : p), [p, switches])
+  const playhead = useRef(0)
+  useParts(live, playhead)
   const { canvas, showAngles, backward, play, reverse, stop, seek, scrub, peek, time, playing, mute, toggleMute, problem } = usePlayer(live, quality, output, error)
+  playhead.current = time
   const played = useRef(0)
   if (playing) played.current = time
   const items = useMemo(() => new Map(allItems(p).map((item) => [item.id, item])), [p.segments, p.overlays, p.texts, p.audio])
@@ -814,7 +820,16 @@ export default function App() {
     mute: { label: ownTrack?.muted ? 'Unmute track' : 'Mute track', off: !ownTrack || !canMute(ownTrack), run: flip('muted') },
     lockTrack: { label: ownTrack?.locked ? 'Unlock track' : 'Lock track', off: !ownTrack, run: flip('locked') },
     remove: { label: 'Delete', keys: keyOf('remove'), off: blocked, run: () => remove() },
+    renderTimeline: { label: 'Render the timeline', keys: keyOf('renderTimeline'), off: !visible, run: () => render(0, p.duration) },
+    renderSelected: {
+      label: 'Render the selected part', keys: keyOf('renderSelected'), off: !chosen.length,
+      run: () => {
+        const list = chosen.map((id) => items.get(id)!)
+        render(Math.min(...list.map(({ start }) => start)), Math.max(...list.map(({ end }) => end)))
+      },
+    },
   } satisfies Record<string, Command>
+  const render = (start: number, end: number) => void renderParts(start, end, say, offlineMedia)
   const perform = ({ off, run }: Command) => {
     if (!off) run()
   }
@@ -980,6 +995,8 @@ export default function App() {
     hover: () => setHovering(hovering === 'on' ? 'off' : 'on'),
     beat: () => (p.song ? beat() : marker()),
     marker,
+    renderTimeline: () => perform(commands.renderTimeline),
+    renderSelected: () => perform(commands.renderSelected),
     save: () => void saveCopy(),
     itemMenu: (e) => {
       const focused = (e.target as HTMLElement).closest<HTMLElement>('[data-item]')
@@ -1090,6 +1107,11 @@ export default function App() {
             <Grid2x2 />
           </button>
         )}
+        <SmoothPlayback
+          p={p}
+          commands={[commands.renderTimeline, ...(chosen.length ? [commands.renderSelected] : [])]}
+          copy={() => void makeCopies(withoutCopy(cacheState(), p.clips), say)}
+        />
         {guides.control}
       </header>
       <div className="preview" data-rulers={guides.rulers ? '' : undefined} data-angles={shownAngles ? '' : undefined}>

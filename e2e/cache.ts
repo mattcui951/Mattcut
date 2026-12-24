@@ -1,5 +1,7 @@
 import type { Page } from '@playwright/test'
-import { expect, type RGB, type Studio } from './studio'
+import { execFileSync } from 'node:child_process'
+import { readFileSync } from 'node:fs'
+import { expect, fixture, type RGB, type Studio } from './studio'
 
 /** Keeps every video element that the page makes, to see which files the preview reads. Call it before the page opens. */
 export const watchVideos = (page: Page) =>
@@ -109,4 +111,35 @@ export async function playing(s: Studio, act: () => Promise<unknown>) {
     cancelAnimationFrame(w.__look)
     return w.__seen
   })
+}
+
+export const until = (s: Studio, time: number) => expect.poll(() => s.time(), { intervals: [50], timeout: 20_000 }).toBeGreaterThan(time)
+
+/** A page of the app's own origin without the app. */
+export const elsewhere = (page: Page) => page.goto('/mattcut/demo/1.jpg')
+/** Opens the page again with other content in the copies that it made. */
+export async function falsify(s: Studio, file?: string) {
+  const { records } = await stored(s.page)
+  await elsewhere(s.page)
+  const bytes = file ? [...readFileSync(fixture(file))] : [1, 2, 3]
+  await store(s.page, records.map(({ name }) => ({ name, bytes })))
+  await s.page.goto(s.url)
+  await s.idle()
+}
+export const videoFrames = (path: string) => execFileSync('ffmpeg', ['-v', 'error', '-i', path, '-map', '0:v', '-f', 'framemd5', '-'], { maxBuffer: 1e8 }).toString()
+
+export const smooth = (s: Studio) => s.page.getByRole('dialog', { name: 'Smooth playback' })
+export const openSmooth = async (s: Studio) => {
+  if (!(await smooth(s).isVisible())) await s.click('Smooth playback')
+  await expect(smooth(s)).toBeVisible()
+}
+export const renderedLines = (s: Studio) => s.page.locator('.ruler .rendered')
+/** Renders the timeline and waits for its parts. */
+export async function renderAll(s: Studio, parts: number) {
+  await openSmooth(s)
+  await s.button('Render the timeline', smooth(s)).click()
+  await expect(smooth(s)).toContainText(`${parts} of ${parts} parts rendered`, { timeout: 45_000 })
+  await s.page.keyboard.press('Escape')
+  await expect(smooth(s)).toBeHidden()
+  await expect(renderedLines(s)).toHaveCount(parts)
 }

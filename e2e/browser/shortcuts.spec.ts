@@ -62,6 +62,7 @@ async function look(s: Studio) {
     selected: [...document.querySelectorAll('[data-item].selected')].map((el) => (el as HTMLElement).dataset.item),
     dialogs: [...document.querySelectorAll('dialog[open], .modal, :popover-open')].map((el) => el.getAttribute('aria-label')),
     angles: !!document.querySelector('.angles'),
+    rendering: document.querySelector('.smooth .jobs span')?.textContent,
     zoom: document.querySelector<HTMLSelectElement>('[aria-label="Preview zoom"]')?.value,
     notice: document.querySelector('.notice span')?.textContent,
   }))
@@ -102,6 +103,10 @@ async function acting(s: Studio, info: Parameters<typeof openProject>[1], ids: n
         did = saves > files || !still(await look(s))
       }
       if (did) acted.push(id + ' ' + key)
+      if (did && id.startsWith('render')) {
+        await s.click('Smooth playback')
+        await s.button('Cancel', s.dialog('Smooth playback')).click()
+      }
       await page.keyboard.press('Escape')
       if (await page.locator('.play .lucide-pause').isVisible()) await page.locator('.play').click()
     }

@@ -3,6 +3,7 @@ import { prepareAudio, scheduleAudio } from './audio'
 import { isHeld, pauseJobs, removeBroken, takeFile, watchFiles } from './cache'
 import { copyName } from './copies'
 import type { Clip } from './model'
+import { partAt } from './parts'
 import { Preview, type AngleGrid, type PreviewQuality } from './render'
 import { clamp, type Project } from './project'
 
@@ -39,7 +40,7 @@ export function usePlayer(p: Project, quality: PreviewQuality, output: Output, o
   }
   useEffect(() => {
     try {
-      if (canvas.current) preview.current = new Preview(canvas.current, setProblem, { copyOf, take: takeFile, failed: removeBroken })
+      if (canvas.current) preview.current = new Preview(canvas.current, setProblem, { copyOf, partAt, take: takeFile, failed: removeBroken })
     } catch (error) {
       setProblem(error instanceof Error ? error.message : String(error))
     }

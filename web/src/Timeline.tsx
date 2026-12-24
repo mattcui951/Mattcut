@@ -30,6 +30,7 @@ import { arrange } from './editing'
 import { LinkMenu } from './LinkMenu'
 import { mainLocked, trackRows } from './tracks'
 import { DragLines, TrackRows } from './TimelineRows'
+import { RenderedLines } from './SmoothPlayback'
 import type { Command } from './ItemMenu'
 import { followAndScroll, followPointer } from './gesture'
 import { useWheel } from './wheel'
@@ -551,6 +552,7 @@ export function Timeline({
                   {tick < 1 && (i * tick) % 1 ? '.' + String((i * tick) % 1).split('.')[1] : ''}
                 </span>
               ))}
+              <RenderedLines duration={p.duration} fps={p.fps} length={len} />
               {markerTimes.map((t, index) => {
                 const detail = markerDetails.get(t)
                 const label = detail?.name ? detail.name + ' at ' + seconds(t) : 'Marker at ' + seconds(t)
