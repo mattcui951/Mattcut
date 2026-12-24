@@ -59,6 +59,12 @@ export function usePlayer(p: Project, quality: PreviewQuality, onError?: (error:
     show(pos.current)
     stop()
   }
+  /** Shows another time without moving the playhead. Without a time the preview returns to the playhead. */
+  function peek(t?: number) {
+    if (running.current || pending.current) return
+    if (t === undefined) preview.current?.draw(scene.current, pos.current, false)
+    else preview.current?.peek(scene.current, t)
+  }
   // Decode reverse shuttle frames at their source timestamps. Native media
   // playback rates cannot reliably run backwards across browser engines.
   function reverse() {
@@ -157,5 +163,5 @@ export function usePlayer(p: Project, quality: PreviewQuality, onError?: (error:
       gain.current.gain.setTargetAtTime(muted.current ? 0 : 1, ctx.current.currentTime, 0.008)
     setMute(muted.current)
   }
-  return { canvas, play, reverse, stop, seek, time, playing, mute, toggleMute, problem }
+  return { canvas, play, reverse, stop, seek, peek, time, playing, mute, toggleMute, problem }
 }

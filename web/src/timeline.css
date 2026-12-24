@@ -194,10 +194,14 @@
 .toolpair {
   display: flex;
 }
-.snapline {
+.snapline,
+.glance {
   top: 0;
   bottom: 0;
   width: 1px;
+}
+.glance {
+  background: repeating-linear-gradient(var(--white) 0 4px, transparent 4px 8px);
 }
 .trackline {
   left: 0;

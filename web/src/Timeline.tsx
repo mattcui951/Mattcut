@@ -17,6 +17,7 @@ import {
   VolumeX,
   Magnet,
   MousePointer2,
+  ScanEye,
   Slice,
 } from 'lucide-react'
 import { atTime, clamp, clock, seconds, type Project } from './project'
@@ -30,6 +31,7 @@ import { mainLocked, tolerance, trackRows } from './tracks'
 import { TimelineItem } from './TimelineItem'
 import type { Command } from './ItemMenu'
 import { followAndScroll, followPointer } from './gesture'
+import { useWheel } from './wheel'
 import { useDragging, type EditMain } from './dragging'
 import { snapPoints, snapTo } from './items'
 import { withCommand } from './popover'
@@ -66,6 +68,11 @@ type Props = {
   setBlade: (on: boolean) => void
   /** Cuts one item, or everything that is not locked. */
   cut: (time: number, id?: string) => void
+  /** Whether the preview shows the time under the pointer. */
+  hovering: boolean
+  setHovering: (on: boolean) => void
+  /** Shows a time in the preview without moving the playhead, or returns to the playhead. */
+  peek: (time?: number) => void
   menu: ReactNode
   openMenu: (anchor: Pick<DOMRect, 'left' | 'top' | 'bottom'>, id?: string) => void
   move: (n: 1 | -1) => void
@@ -90,6 +97,9 @@ export function Timeline({
   blade,
   setBlade,
   cut: cutAt,
+  hovering,
+  setHovering,
+  peek,
   menu,
   openMenu,
   move,
@@ -100,6 +110,8 @@ export function Timeline({
     [snap, setSnap] = useState(true)
   const scroller = useRef<HTMLDivElement>(null),
     ruler = useRef<HTMLDivElement>(null)
+  const body = useRef<HTMLDivElement>(null)
+  useWheel(body, scroller, zoom, setZoom)
   const { preview, guides, dragItem, dragEdge, dragCut } = useDragging({ p, time, snap, chosen, choose, pick, edit, editMain, report, scroller, sheet: ruler })
   const { tracks, segments, overlays, texts, audio } = preview ?? p
   const markerMenu = useRef<MarkerMenuHandle>(null)
@@ -261,6 +273,30 @@ export function Timeline({
     el.hidden = e.pointerType === 'touch' || !itemAt(e)
     if (!el.hidden) el.style.left = pos(bladeTime(e.clientX))
   }
+  const glance = useRef<HTMLDivElement>(null)
+  function lookAway() {
+    if (!glance.current || glance.current.hidden) return
+    glance.current.hidden = true
+    peek()
+  }
+  function look(e: PointerEvent<HTMLElement>) {
+    if (!hovering || !glance.current || e.pointerType !== 'mouse' || e.buttons || playing || !p.duration) return
+    const t = pointerTime(e.clientX)
+    glance.current.hidden = false
+    glance.current.style.left = pos(t)
+    peek(t)
+  }
+  const away = useRef(lookAway)
+  away.current = lookAway
+  useEffect(() => {
+    if (!hovering || playing) return
+    const key = () => away.current()
+    window.addEventListener('keydown', key, true)
+    return () => {
+      window.removeEventListener('keydown', key, true)
+      away.current()
+    }
+  }, [hovering, playing])
   function itemAt(e: { target: EventTarget }) {
     const id = (e.target as HTMLElement).closest<HTMLElement>('[data-item]')?.dataset.item
     return id === undefined ? undefined : allItems(p).find((item) => item.id === id)
@@ -378,6 +414,15 @@ export function Timeline({
         >
           <Magnet />
         </button>
+        <button
+          title="Preview under pointer (S)"
+          aria-label="Preview under pointer"
+          aria-pressed={hovering}
+          onClick={() => setHovering(!hovering)}
+          className={hovering ? 'lit' : ''}
+        >
+          <ScanEye />
+        </button>
         <i className="divider" />
         <button title="Zoom out" onClick={() => setZoom((z) => Math.max(1, z / 1.6))} disabled={zoom <= 1}>
           <Minus />
@@ -399,6 +444,7 @@ export function Timeline({
         </button>
       </div>
       <div
+        ref={body}
         className={'trackbody ' + (extra ? 'extra' : '')}
         style={{ '--lanes': extra, '--rows': template } as CSSProperties}
       >
@@ -429,9 +475,18 @@ export function Timeline({
             className={'sequence' + (blade ? ' blade' : '')}
             ref={ruler}
             style={{ width: zoom * 100 + '%' }}
-            onPointerDown={press}
-            onPointerMove={blade ? showBlade : undefined}
-            onPointerLeave={blade ? () => knife.current && (knife.current.hidden = true) : undefined}
+            onPointerDown={(e) => {
+              lookAway()
+              press(e)
+            }}
+            onPointerMove={(e) => {
+              showBlade(e)
+              look(e)
+            }}
+            onPointerLeave={() => {
+              if (knife.current) knife.current.hidden = true
+              lookAway()
+            }}
             onClick={(e) => {
               // The keyboard. The pointer already selected on the way down.
               const item = !e.detail && itemAt(e)
@@ -565,6 +620,8 @@ export function Timeline({
                 />
               ))}
             </div>
+            {/* It stays in the page, so that turning this off can still return the preview to the playhead. */}
+            <div ref={glance} className="guide glance" hidden />
             {blade && <div ref={knife} className="guide snapline bladeline" hidden />}
             {box && <div className="selectbox" style={box} />}
             {guides.snap !== undefined && <div className="guide snapline" style={{ left: pos(guides.snap) }} />}

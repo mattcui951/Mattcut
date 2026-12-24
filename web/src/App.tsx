@@ -115,8 +115,9 @@ export default function App() {
   const past = useRef<Project[]>([]),
     future = useRef<Project[]>([]),
     abort = useRef<AbortController | null>(null)
+  const [hovering, setHovering] = useStoredChoice<'on' | 'off'>('mattcut-hover-preview', { on: '', off: '' }, 'off')
   const [quality, setQuality] = useStoredChoice<PreviewQuality>('mattcut-preview-quality', previewQualities, 'auto')
-  const { canvas, play, reverse, stop, seek, time, playing, mute, toggleMute, problem } = usePlayer(p, quality, error)
+  const { canvas, play, reverse, stop, seek, peek, time, playing, mute, toggleMute, problem } = usePlayer(p, quality, error)
   const items = useMemo(() => new Map(allItems(p).map((item) => [item.id, item])), [p.segments, p.overlays, p.texts, p.audio])
   const chosen = useMemo(() => ids.filter((id) => items.has(id)), [ids, items])
   const primary = items.get(chosen.at(-1) ?? '')
@@ -809,6 +810,7 @@ export default function App() {
       if (k === ']' || k === 'w') trim('end', k === 'w')
       if (k === 'a') setBlade(false)
       if (k === 'c') setBlade(true)
+      if (k === 's' && !e.repeat) setHovering(hovering === 'on' ? 'off' : 'on')
       if (k === 'b') split()
       if (k === 'l' && !e.repeat) perform(commands.lock)
       if (k === 'v' && !e.repeat && some.length) commands.disable.run()
@@ -1132,7 +1134,9 @@ export default function App() {
           openMenu,
         }}
         split={commands.split}
-        {...{ blade, setBlade, cut }}
+        {...{ blade, setBlade, cut, peek }}
+        hovering={hovering === 'on'}
+        setHovering={(on) => setHovering(on ? 'on' : 'off')}
         lock={commands.lock}
         remove={commands.remove}
         menu={

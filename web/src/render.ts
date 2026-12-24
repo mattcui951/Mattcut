@@ -119,6 +119,13 @@ class PreviewAsset {
     this.onChange()
   }
 
+  /** Whether a picture is on its way. */
+  get busy(): boolean {
+    const { media } = this
+    if (media instanceof HTMLImageElement) return !media.complete
+    return !media.error && (media.seeking || media.readyState < HTMLMediaElement.HAVE_CURRENT_DATA)
+  }
+
   private fallback(): HTMLImageElement | undefined {
     return this.poster?.naturalWidth ? this.poster : undefined
   }
@@ -186,6 +193,9 @@ export class Preview {
   private scene: Scene | undefined
   private time = 0
   private playing = false
+  private peeking = false
+  /** The newest time to peek at. It waits until the frame before it is decoded. */
+  private waiting: number | undefined
   private redrawRequest = 0
   private paintedShot: string | undefined
 
@@ -202,6 +212,7 @@ export class Preview {
       this.redrawRequest = requestAnimationFrame(() => {
         this.redrawRequest = 0
         this.render()
+        if (this.waiting !== undefined) this.look(this.waiting)
       })
     }
   }
@@ -220,6 +231,24 @@ export class Preview {
     }
     this.time = time
     this.playing = playing
+    this.peeking = false
+    this.waiting = undefined
+    this.render()
+  }
+
+  /** Shows another time of the scene on the canvas until the next `draw`, one decoded frame at a time. */
+  peek(scene: Scene, time: number): void {
+    if (this.scene !== scene) this.draw(scene, this.time, false)
+    this.look(time)
+  }
+
+  private look(time: number): void {
+    const busy = [...this.assets.values()].some((asset) => asset.busy)
+    this.waiting = busy ? time : undefined
+    if (busy) return
+    this.time = time
+    this.playing = false
+    this.peeking = true
     this.render()
   }
 
@@ -244,7 +273,7 @@ export class Preview {
     const previous = picture(frame.previous, this.playing)
     const current = picture(frame.current, this.playing)
     const overlays = frame.overlays.map((layer) => picture(layer, this.playing))
-    picture(frame.next, false)
+    if (!this.peeking) picture(frame.next, false)
     for (const [key, asset] of this.assets) {
       if (!used.has(key)) {
         asset.dispose()
@@ -275,6 +304,7 @@ export class Preview {
     this.scene = undefined
     this.composition = undefined
     this.paintedShot = undefined
+    this.waiting = undefined
     cancelAnimationFrame(this.redrawRequest)
     this.redrawRequest = 0
     for (const asset of this.assets.values()) asset.dispose()
