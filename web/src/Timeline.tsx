@@ -143,8 +143,17 @@ export function Timeline({
     () => new Map(p.markerDetails?.map((item) => [item.time, item])),
     [p.markerDetails],
   )
-  const tick =
-    [0.25, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 1800].find((n) => len / n / zoom < 18) ?? 3600
+  const [room, setRoom] = useState(0)
+  useLayoutEffect(() => {
+    const watch = new ResizeObserver(() => setRoom(scroller.current!.clientWidth))
+    watch.observe(scroller.current!)
+    return () => watch.disconnect()
+  }, [])
+  const tick = [0.25, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 1800].find((n) => {
+    // The labels are 10.5 px high at most, and each character is 0.6 times as wide.
+    const letters = clock(len).length + (n < 1 ? String(n).length - 1 : 0)
+    return len / n / zoom < 18 && (n / len) * room * zoom >= letters * 6.3 + 8
+  }) ?? 3600
   const picked = useMemo(() => new Set(chosen), [chosen])
   const current = selected?.track ? selected : atTime(p.segments, time)
   // Moving a shot along the main track works on one shot at a time.

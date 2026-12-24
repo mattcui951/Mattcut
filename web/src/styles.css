@@ -429,6 +429,23 @@ main > *,
 .viewer .panelhead {
   border-bottom: 0;
 }
+/* A title without room wraps to a second line, which is not seen. It gives way before the choices. */
+.viewer .panelhead h2 {
+  display: flex;
+  flex: 1 1 0;
+  flex-wrap: wrap;
+  min-width: 0;
+  height: 1lh;
+  margin-right: 8px;
+  overflow: hidden;
+}
+.viewer .panelhead h2::before {
+  content: '';
+  height: 1lh;
+}
+.viewer .panelhead .grow {
+  display: none;
+}
 /* In the narrowest preview the first choice gives way. */
 .viewer .grow + select {
   flex: 0 1 auto;
@@ -1361,9 +1378,6 @@ main > .notice {
   }
   .times {
     font-size: 10px;
-  }
-  .ruler span:nth-child(even) {
-    display: none;
   }
   .ruler span {
     font-size: 9px;

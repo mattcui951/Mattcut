@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test'
-import { layers, openProject } from '../project'
+import { layers, openProject, project, shot } from '../project'
 import { test, expect, Studio } from '../studio'
 
 const names = ['Default', 'Media', 'Timeline', 'Tall preview']
@@ -174,4 +174,35 @@ for (const touch of [false, true])
       })
     }
     await context.close()
+  })
+
+for (const width of [1024, 1280, 1440])
+  test(`[LAY-09] times on the ruler and the title of the preview keep 8 px of room at ${width} px, in the four layouts`, async ({ studio: s, page }, info) => {
+    test.setTimeout(60_000)
+    await page.setViewportSize({ width, height: 800 })
+    await s.open()
+    for (const length of [7, 95, 4000]) {
+      await openProject(s, info, project({ segments: [shot('m', 'quad', 0, length)], compounds: [{ id: 'C', duration: 1, multicam: { sound: 'a' }, scene: { tracks: [{ id: 'a', kind: 'overlay' }], overlays: [shot('in', 'quad', 0, 1, { track: 'a' })] } }], tracks: [{ id: 'o', kind: 'overlay' }], overlays: [shot('cam', 'C', 0, 1, { track: 'o', angle: 'a' })] }), length + '.mattcut')
+      for (const layout of names) {
+        await choose(page, layout)
+        await page.getByTitle('Fit timeline').click()
+        for (let step = 0; step < 8; step++) {
+          const gap = await page.locator('.ruler > span').evaluateAll((all) => {
+            const boxes = all.map((one) => one.getBoundingClientRect())
+            return Math.min(...boxes.slice(1).map((box, i) => box.left - boxes[i].right))
+          })
+          expect(gap, `${layout}, ${length} s, step ${step}`).toBeGreaterThanOrEqual(8)
+          const zoom = page.getByTitle('Zoom in', { exact: true })
+          if (await zoom.isEnabled()) await zoom.click()
+        }
+        const { gap, seen } = await page.locator('.viewer .panelhead').evaluate((head) => {
+          const range = document.createRange()
+          range.selectNodeContents(head.querySelector('h2')!)
+          const title = range.getBoundingClientRect(), box = head.querySelector('h2')!.getBoundingClientRect()
+          return { gap: head.querySelector('select')!.getBoundingClientRect().left - title.right, seen: title.top < box.bottom - 4 }
+        })
+        if (seen) expect(gap, layout).toBeGreaterThanOrEqual(8)
+        await expect(page.locator('.viewer').getByRole('heading', { name: 'Preview' })).toHaveCount(1)
+      }
+    }
   })
