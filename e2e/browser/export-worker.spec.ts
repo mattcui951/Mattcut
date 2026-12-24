@@ -1,3 +1,4 @@
+import { get } from 'node:http'
 import { spawn } from 'node:child_process'
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -82,9 +83,13 @@ test('an export completes while the tab is hidden', async ({ baseURL }) => {
     })
     await begin(s)
     await connection.close()
-    const tabs = async () => (await (await fetch(address + '/json/list')).json()) as { id: string; type: string; url: string; title: string }[]
+    // The system picks the port, and fetch refuses some of them.
+    const ask = (path: string) => new Promise<string>((ok, bad) => {
+      get(address + path, (answer) => { let text = ''; answer.on('data', (part) => (text += part)).on('end', () => ok(text)) }).on('error', bad)
+    })
+    const tabs = async () => JSON.parse(await ask('/json/list')) as { id: string; type: string; url: string; title: string }[]
     const other = (await tabs()).find((tab) => tab.type === 'page' && !tab.url.startsWith(baseURL!))!
-    await fetch(address + '/json/activate/' + other.id)
+    await ask('/json/activate/' + other.id)
     await expect.poll(async () => (await tabs()).some((tab) => tab.title === 'export done'), { timeout: 45_000 }).toBe(true)
     connection = await chromium.connectOverCDP(address)
     const back = connection.contexts()[0].pages().find((open) => open.url().startsWith(baseURL!))!
