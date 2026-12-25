@@ -86,5 +86,7 @@ test('project open opens it once and tells why it could not', async () => {
   assert.deepEqual([now.id, (await show('other') as Answer).code, session.project === now], ['other', 0, true])
   open = () => Promise.reject(new Kept('Still working.', 4))
   assert.deepEqual(text(await show('third')), [4, 'Error: Still working.'])
-  assert.deepEqual(JSON.parse((await carryOut({ words: [...words, '--json'], show: 'other', notes: [] }) as Answer).output).result, { changed: false, ids: [] })
+  assert.deepEqual(JSON.parse((await carryOut({ words: [...words, '--json'], show: 'other', notes: [] }) as Answer).output), {
+    ok: true, command: 'project open', project: { id: 'other', name: 'Example' }, revision: 0, result: { changed: false, ids: [] }, notes: [],
+  })
 })

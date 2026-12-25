@@ -133,7 +133,7 @@ test('--if-revision is compared with the saved project too', async () => {
 test('new, duplicate, delete, undelete and delete for good', async () => {
   const { say, run, store, pages } = mattcut()
   const made = await run('project', 'new', 'Reel', '--ratio', '9:16', '--fps', '25'), { id } = made.project
-  assert.deepEqual([made.result, made.project.name, made.revision], [{ changed: true, ids: [id] }, 'Reel', 0])
+  assert.deepEqual([made.result, made.project, made.revision], [{ changed: true, ids: [id] }, { id, name: 'Reel' }, 0])
   assert.deepEqual([store.records.get(id)!.project.ratio, store.records.get(id)!.project.fps, store.records.get(id)!.project.resolution], ['9:16', 25, 720])
   const copy = await run('project', 'duplicate', '--project', a)
   assert.deepEqual([copy.project.name, copy.result.ids, (await store.projects())[0].id], ['Project a copy', [copy.project.id], id])

@@ -7,8 +7,8 @@ export type Answer = { code: number; output: string; error: string; quit?: true 
 
 export const busy = () => new CommandError(4, 'MattCut is busy in the window. Try again in a moment.')
 const reasonOf = (error: unknown) => (error instanceof Error ? error.message : String(error))
-export const done = (result: Pick<Result, 'command' | 'project' | 'revision'> & Partial<Result>, { json }: Line): Answer =>
-  ({ code: 0, output: answer({ changed: true, ids: [], notes: [], problems: [], removed: 0, ...result }, json), error: '' })
+export const done = ({ project: { id, name }, ...result }: Pick<Result, 'command' | 'project' | 'revision'> & Partial<Result>, { json }: Line): Answer =>
+  ({ code: 0, output: answer({ changed: true, ids: [], notes: [], problems: [], removed: 0, project: { id, name }, ...result }, json), error: '' })
 
 /** Reads the words and carries them out. Every error becomes an answer, so that a wrong command never ends another one. */
 export async function answered<T>(words: string[], work: (line: Line) => Promise<T> | T): Promise<T | Answer> {

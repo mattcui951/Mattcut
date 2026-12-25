@@ -119,6 +119,8 @@ export default function App() {
   const [session] = useState(() => new Session())
   /** The waiting text of what runs now. */
   const working = useRef('')
+  /** A button of the mouse or a finger is down, so a drag can be going on that the session learns about only at its end. */
+  const pressed = useRef(false)
   /** Only in the desktop app, where a command can have a project open. */
   const [desk] = useState(() => (isDesktop ? new Desk(session, (text) => wait(text ?? working.current), new BroadcastChannel('mattcut-projects'), navigator.locks) : undefined))
   const p = useSyncExternalStore(session.subscribe, () => session.project)
@@ -337,7 +339,7 @@ export default function App() {
     // The desktop app was started for this project.
     const asked = desk && new URLSearchParams(location.search).get('project')
     if (asked) history.replaceState(null, '', location.pathname)
-    if (desk) host.attach({ session, busy: () => desk.busy || !!working.current, open: (id) => openAsked.current(id) })
+    if (desk) host.attach({ session, busy: () => desk.busy || pressed.current || !!working.current, open: (id) => openAsked.current(id) })
     void run('Opening your studio…', async () => {
       try {
         const last = asked ?? (await latestDraft().catch(() => undefined))?.id
@@ -400,11 +402,18 @@ export default function App() {
   useEffect(() => (playing ? undefined : session.savePlayhead()), [p, ready, time, playing])
   useEffect(() => {
     const finish = () => session.endGesture()
+    const press = ({ type, target }: Event) => {
+      // A drag begins with the blur of another element.
+      if (type !== 'blur' || target === window) pressed.current = type === 'pointerdown'
+    }
+    const presses = ['pointerdown', 'pointerup', 'pointercancel', 'blur']
+    for (const name of presses) window.addEventListener(name, press, true)
     window.addEventListener('pointerup', finish, true)
     window.addEventListener('pointercancel', finish, true)
     window.addEventListener('keyup', finish)
     window.addEventListener('blur', finish)
     return () => {
+      for (const name of presses) window.removeEventListener(name, press, true)
       window.removeEventListener('keyup', finish)
       window.removeEventListener('blur', finish)
       window.removeEventListener('pointerup', finish, true)
