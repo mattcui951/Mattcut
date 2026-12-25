@@ -1,0 +1,42 @@
+MattCut edits videos from the command line.
+
+How to work
+  1. Name the project with --project: its id, its exact name, or current for the one open in the window.
+  2. Read the project with state. The ids of items, media and tracks come from there. Their first 8 characters are enough.
+  3. Change it with the commands below. Each one is a step that undo takes back. Many steps go together with run.
+  4. Read state again to see the result.
+
+Commands
+  state           Shows the project with its tracks, items, media and markers.
+  import          Adds videos, pictures, music and caption files to the project.
+  add             Puts a source from Media on the timeline.
+  media remove    Removes a source from Media, with all its shots on the open timeline.
+  split           Cuts items in two at a time.
+  trim            Moves the start or the end of an item to a time.
+  move            Moves items in time or to another track.
+  delete          Deletes items.
+  run             Runs many commands as one step to undo, or none of them.
+  undo            Takes back the last step.
+  redo            Repeats the step that was taken back last.
+  project rename  Renames the project.
+  project set     Changes the settings of the project.
+  help            Shows how to work, or everything about one command.
+  commands        Lists all commands. With --json it has all their parameters.
+
+See mattcut help <command> for its parameters and examples.
+
+For every command that works on a project
+  --project <project>     The project: its id, the first characters of the id, its exact name, or current for the one open in the window. (needed, 1 to 200 characters)
+  --json                  Answers with one JSON object.
+  --if-revision <number>  Goes on only while the project still has this revision.
+
+Times are seconds, such as 12.5, or minutes and seconds, such as 1:02.5. Ids can be shortened to 4 or more characters.
+
+Exit codes
+  0  done
+  1  refused by an editing rule
+  2  wrong use
+  3  not found
+  4  busy, or the project changed meanwhile
+  5  a file could not be read or written, or an export failed
+  6  MattCut could not start

@@ -144,7 +144,7 @@ export function check(command: Command, values: Values): Values {
   }
   for (const [key, parameter] of known) {
     const { [key]: value } = checked
-    if (parameter.needed && (value === undefined || (Array.isArray(value) && !value.length))) throw new CommandError(2, `${command.name} needs ${shown(parameter)}.`, command.examples[0])
+    if (Array.isArray(value) ? !value.length : parameter.needed && value === undefined) throw new CommandError(2, `${command.name} needs ${shown(parameter)}.`, command.examples[0])
   }
   command.valid?.(checked)
   return checked

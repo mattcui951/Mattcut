@@ -220,6 +220,18 @@ To time a long 4K export on Windows, build the editor and run `node web/scripts/
 
 Pass an editor URL as the last argument to check a deployed build in isolated browser contexts. The tests exercise the sample, real file imports, editing, portable transfer, IndexedDB recovery, SRT and WAV downloads, mixed layers, and video rendering. The portrait test disconnects the network after loading the export module.
 
+### The session and its commands
+
+`src/session.ts` holds the open project with its history and its saving, without React. The interface reads it and passes it every edit together with the project that the edit was made from. All edits go through `advance`, which has the rules for locked items, tracks and compound clips. `revision` grows with every change.
+
+Edits that also have a name on the command line are entries in `src/commands`. Buttons and keys run them with `session.run(name, values)`, so there is one place for the logic. To add a command:
+
+1. Add an entry to the file of its subject and to the list there. A new file goes into `src/commands/index.ts`.
+2. Give it a sentence, an example and its parameters. The checks, the parser and the help come from these.
+3. Write `apply` without side effects. It gets the project and the values and returns the new project with the ids it made or changed. Files are read before that in `load`, which does not see the project. Refuse with an `Error` for a rule of editing, or a `CommandError` with a code for wrong use.
+4. Call it from the interface with `act` in `src/App.tsx`, which only sets the selection, the panel, the playhead and the message.
+5. Test it in `test/commands.test.ts`. The help and the state are compared with the texts in `test/saved`. After a change that is meant, run the tests once with `UPDATE_SAVED=1` and read the difference in git.
+
 ### Hosting the caption workers
 
 Serve the following JavaScript entry points with a policy that permits their same-origin module imports. WebKit checks these imports against `worker-src`. Setting it to `'none'` on these responses prevents all three tools from starting.

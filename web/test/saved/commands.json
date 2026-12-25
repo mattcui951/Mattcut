@@ -1,0 +1,469 @@
+{
+  "ok": true,
+  "command": "commands",
+  "result": {
+    "commands": [
+      {
+        "name": "state",
+        "about": "Shows the project with its tracks, items, media and markers.",
+        "details": [
+          "Items show only what differs from the default. \"from\" and \"to\" are the part of the source that is used: without them it begins at 0 and ends with the source.",
+          "Times are in seconds."
+        ],
+        "usage": "mattcut state --project <project>",
+        "examples": [
+          "mattcut state --project current",
+          "mattcut state --project current --json"
+        ],
+        "changes": false,
+        "parameters": []
+      },
+      {
+        "name": "import",
+        "about": "Adds videos, pictures, music and caption files to the project.",
+        "details": [
+          "Videos and pictures go to Media and to the end of the main track. The first music file becomes the soundtrack, and captions go on the timeline.",
+          "Own footage takes the place of the sample project as long as nobody has edited it."
+        ],
+        "usage": "mattcut import <file>... [--media-only] --project <project>",
+        "examples": [
+          "mattcut import intro.mp4 photo.jpg --project current",
+          "mattcut import song.mp3 lyrics.lrc --project current"
+        ],
+        "changes": true,
+        "parameters": [
+          {
+            "name": "files",
+            "type": "file",
+            "positional": true,
+            "needed": true,
+            "repeated": true,
+            "about": "The files to add."
+          },
+          {
+            "name": "media-only",
+            "type": "switch",
+            "about": "Adds videos and pictures to Media and puts nothing on the timeline."
+          }
+        ]
+      },
+      {
+        "name": "add",
+        "about": "Puts a source from Media on the timeline.",
+        "details": [
+          "Without --at it goes to the end of the main track. With --at and the main track magnet on, it goes in at the nearest cut and later shots move. With the magnet off it needs free room there.",
+          "With --overlay it goes above the main track as a small picture, and ends with the project at the latest."
+        ],
+        "usage": "mattcut add --media <media> [--overlay] [--at <time>] [--from <time>] [--to <time>] --project <project>",
+        "examples": [
+          "mattcut add --project current --media a1b2c3d4 --from 2 --to 5.5",
+          "mattcut add --project current --media a1b2c3d4 --overlay --at 0:12"
+        ],
+        "changes": true,
+        "parameters": [
+          {
+            "name": "media",
+            "type": "media",
+            "needed": true,
+            "about": "The source."
+          },
+          {
+            "name": "overlay",
+            "type": "switch",
+            "about": "Puts it above the main track."
+          },
+          {
+            "name": "at",
+            "type": "time",
+            "unit": "s",
+            "about": "Where it starts on the timeline.",
+            "default": "the end of the main track, or 0 for an overlay"
+          },
+          {
+            "name": "from",
+            "type": "time",
+            "unit": "s",
+            "about": "Where to begin in a video.",
+            "default": "0"
+          },
+          {
+            "name": "to",
+            "type": "time",
+            "unit": "s",
+            "about": "Where to end in a video, or how long a picture is shown.",
+            "default": "the end of the video, or the still duration of the project"
+          }
+        ]
+      },
+      {
+        "name": "media remove",
+        "about": "Removes a source from Media, with all its shots on the open timeline.",
+        "details": [
+          "A source that another timeline uses stays."
+        ],
+        "usage": "mattcut media remove --media <media> --project <project>",
+        "examples": [
+          "mattcut media remove --project current --media a1b2c3d4"
+        ],
+        "changes": true,
+        "parameters": [
+          {
+            "name": "media",
+            "type": "media",
+            "needed": true,
+            "about": "The source."
+          }
+        ]
+      },
+      {
+        "name": "split",
+        "about": "Cuts items in two at a time.",
+        "details": [
+          "The left half keeps its id. The answer has the ids of the new right halves.",
+          "Of several items, those that do not reach over the time stay whole."
+        ],
+        "usage": "mattcut split [--item <item>]... [--all] --at <time> --project <project>",
+        "examples": [
+          "mattcut split --project current --item a1b2c3d4 --at 3.5",
+          "mattcut split --project current --all --at 1:02"
+        ],
+        "changes": true,
+        "parameters": [
+          {
+            "name": "item",
+            "type": "item",
+            "repeated": true,
+            "about": "The item. Repeat it for several, or separate the ids with commas."
+          },
+          {
+            "name": "all",
+            "type": "switch",
+            "about": "Cuts everything at this time that is not locked."
+          },
+          {
+            "name": "at",
+            "type": "time",
+            "unit": "s",
+            "needed": true,
+            "about": "Where to cut on the timeline."
+          }
+        ]
+      },
+      {
+        "name": "trim",
+        "about": "Moves the start or the end of an item to a time.",
+        "details": [
+          "An item can get shorter or longer. It stops at its neighbour on the track, and sound stops at the ends of its file.",
+          "While the main track magnet is on, a shot on the main track keeps its start, and later shots move."
+        ],
+        "usage": "mattcut trim --item <item> [--start <time>] [--end <time>] [--ripple] --project <project>",
+        "examples": [
+          "mattcut trim --project current --item a1b2c3d4 --end 8.2",
+          "mattcut trim --project current --item a1b2c3d4 --start 2 --ripple"
+        ],
+        "changes": true,
+        "parameters": [
+          {
+            "name": "item",
+            "type": "item",
+            "needed": true,
+            "about": "The item."
+          },
+          {
+            "name": "start",
+            "type": "time",
+            "unit": "s",
+            "about": "The new start, as a time on the timeline before the trim."
+          },
+          {
+            "name": "end",
+            "type": "time",
+            "unit": "s",
+            "about": "The new end, as a time on the timeline."
+          },
+          {
+            "name": "ripple",
+            "type": "switch",
+            "about": "Closes the gap on the track that a shorter item leaves."
+          }
+        ]
+      },
+      {
+        "name": "move",
+        "about": "Moves items in time or to another track.",
+        "details": [
+          "--to moves the first item to a time, and the others by as much. An item that lands on another one gets a new track.",
+          "While the main track magnet is on, shots on the main track go in at the nearest cut, and --by does not move them.",
+          "--track up and --track down go to the next track. A track goes together with --to, or alone to keep the time."
+        ],
+        "usage": "mattcut move --item <item>... [--to <time>] [--by <number>] [--swap <next|previous>] [--track <track|up|down>] --project <project>",
+        "examples": [
+          "mattcut move --project current --item a1b2c3d4 --to 12.5",
+          "mattcut move --project current --item a1b2c3d4,e5f6a7b8 --by -0.5",
+          "mattcut move --project current --item a1b2c3d4 --swap next",
+          "mattcut move --project current --item a1b2c3d4 --track \"Overlay 2\" --to 3"
+        ],
+        "changes": true,
+        "parameters": [
+          {
+            "name": "item",
+            "type": "item",
+            "needed": true,
+            "repeated": true,
+            "about": "The item. Repeat it for several, or separate the ids with commas."
+          },
+          {
+            "name": "to",
+            "type": "time",
+            "unit": "s",
+            "about": "Where the first item starts."
+          },
+          {
+            "name": "by",
+            "type": "number",
+            "unit": "seconds",
+            "about": "How far to move. A negative number moves back. Items stop at their neighbours."
+          },
+          {
+            "name": "swap",
+            "type": "choice",
+            "choices": [
+              "next",
+              "previous"
+            ],
+            "about": "Changes places with the next or previous shot of the main track."
+          },
+          {
+            "name": "track",
+            "type": "track",
+            "choices": [
+              "up",
+              "down"
+            ],
+            "about": "Another track, by its id or its name, or up or down."
+          }
+        ]
+      },
+      {
+        "name": "delete",
+        "about": "Deletes items.",
+        "details": [
+          "While the main track magnet is on, the main track closes the gap. Linked items of a deleted shot go too."
+        ],
+        "usage": "mattcut delete --item <item>... --project <project>",
+        "examples": [
+          "mattcut delete --project current --item a1b2c3d4 --item e5f6a7b8"
+        ],
+        "changes": true,
+        "parameters": [
+          {
+            "name": "item",
+            "type": "item",
+            "needed": true,
+            "repeated": true,
+            "about": "The item. Repeat it for several, or separate the ids with commas."
+          }
+        ]
+      },
+      {
+        "name": "run",
+        "about": "Runs many commands as one step to undo, or none of them.",
+        "details": [
+          "The file has a JSON list of steps. Each step has a \"command\" and its parameters in camelCase, such as \"mediaOnly\". Repeated parameters take a list or one value.",
+          "\"as\" names the result of a step. A later step uses \"$name\" for its first id and \"$name[1]\" for the next one.",
+          "For split the ids are the new right halves, for add and import the new items on the timeline, or the sources with \"mediaOnly\".",
+          "All commands that edit the project can be steps, except undo, redo, project rename and run. At most 1000 steps go together.",
+          "Example: [{ \"command\": \"split\", \"item\": \"a1b2c3d4\", \"at\": 3, \"as\": \"second\" }, { \"command\": \"delete\", \"item\": \"$second\" }]"
+        ],
+        "usage": "mattcut run <file> --project <project>",
+        "examples": [
+          "mattcut run steps.json --project current",
+          "mattcut run - --project current"
+        ],
+        "changes": true,
+        "parameters": [
+          {
+            "name": "file",
+            "type": "file",
+            "positional": true,
+            "needed": true,
+            "about": "The file with the steps, or - for standard input."
+          }
+        ]
+      },
+      {
+        "name": "undo",
+        "about": "Takes back the last step.",
+        "details": [],
+        "usage": "mattcut undo --project <project>",
+        "examples": [
+          "mattcut undo --project current"
+        ],
+        "changes": true,
+        "parameters": []
+      },
+      {
+        "name": "redo",
+        "about": "Repeats the step that was taken back last.",
+        "details": [],
+        "usage": "mattcut redo --project <project>",
+        "examples": [
+          "mattcut redo --project current"
+        ],
+        "changes": true,
+        "parameters": []
+      },
+      {
+        "name": "project rename",
+        "about": "Renames the project.",
+        "details": [
+          "Undo does not take a name back."
+        ],
+        "usage": "mattcut project rename <name> --project <project>",
+        "examples": [
+          "mattcut project rename \"Summer trip\" --project current"
+        ],
+        "changes": true,
+        "parameters": [
+          {
+            "name": "name",
+            "type": "text",
+            "positional": true,
+            "needed": true,
+            "min": 1,
+            "max": 80,
+            "about": "The new name."
+          }
+        ]
+      },
+      {
+        "name": "project set",
+        "about": "Changes the settings of the project.",
+        "details": [
+          "All settings of one command are one step."
+        ],
+        "usage": "mattcut project set [--ratio <16:9|9:16|1:1>] [--resolution <480|720|1080|1440|2160>] [--fps <24|25|30|60>] [--still-seconds <number>] [--frame-step <number>] --project <project>",
+        "examples": [
+          "mattcut project set --project current --ratio 9:16 --resolution 1080"
+        ],
+        "changes": true,
+        "parameters": [
+          {
+            "name": "ratio",
+            "type": "choice",
+            "choices": [
+              "16:9",
+              "9:16",
+              "1:1"
+            ],
+            "about": "The shape of the picture."
+          },
+          {
+            "name": "resolution",
+            "type": "choice",
+            "choices": [
+              480,
+              720,
+              1080,
+              1440,
+              2160
+            ],
+            "unit": "pixels",
+            "about": "The short edge of the picture."
+          },
+          {
+            "name": "fps",
+            "type": "choice",
+            "choices": [
+              24,
+              25,
+              30,
+              60
+            ],
+            "unit": "frames per second",
+            "about": "The frame rate."
+          },
+          {
+            "name": "still-seconds",
+            "type": "number",
+            "min": 0.1,
+            "max": 600,
+            "unit": "seconds",
+            "about": "How long a new picture is shown."
+          },
+          {
+            "name": "frame-step",
+            "type": "number",
+            "min": 1,
+            "max": 120,
+            "whole": true,
+            "unit": "frames",
+            "about": "How far the keys for a frame jump go."
+          }
+        ]
+      },
+      {
+        "name": "help",
+        "about": "Shows how to work, or everything about one command.",
+        "details": [],
+        "usage": "mattcut help [<command>]",
+        "examples": [
+          "mattcut help",
+          "mattcut help move"
+        ],
+        "changes": false,
+        "parameters": [
+          {
+            "name": "command",
+            "type": "text",
+            "positional": true,
+            "about": "The command."
+          }
+        ]
+      },
+      {
+        "name": "commands",
+        "about": "Lists all commands. With --json it has all their parameters.",
+        "details": [],
+        "usage": "mattcut commands",
+        "examples": [
+          "mattcut commands --json"
+        ],
+        "changes": false,
+        "parameters": []
+      }
+    ],
+    "options": [
+      {
+        "name": "project",
+        "type": "text",
+        "needed": true,
+        "min": 1,
+        "max": 200,
+        "about": "The project: its id, the first characters of the id, its exact name, or current for the one open in the window."
+      },
+      {
+        "name": "json",
+        "type": "switch",
+        "about": "Answers with one JSON object."
+      },
+      {
+        "name": "if-revision",
+        "type": "number",
+        "whole": true,
+        "min": 0,
+        "max": 9007199254740991,
+        "about": "Goes on only while the project still has this revision."
+      }
+    ],
+    "codes": {
+      "0": "done",
+      "1": "refused by an editing rule",
+      "2": "wrong use",
+      "3": "not found",
+      "4": "busy, or the project changed meanwhile",
+      "5": "a file could not be read or written, or an export failed",
+      "6": "MattCut could not start"
+    }
+  }
+}

@@ -1,0 +1,204 @@
+Shows the project with its tracks, items, media and markers.
+
+mattcut state --project <project>
+
+Items show only what differs from the default. "from" and "to" are the part of the source that is used: without them it begins at 0 and ends with the source.
+Times are in seconds.
+
+Examples
+  mattcut state --project current
+  mattcut state --project current --json
+
+---
+
+Adds videos, pictures, music and caption files to the project.
+
+mattcut import <file>... [--media-only] --project <project>
+
+Videos and pictures go to Media and to the end of the main track. The first music file becomes the soundtrack, and captions go on the timeline.
+Own footage takes the place of the sample project as long as nobody has edited it.
+
+Parameters
+  <file>        The files to add. (needed, repeatable)
+  --media-only  Adds videos and pictures to Media and puts nothing on the timeline.
+
+Examples
+  mattcut import intro.mp4 photo.jpg --project current
+  mattcut import song.mp3 lyrics.lrc --project current
+
+---
+
+Puts a source from Media on the timeline.
+
+mattcut add --media <media> [--overlay] [--at <time>] [--from <time>] [--to <time>] --project <project>
+
+Without --at it goes to the end of the main track. With --at and the main track magnet on, it goes in at the nearest cut and later shots move. With the magnet off it needs free room there.
+With --overlay it goes above the main track as a small picture, and ends with the project at the latest.
+
+Parameters
+  --media <media>  The source. (needed)
+  --overlay        Puts it above the main track.
+  --at <time>      Where it starts on the timeline. (seconds, without it: the end of the main track, or 0 for an overlay)
+  --from <time>    Where to begin in a video. (seconds, without it: 0)
+  --to <time>      Where to end in a video, or how long a picture is shown. (seconds, without it: the end of the video, or the still duration of the project)
+
+Examples
+  mattcut add --project current --media a1b2c3d4 --from 2 --to 5.5
+  mattcut add --project current --media a1b2c3d4 --overlay --at 0:12
+
+---
+
+Removes a source from Media, with all its shots on the open timeline.
+
+mattcut media remove --media <media> --project <project>
+
+A source that another timeline uses stays.
+
+Parameters
+  --media <media>  The source. (needed)
+
+Examples
+  mattcut media remove --project current --media a1b2c3d4
+
+---
+
+Cuts items in two at a time.
+
+mattcut split [--item <item>]... [--all] --at <time> --project <project>
+
+The left half keeps its id. The answer has the ids of the new right halves.
+Of several items, those that do not reach over the time stay whole.
+
+Parameters
+  --item <item>  The item. Repeat it for several, or separate the ids with commas. (repeatable)
+  --all          Cuts everything at this time that is not locked.
+  --at <time>    Where to cut on the timeline. (needed, seconds)
+
+Examples
+  mattcut split --project current --item a1b2c3d4 --at 3.5
+  mattcut split --project current --all --at 1:02
+
+---
+
+Moves the start or the end of an item to a time.
+
+mattcut trim --item <item> [--start <time>] [--end <time>] [--ripple] --project <project>
+
+An item can get shorter or longer. It stops at its neighbour on the track, and sound stops at the ends of its file.
+While the main track magnet is on, a shot on the main track keeps its start, and later shots move.
+
+Parameters
+  --item <item>   The item. (needed)
+  --start <time>  The new start, as a time on the timeline before the trim. (seconds)
+  --end <time>    The new end, as a time on the timeline. (seconds)
+  --ripple        Closes the gap on the track that a shorter item leaves.
+
+Examples
+  mattcut trim --project current --item a1b2c3d4 --end 8.2
+  mattcut trim --project current --item a1b2c3d4 --start 2 --ripple
+
+---
+
+Moves items in time or to another track.
+
+mattcut move --item <item>... [--to <time>] [--by <number>] [--swap <next|previous>] [--track <track|up|down>] --project <project>
+
+--to moves the first item to a time, and the others by as much. An item that lands on another one gets a new track.
+While the main track magnet is on, shots on the main track go in at the nearest cut, and --by does not move them.
+--track up and --track down go to the next track. A track goes together with --to, or alone to keep the time.
+
+Parameters
+  --item <item>            The item. Repeat it for several, or separate the ids with commas. (needed, repeatable)
+  --to <time>              Where the first item starts. (seconds)
+  --by <number>            How far to move. A negative number moves back. Items stop at their neighbours. (seconds)
+  --swap <next|previous>   Changes places with the next or previous shot of the main track.
+  --track <track|up|down>  Another track, by its id or its name, or up or down.
+
+Examples
+  mattcut move --project current --item a1b2c3d4 --to 12.5
+  mattcut move --project current --item a1b2c3d4,e5f6a7b8 --by -0.5
+  mattcut move --project current --item a1b2c3d4 --swap next
+  mattcut move --project current --item a1b2c3d4 --track "Overlay 2" --to 3
+
+---
+
+Deletes items.
+
+mattcut delete --item <item>... --project <project>
+
+While the main track magnet is on, the main track closes the gap. Linked items of a deleted shot go too.
+
+Parameters
+  --item <item>  The item. Repeat it for several, or separate the ids with commas. (needed, repeatable)
+
+Examples
+  mattcut delete --project current --item a1b2c3d4 --item e5f6a7b8
+
+---
+
+Runs many commands as one step to undo, or none of them.
+
+mattcut run <file> --project <project>
+
+The file has a JSON list of steps. Each step has a "command" and its parameters in camelCase, such as "mediaOnly". Repeated parameters take a list or one value.
+"as" names the result of a step. A later step uses "$name" for its first id and "$name[1]" for the next one.
+For split the ids are the new right halves, for add and import the new items on the timeline, or the sources with "mediaOnly".
+All commands that edit the project can be steps, except undo, redo, project rename and run. At most 1000 steps go together.
+Example: [{ "command": "split", "item": "a1b2c3d4", "at": 3, "as": "second" }, { "command": "delete", "item": "$second" }]
+
+Parameters
+  <file>  The file with the steps, or - for standard input. (needed)
+
+Examples
+  mattcut run steps.json --project current
+  mattcut run - --project current
+
+---
+
+Takes back the last step.
+
+mattcut undo --project <project>
+
+Examples
+  mattcut undo --project current
+
+---
+
+Repeats the step that was taken back last.
+
+mattcut redo --project <project>
+
+Examples
+  mattcut redo --project current
+
+---
+
+Renames the project.
+
+mattcut project rename <name> --project <project>
+
+Undo does not take a name back.
+
+Parameters
+  <name>  The new name. (needed, 1 to 80 characters)
+
+Examples
+  mattcut project rename "Summer trip" --project current
+
+---
+
+Changes the settings of the project.
+
+mattcut project set [--ratio <16:9|9:16|1:1>] [--resolution <480|720|1080|1440|2160>] [--fps <24|25|30|60>] [--still-seconds <number>] [--frame-step <number>] --project <project>
+
+All settings of one command are one step.
+
+Parameters
+  --ratio <16:9|9:16|1:1>                The shape of the picture.
+  --resolution <480|720|1080|1440|2160>  The short edge of the picture. (pixels)
+  --fps <24|25|30|60>                    The frame rate. (frames per second)
+  --still-seconds <number>               How long a new picture is shown. (0.1 to 600 seconds)
+  --frame-step <number>                  How far the keys for a frame jump go. (1 to 120 frames)
+
+Examples
+  mattcut project set --project current --ratio 9:16 --resolution 1080
