@@ -4,15 +4,15 @@ const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
 const test = require('node:test')
-const { awkward, runIn, shells } = require('./shells.cjs')
+const { awkward, runIn, shells, strangeName } = require('./shells.cjs')
 
 const windows = process.platform === 'win32'
 const words = ['help', ...awkward, '--json', '--version', '--', '-', 'end']
 
 /** A project folder in which node stands in for Electron and prints what it was given. */
-function projectFolder(t) {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mattcut launch & more (1) '))
-  t.after(() => fs.rmSync(root, { recursive: true, force: true, maxRetries: 5 }))
+function projectFolder(t, inside = '') {
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'mattcut launch & more (1) ')), root = path.join(folder, inside)
+  t.after(() => fs.rmSync(folder, { recursive: true, force: true, maxRetries: 5 }))
   const desktop = path.join(root, 'desktop'), dist = path.join(desktop, 'node_modules/electron/dist'), name = windows ? 'electron.exe' : 'electron'
   fs.mkdirSync(dist, { recursive: true })
   fs.cpSync(path.join(__dirname, '../bin'), path.join(desktop, 'bin'), { recursive: true })
@@ -32,12 +32,17 @@ const check = ({ stdout, stderr, code }, wanted = words) => {
   assert.equal(code, 5)
 }
 
-for (const shell of shells)
+for (const shell of shells) {
   test(`the words, the working folder and the code pass through the launcher from ${shell}`, async (t) => {
     const { launcher } = projectFolder(t)
     check(await runIn(shell, launcher, words, { env }))
     check(await runIn(shell, launcher, [], { env }), [])
   })
+  test(`a strange folder name is not read as code by the launcher from ${shell}`, async (t) => {
+    const { launcher } = projectFolder(t, strangeName)
+    check(await runIn(shell, launcher, words, { env }))
+  })
+}
 
 test('plain words pass through the launcher from another batch file, which goes on after it', { skip: !windows }, (t) => {
   const { launcher } = projectFolder(t), script = path.join(launcher, '..', 'say.cmd')

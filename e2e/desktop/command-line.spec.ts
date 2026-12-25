@@ -1,9 +1,11 @@
 import { execFileSync } from 'node:child_process'
-import { existsSync, readFileSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
-import { awkward, shells } from '../../desktop/test/shells.cjs'
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmdirSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { basename, join, relative } from 'node:path'
+import { awkward, shells, strangeName } from '../../desktop/test/shells.cjs'
 import { root } from '../paths'
 import { expect } from '../studio'
+import { electronPath } from './app'
 import { alive, commandPage as page, hidden, lines, read, Terminal, test } from './terminal'
 
 test.setTimeout(120_000)
@@ -11,6 +13,14 @@ test.setTimeout(120_000)
 const foreground = () => execFileSync('powershell', ['-NoProfile', '-Command',
   `(Add-Type -PassThru -Name Front -Namespace Test -MemberDefinition '[DllImport("user32.dll")] public static extern System.IntPtr GetForegroundWindow();')::GetForegroundWindow()`], { encoding: 'utf8' }).trim()
 const windowOf = (pid: number) => execFileSync('powershell', ['-NoProfile', '-Command', `(Get-Process -Id ${pid}).MainWindowHandle`], { encoding: 'utf8' }).trim()
+/** The programs whose command line names a folder, without the helpers that Electron starts. */
+function startedFrom(folder: string): number[] {
+  const list = process.platform === 'win32'
+    ? execFileSync('powershell', ['-NoProfile', '-Command', "Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -and $_.CommandLine.Contains($env:E2E_FOLDER) -and !$_.CommandLine.Contains('--type=') } | ForEach-Object { $_.ProcessId }"],
+      { encoding: 'utf8', env: { ...process.env, E2E_FOLDER: folder } })
+    : execFileSync('ps', ['-axo', 'pid=,command='], { encoding: 'utf8' }).split('\n').filter((line) => line.includes(folder) && !line.includes('--type=')).map((line) => parseInt(line)).join('\n')
+  return list.split(/\s+/).filter(Boolean).map(Number)
+}
 
 for (const shell of shells) {
   test(`[CLI-01] help from ${shell} is the saved text, and starts MattCut only once`, async ({ terminal: t }) => {
@@ -39,6 +49,30 @@ for (const shell of shells) {
   test(`[CLI-30] the output ends with the command while MattCut goes on, from ${shell}`, async ({ terminal: t }) => {
     expect((await t.run(['help'], { shell, limit: 5000 })).code).toBe(0)
     expect(alive(t.channel().pid)).toBe(true)
+  })
+  test(`[CLI-32] strange folder names start MattCut and are never read as code, from ${shell}`, async () => {
+    const parent = realpathSync(mkdtempSync(join(tmpdir(), 'mattcut-cli-')))
+    const program = join(parent, strangeName), profile = join(parent, 'p ' + strangeName), t = new Terminal(profile, program)
+    mkdirSync(profile)
+    symlinkSync(root, program, 'junction')
+    try {
+      const { code, stdout, stderr } = await t.run(['help'], { shell })
+      expect([code, lines(stdout), stderr]).toEqual([0, lines(readFileSync(join(root, 'web/test/saved/help.txt'), 'utf8')), ''])
+      const { pid } = t.channel()
+      await expect.poll(() => existsSync(join(profile, 'watch.json'))).toBe(true)
+      expect(t.state()).toMatchObject({ pid, program: join(program, relative(root, electronPath)), profile })
+      await expect.poll(() => startedFrom(basename(parent))).toEqual([pid])
+      expect(readdirSync(parent).sort()).toEqual([basename(program), basename(profile)].sort())
+    } finally {
+      await t.end()
+      // Only the link itself. Nothing is ever removed through it.
+      unlinkSync(program)
+      expect(() => lstatSync(program)).toThrow('ENOENT')
+      expect(existsSync(join(root, 'desktop/main.cjs'))).toBe(true)
+      // Its helper processes hold files a moment longer.
+      await expect(() => rmSync(profile, { recursive: true, force: true })).toPass({ timeout: 20_000 })
+      rmdirSync(parent)
+    }
   })
 }
 

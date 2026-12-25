@@ -8,6 +8,8 @@ if (process.versions.electron && process.type === 'browser' && process.argv.incl
   setInterval(() => {
     const state = JSON.stringify({
       pid: process.pid,
+      program: process.execPath,
+      profile: app.getPath('userData'),
       fetches: globalThis.__e2e.log.fetches.length,
       menu: Menu.getApplicationMenu()?.items.map(({ label }) => label) ?? [],
       windows: BrowserWindow.getAllWindows().map((window) => ({

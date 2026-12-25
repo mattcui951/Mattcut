@@ -11,21 +11,26 @@ const awkward = [
   '中文 字幕', '中文', 'C:\\clips\\', 'C:\\my clips\\', 'back\\"slash',
 ]
 
+/** A folder name that a shell could read as code. */
+const strangeName = "a b'中$(exit 9)`&;c"
+
+const forSh = (word) => `'${word.replaceAll("'", "'\\''")}'`
+const inPowerShell = (text) => `'${text.replaceAll("'", "''")}'`
 /** Windows PowerShell passes quotes on as they are, to every program. It puts quotes around a word with spaces after an even number of them.
  *  So a caller doubles the quotes in a word with spaces, and marks them with a backslash in other words. */
 function forPowerShell(word) {
   const marked = /\s/.test(word) ? word.replaceAll('"', '""').replace(/\\+$/, '$&$&') : word.replace(/(\\*)"/g, '$1$1\\"')
-  return `'${marked.replaceAll("'", "''")}'`
+  return inPowerShell(marked)
 }
 
 const shells = {
   sh: {
-    script: (launcher, words) => `'${launcher.replaceAll('\\', '/')}' ${words.map((word) => `'${word.replaceAll("'", "'\\''")}'`).join(' ')}\n`,
+    script: (launcher, words) => `${[launcher.replaceAll('\\', '/'), ...words].map(forSh).join(' ')}\n`,
     start: (file) => [windows ? path.join(execFileSync('git', ['--exec-path'], { encoding: 'utf8' }).trim(), '../../../bin/bash.exe') : 'sh', [file.replaceAll('\\', '/')]],
   },
   ...(windows && {
     ps1: {
-      script: (launcher, words) => `\ufeff[Console]::OutputEncoding = [Text.Encoding]::UTF8\n& '${launcher}.cmd' ${words.map(forPowerShell).join(' ')}\nexit $LASTEXITCODE\n`,
+      script: (launcher, words) => `\ufeff[Console]::OutputEncoding = [Text.Encoding]::UTF8\n& ${inPowerShell(launcher + '.cmd')} ${words.map(forPowerShell).join(' ')}\nexit $LASTEXITCODE\n`,
       start: (file) => ['powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', file]],
     },
   }),
@@ -56,4 +61,4 @@ async function runIn(shell, launcher, words, { env = process.env, input = '', cw
   }
 }
 
-module.exports = { awkward, runIn, shells: Object.keys(shells) }
+module.exports = { awkward, strangeName, runIn, shells: Object.keys(shells) }

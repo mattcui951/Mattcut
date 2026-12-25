@@ -1,6 +1,8 @@
 #!/bin/sh
 # The command line of MattCut from the project folder, for Git Bash and macOS. The words after -- are never read as switches.
 desktop=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd) || exit
+# Git Bash translates a path for a Windows program by itself, but wrongly when there is a ; in it.
+if command -v cygpath >/dev/null; then desktop=$(cygpath -m "$desktop") || exit; fi
 electron=$desktop/node_modules/electron
 unset ELECTRON_RUN_AS_NODE
 exec "$electron/dist/$(cat "$electron/path.txt")" "$desktop" --log-level=3 --cli -- "$@"

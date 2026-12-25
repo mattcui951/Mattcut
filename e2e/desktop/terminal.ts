@@ -11,7 +11,7 @@ export type Result = { code: number; stdout: string; stderr: string }
 // Commands answer with many different results.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export type Answer = { code: number; ok: boolean; project: { id: string; name: string }; revision: number; result: any; notes: string[]; message: string; hint?: string }
-type State = { pid: number; fetches: number; menu: string[]; windows: { url: string; visible: boolean; focusable: boolean }[] }
+type State = { pid: number; program: string; profile: string; fetches: number; menu: string[]; windows: { url: string; visible: boolean; focusable: boolean }[] }
 export const commandPage = 'mattcut://app/mattcut/?commands=1'
 export const hidden = { url: commandPage, visible: false, focusable: false }
 export const read = (...path: string[]) => JSON.parse(readFileSync(join(...path), 'utf8'))
@@ -36,7 +36,8 @@ export class Terminal {
   private seen = new Set<number>()
   readonly file: string
   readonly env: Record<string, string | undefined>
-  constructor(readonly profile: string) {
+  /** `folder` is the checkout, also under another name. */
+  constructor(readonly profile: string, private folder = root) {
     this.file = join(profile, 'command-channel.json')
     this.env = {
       ...process.env, MATTCUT_PROFILE: profile, ELECTRON_RUN_AS_NODE: '1',
@@ -45,7 +46,7 @@ export class Terminal {
     }
   }
   async run(words: string[], { shell = shells[0], input = '', limit = 0 } = {}): Promise<Result> {
-    const result = await runIn(shell, join(root, 'desktop/bin/mattcut'), words, { env: this.env, input, limit })
+    const result = await runIn(shell, join(this.folder, 'desktop/bin/mattcut'), words, { env: this.env, input, limit })
     if (existsSync(this.file)) {
       const { key, pid } = this.channel()
       this.seen.add(pid)
