@@ -18,9 +18,9 @@ export function find(name: string): Command {
 }
 
 /** Reads the files of a command. */
-export function load(command: Command, values: Values): Promise<unknown> | undefined {
+export function load(command: Command, values: Values, hint?: string): Promise<unknown> | undefined {
   for (const value of Object.values(values).flat())
-    if (command.parameters.some(({ type }) => type === 'file') && typeof value === 'string') throw new CommandError(5, `${value} was not read.`)
+    if (command.parameters.some(({ type }) => type === 'file') && typeof value === 'string') throw new CommandError(5, `${value} was not read.`, hint)
   return command.load?.(values)
 }
 
