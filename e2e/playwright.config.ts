@@ -37,7 +37,8 @@ export default defineConfig({
     { name: 'browser', testDir: './browser', use: { launchOptions } },
     { name: 'desktop', testDir: './desktop', workers: 2 },
     // Measures how long the page is busy, so it waits until nothing else uses the processor.
-    { name: 'timing', testDir: './timing', workers: 1, use: { launchOptions }, dependencies: ['browser', 'desktop'] },
+    // The trace alone takes DRG-13 over its 60 s limit.
+    { name: 'timing', testDir: './timing', workers: 1, use: { launchOptions, trace: 'off' }, dependencies: ['browser', 'desktop'] },
   ],
   webServer: {
     command: process.env.E2E_PORT

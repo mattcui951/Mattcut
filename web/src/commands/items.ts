@@ -73,6 +73,12 @@ function keepWithShot(p: Project, moving: AnyItem[], project: Project) {
   const landed = new Map(project.segments.map((shot) => [shot.id, shot])), lead = moving.find(({ id }) => landed.has(id))
   if (p.magnet && lead) keepInside(moving.filter(({ id }) => !landed.has(id)), landed.get(lead.id)!.start - lead.start)
 }
+/** Says when the magnet changed the distances between the moved items. */
+function spacingNote(p: Project, moving: AnyItem[], project: Project) {
+  const shifts = moving.map((item) => byId(project, item.id).start - item.start)
+  return p.magnet && Math.max(...shifts) - Math.min(...shifts) > 0.0005
+    ? ['The main track magnet is on, so the moved shots now stand side by side and their spacing was not kept.'] : []
+}
 
 function moveTo(p: Project, ids: string[], to?: number, track?: string): Outcome {
   const moving = byTime(p, ids), [first] = moving
@@ -82,7 +88,15 @@ function moveTo(p: Project, ids: string[], to?: number, track?: string): Outcome
   const lead = moving.find((item) => (placement?.to.get(item.id) ?? item.track ?? 'main') === 'main'), cut = (lead?.start ?? 0) + dt
   const project = moveItems(p, ids, { dt, placement, cut })
   keepWithShot(p, moving, project)
-  return { project, follow: { own: ids }, ids, notes: lead ? cutNote(p, cut, byId(project, lead.id).start) : [] }
+  const several = project.segments.filter(({ id }) => ids.includes(id)).length > 1
+  const notes = lead ? cutNote(p, cut, byId(project, lead.id).start, several) : []
+  const stays = moving.every((item) => {
+    const { start, track } = byId(project, item.id)
+    return Math.abs(start - item.start) <= 0.0005 && track === item.track
+  })
+  if (notes.length && stays && moving.some((item) => item.track))
+    notes[0] = `Nothing was moved, the other chosen items included: the main track magnet is on, and the cut nearest to ${rounded(cut)} s, where the ${several ? 'first shot' : 'shot'} would go, is where it already stands.`
+  return { project, follow: { own: ids }, ids, notes: [...notes, ...spacingNote(p, moving, project)] }
 }
 const move: Command = {
   name: 'move',
@@ -128,10 +142,10 @@ const move: Command = {
       return { project, follow: {}, ids, time: project.segments[other].start }
     }
     if (track === 'up' || track === 'down') {
-      const project = stepItems(p, ids, track === 'up' ? 1 : -1)
-      keepWithShot(p, byTime(p, ids), project)
+      const moving = byTime(p, ids), project = stepItems(p, ids, track === 'up' ? 1 : -1)
+      keepWithShot(p, moving, project)
       const why = sharedKind(p, ids.map((id: string) => byId(p, id))) ? `There is no track further ${track}.` : 'These items are on different kinds of tracks, so they stay.'
-      return { project, follow: { own: ids }, ids, notes: project === p ? [why] : [] }
+      return { project, follow: { own: ids }, ids, notes: project === p ? [why] : spacingNote(p, moving, project) }
     }
     return moveTo(p, ids, to, track)
   },

@@ -153,8 +153,9 @@ const add: Command = {
   },
 }
 /** Says where a shot went when the magnet did not let it start at the time asked for. */
-export const cutNote = (p: Project, asked: number, start: number) =>
-  p.magnet && Math.abs(start - asked) > 0.0005 ? [`The main track magnet is on, so the shot went in at the nearest cut and starts at ${rounded(start)} s.`] : []
+export const cutNote = (p: Project, asked: number, start: number, several = false) =>
+  p.magnet && Math.abs(start - asked) > 0.0005
+    ? [`The main track magnet is on, so the ${several ? 'shots went in at the nearest cut and the first starts' : 'shot went in at the nearest cut and starts'} at ${rounded(start)} s.`] : []
 
 const removeMedia: Command = {
   name: 'media remove',

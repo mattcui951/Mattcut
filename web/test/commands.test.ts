@@ -7,7 +7,7 @@ import { stateOf } from '../src/commands/state'
 import { blank, type Project } from '../src/project'
 import { allItems, updateItems } from '../src/selection'
 import { Session, type Cursor, type Origin } from '../src/session'
-import { clip, example, shot, title } from './session-example'
+import { clip, example, shot, title, track } from './session-example'
 
 function opened(p = example()) {
   const saved: { project: Project; revision: number }[] = [], at: Cursor = { time: 0, ids: [] }
@@ -158,6 +158,39 @@ test('a move that would put an item before 0 is refused and changes nothing', as
   // Exactly 0 is allowed.
   assert.deepEqual(place((await after('move', { item: ['y', 'z'], by: -1 }, { ...example(), overlays: example().overlays!.slice(1) })).p, 'z'), [0, 4, 'o2'])
   assert.deepEqual(place((await after('move', { item: ['m2', 'high'], to: 0 })).p, 'high').slice(0, 2), [3, 6])
+})
+
+const spacing = 'The main track magnet is on, so the moved shots now stand side by side and their spacing was not kept.'
+/** Three shots of which the first is very short, and nothing else. */
+const uneven = (): Project => ({ ...example(), segments: [shot('m1', 0, 0.5), shot('m2', 0.5, 5), shot('m3', 5, 9)], overlays: [], texts: [], audio: [] })
+
+test('a move says when the magnet did not keep the spacing', async () => {
+  const { p, result } = await after('move', { item: ['m1', 'm3'], to: 4.5 }, uneven())
+  assert.deepEqual(['m2', 'm1', 'm3'].map((id) => place(p, id)[0]), [0, 4.5, 5])
+  assert.deepEqual(result.notes, [spacing])
+  const down = await after('move', { item: ['x', 'y'], track: 'down' }, { ...uneven(), overlays: [shot('x', 1, 2, { track: 'o1' }), shot('y', 4, 6, { track: 'o1' })] })
+  assert.deepEqual([place(down.p, 'x')[2], place(down.p, 'y')[2], place(down.p, 'y')[0] - place(down.p, 'x')[0]], [undefined, undefined, 1])
+  assert.deepEqual(down.result.notes, [spacing])
+})
+
+test('a move of several shots says where the first one starts', async () => {
+  const { p, result } = await after('move', { item: ['m1', 'm3'], to: 1 }, uneven())
+  assert.deepEqual(['m1', 'm3'].map((id) => place(p, id)[0]), [0, 0.5])
+  assert.deepEqual(result.notes, ['The main track magnet is on, so the shots went in at the nearest cut and the first starts at 0 s.', spacing])
+})
+
+test('a move says when nothing moved because the shots already stand at the nearest cut', async () => {
+  const nothing = (which: string) => `Nothing was moved, the other chosen items included: the main track magnet is on, and the cut nearest to 4 s, where the ${which} would go, is where it already stands.`
+  const over = { overlays: [shot('x', 1, 3, { track: 'o1' })], texts: [], audio: [], tracks: [track('main', 'main'), track('o1', 'overlay')] }
+  for (const [segments, note] of [
+    [[shot('m1', 0, 5), shot('m2', 5, 9)], nothing('shot')],
+    [[shot('m1', 0, 5), shot('m2', 5, 7), shot('m3', 7, 9)], nothing('first shot')],
+  ] as const) {
+    const start = { ...example(), ...over, segments: [...segments] }, item = ['x', ...segments.slice(1).map(({ id }) => id)]
+    const { p, result } = await after('move', { item, to: 0 }, start)
+    assert.deepEqual(item.map((id) => place(p, id)), item.map((id) => place(start, id)))
+    assert.deepEqual([result.changed, result.notes], [false, [note]])
+  }
 })
 
 test('add takes a part of a source to the end, to the nearest cut, to a free place or above', async () => {
