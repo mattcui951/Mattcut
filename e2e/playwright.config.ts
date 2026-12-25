@@ -31,6 +31,7 @@ export default defineConfig({
     serviceWorkers: 'block',
     acceptDownloads: true,
     screenshot: 'only-on-failure',
+    trace: 'retain-on-failure',
   },
   projects: [
     { name: 'browser', testDir: './browser', use: { launchOptions } },
