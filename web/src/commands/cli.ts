@@ -14,6 +14,7 @@ const options: Parameter[] = [
 const plain: Command[] = [
   { name: 'help', about: 'Shows how to work, or everything about one command.', examples: ['mattcut help', 'mattcut help move'], parameters: [{ name: 'command', type: 'text', positional: true, about: 'The command.' }], changes: false },
   { name: 'commands', about: 'Lists all commands. With --json it has all their parameters.', examples: ['mattcut commands --json'], parameters: [], changes: false },
+  { name: 'quit', about: 'Closes MattCut when it runs without a window.', examples: ['mattcut quit'], parameters: [], changes: false },
 ]
 const codes = {
   0: 'done', 1: 'refused by an editing rule', 2: 'wrong use', 3: 'not found', 4: 'busy, or the project changed meanwhile',
@@ -92,17 +93,19 @@ export function parse(words: string[]): Line {
   }
 }
 
+/** One object in ASCII, so that no terminal can damage it. */
+export const ascii = (value: unknown) => JSON.stringify(value).replace(/[^\0-\x7f]/g, (letter) => '\\u' + letter.charCodeAt(0).toString(16).padStart(4, '0'))
 /** The answer to a command that was carried out. */
 export function answer({ command, project, revision, value, changed, ids, notes, problems, removed }: Result, json: boolean): string {
   const all = [...problems, ...notes, ...(removed ? [`Removed ${removed} linked ${removed === 1 ? 'item' : 'items'}.`] : [])]
-  if (json) return JSON.stringify({ ok: true, command, project, revision, result: value ?? { changed, ids }, notes: all })
+  if (json) return ascii({ ok: true, command, project, revision, result: value ?? { changed, ids }, notes: all })
   const done = value !== undefined ? find(command).text!(value) : !changed ? 'Nothing changed.' : `Done: ${command}${ids.length ? '  ' + ids.map(short).join(', ') : ''}`
   return [done, ...all].join('\n')
 }
 /** The answer to a command that failed, and the code the program ends with. */
-export function failure(command: string, error: unknown, json: boolean) {
+export function failure(command: string | undefined, error: unknown, json: boolean) {
   const code = codeOf(error), message = error instanceof Error ? error.message : String(error), { hint } = (error ?? {}) as { hint?: string }
-  return { code, text: json ? JSON.stringify({ ok: false, command, code, message, ...(hint && { hint }) }) : `Error: ${message}${hint ? '\n' + hint : ''}` }
+  return { code, text: json ? ascii({ ok: false, command, code, message, ...(hint && { hint }) }) : `Error: ${message}${hint ? '\n' + hint : ''}` }
 }
 
 const columns = (rows: string[][]) => {
@@ -149,6 +152,6 @@ const described = ({ name, about, details = [], examples, changes, parameters }:
 /** The answers of help and commands, which come from the entries alone. */
 export function helpFor({ command: asked, values, json }: Pick<Line, 'command' | 'values' | 'json'>): string {
   const one = asked === 'help' && values.command ? commandOf(values.command.split(' ')).command : undefined
-  if (json) return JSON.stringify({ ok: true, command: asked, result: one ? described(one) : { commands: [...commands, ...plain].map(described), options, codes } })
+  if (json) return ascii({ ok: true, command: asked, result: one ? described(one) : { commands: [...commands, ...plain].map(described), options, codes } })
   return one ? about(one) : asked === 'help' ? overview() : list().join('\n')
 }

@@ -22,6 +22,7 @@ Commands
   project set     Changes the settings of the project.
   help            Shows how to work, or everything about one command.
   commands        Lists all commands. With --json it has all their parameters.
+  quit            Closes MattCut when it runs without a window.
 
 See mattcut help <command> for its parameters and examples.
 

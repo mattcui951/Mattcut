@@ -45,6 +45,9 @@ const importFiles: Command = {
     { name: 'files', type: 'file', positional: true, needed: true, repeated: true, about: 'The files to add.' },
     { name: 'media-only', type: 'switch', about: 'Adds videos and pictures to Media and puts nothing on the timeline.' },
   ],
+  valid({ files }) {
+    if (files?.includes('-')) throw new CommandError(2, 'import takes files by path, not from standard input.')
+  },
   async load({ files, mediaOnly }): Promise<Imported> {
     const captions = (files as File[]).filter(isCaptions), music = (files as File[]).filter(isMusic)
     if (mediaOnly && (captions.length || music.length)) throw new CommandError(2, 'Only videos and pictures can be added with --media-only.')

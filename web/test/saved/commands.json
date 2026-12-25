@@ -432,6 +432,17 @@
         ],
         "changes": false,
         "parameters": []
+      },
+      {
+        "name": "quit",
+        "about": "Closes MattCut when it runs without a window.",
+        "details": [],
+        "usage": "mattcut quit",
+        "examples": [
+          "mattcut quit"
+        ],
+        "changes": false,
+        "parameters": []
       }
     ],
     "options": [
