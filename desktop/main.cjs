@@ -20,6 +20,7 @@ protocol.registerSchemesAsPrivileged([{
 }])
 
 let mainWindow
+let runInWindow
 let commandPage
 let channel
 let updateTimer
@@ -102,7 +103,7 @@ function protectNavigation(contents, isAllowed) {
   })
 }
 
-function createWindow() {
+function createWindow(project) {
   mainWindow = new BrowserWindow({
     title: 'MattCut',
     width: 1440,
@@ -128,7 +129,21 @@ function createWindow() {
     mainWindow = undefined
     if (!mac) channel?.windowClosed()
   })
-  return mainWindow.loadURL(appURL)
+  const loaded = mainWindow.loadURL(appURL + (project ? '?project=' + encodeURIComponent(project) : ''))
+  runInWindow = scriptsIn(mainWindow, loaded)
+  return loaded
+}
+
+/** Runs scripts in the page of a window once it has loaded. A script in a page that is gone never ends by itself. */
+function scriptsIn(window, loaded) {
+  const gone = new Promise((_, failed) => {
+    const fail = () => failed(Error('The page is gone.'))
+    window.once('closed', fail)
+    window.webContents.once('render-process-gone', fail)
+  })
+  gone.catch(() => {})
+  loaded.catch(() => {})
+  return (script) => Promise.race([gone, loaded.then(() => window.webContents.executeJavaScript(script))])
 }
 
 /** The page that carries out commands. Nobody sees or hears it. */
@@ -141,15 +156,11 @@ function openCommandPage() {
   contents.setWindowOpenHandler(() => ({ action: 'deny' }))
   protectNavigation(contents, () => false)
   contents.once('render-process-gone', () => window.destroy())
-  // A script that runs in a page which is gone never ends by itself.
-  const gone = new Promise((_, failed) => window.once('closed', () => {
-    commandPage = undefined
-    failed(Error('The page is gone.'))
-  }))
-  gone.catch(() => {})
-  const loaded = window.loadURL(appURL + '?commands=1')
-  return { window, run: (script) => Promise.race([gone, loaded.then(() => contents.executeJavaScript(script))]) }
+  window.once('closed', () => { commandPage = undefined })
+  return { window, run: scriptsIn(window, window.loadURL(appURL + '?commands=1')) }
 }
+
+const commandScript = (message) => `mattcutCommand(${JSON.stringify(message)})`
 
 function listen() {
   return openChannel({
@@ -157,9 +168,17 @@ function listen() {
     version: app.getVersion(),
     runPage(message) {
       commandPage ??= openCommandPage()
-      return commandPage.run(`mattcutCommand(${JSON.stringify(message)})`)
+      return commandPage.run(commandScript(message))
     },
     closePage: () => commandPage?.window.destroy(),
+    runWindow: async (message) => runInWindow(commandScript(message)),
+    showWindow(project) {
+      hidden = false
+      return openWindow(project).catch((error) => {
+        reportStartupError(error)
+        throw error
+      })
+    },
     hasWindow: () => !!mainWindow,
     stays: () => mac && !hidden,
     quit: () => app.quit(),
@@ -258,14 +277,14 @@ async function start() {
   await Promise.all([openWindow(), listen().catch((error) => console.error('MattCut takes no commands:', error.code))])
 }
 
-async function openWindow() {
+async function openWindow(project) {
   if (mainWindow) {
     if (mainWindow.isMinimized()) mainWindow.restore()
     mainWindow.focus()
     return
   }
   app.dock?.show()
-  await createWindow()
+  await createWindow(project)
   if (!updateTimer) configureUpdates()
 }
 

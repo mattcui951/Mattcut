@@ -10,12 +10,20 @@ const { openChannel, channelFile, idleTime, lineTime, messageLimit } = require('
 /** A MattCut without Electron. `page` answers instead of the hidden page. */
 async function running(t, page = ({ words }) => ({ code: 0, output: words.join(' '), error: '' })) {
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'mattcut-channel-'))
-  const app = { window: false, stays: false, quits: 0, closed: 0, messages: [], profile }
+  const app = { window: false, stays: false, quits: 0, closed: 0, messages: [], profile, inWindow: [], shown: [], editor: () => undefined }
   app.channel = await openChannel({
     profile, version: '1.0.0',
     runPage: async (message, progress) => {
       app.messages.push(message)
       return page(message, progress)
+    },
+    runWindow: async (message) => {
+      app.inWindow.push(message)
+      return app.editor(message)
+    },
+    showWindow: async (project) => {
+      app.window = true
+      app.shown.push(project)
     },
     closePage: () => app.closed++, hasWindow: () => app.window, stays: () => app.stays, quit: () => app.quits++,
   })
@@ -246,4 +254,48 @@ test('when the window closes, MattCut goes on until the running command is done'
     await new Promise((next) => setImmediate(next))
     assert.equal(app.closed, reopened ? 1 : 2)
   }
+})
+
+const yes = { code: 0, output: 'yes', error: '' }
+
+test('a command for the project in the window is carried out there', async (t) => {
+  const app = await running(t, ({ open }) => (open ? { inWindow: open.id } : { ask: true, save: true }))
+  app.window = true
+  app.editor = (message) => (message.ask ? { id: 'a', name: 'A' } : yes)
+  assert.deepEqual(JSON.parse(await send(app, message(app, { input: 'eA==' }))), yes)
+  assert.deepEqual(app.messages.map(({ open }) => open), [undefined, { id: 'a', name: 'A' }])
+  assert.deepEqual(app.inWindow, [{ ask: true, save: true }, { words: ['help'], input: 'eA==', project: 'a', last: false }])
+})
+
+test('when the window has another project by then, the command looks for its own once more', async (t) => {
+  const app = await running(t, ({ open }) => (open ? { inWindow: 'a' } : { ask: true }))
+  app.window = true
+  app.editor = (message) => (message.ask ? {} : message.last ? { ...yes, output: 'busy' } : undefined)
+  assert.equal(JSON.parse(await send(app, message(app))).output, 'busy')
+  assert.deepEqual(app.inWindow.map(({ ask, last }) => ask ?? last), [true, false, true, true])
+})
+
+test('when the window closes before it gets the command, the hidden page carries it out', async (t) => {
+  const app = await running(t, ({ window }) => (window ? { inWindow: 'a' } : yes))
+  app.window = true
+  app.editor = () => { app.window = false }
+  assert.deepEqual(JSON.parse(await send(app, message(app))), yes)
+  Object.assign(app, { window: true, editor: () => { throw Error('gone') } })
+  assert.equal(await send(app, message(app)), '', 'whether the window did it is not known')
+  assert.equal(app.closed, 0, 'the hidden page has nothing to do with it')
+})
+
+test('a window that closes while it is asked has no project', async (t) => {
+  const app = await running(t, ({ open }) => (open ? { ...yes, output: JSON.stringify(open) } : { ask: true }))
+  Object.assign(app, { window: true, editor: () => { throw Error('gone') } })
+  assert.equal(JSON.parse(await send(app, message(app))).output, '{}')
+})
+
+test('only a command that asks for it shows the window', async (t) => {
+  const app = await running(t, ({ words: [word] }) => (word === 'open' ? { show: 'b', notes: ['n'] } : yes))
+  app.editor = () => yes
+  await send(app, message(app))
+  assert.deepEqual([app.shown, app.inWindow], [[], []])
+  assert.deepEqual(JSON.parse(await send(app, message(app, { words: ['open'] }))), yes)
+  assert.deepEqual([app.shown, app.inWindow], [['b'], [{ words: ['open'], show: 'b', notes: ['n'] }]])
 })

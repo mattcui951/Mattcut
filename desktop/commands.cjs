@@ -43,10 +43,12 @@ function openMessage(line, key) {
 
 /**
  * Opens the channel and writes its name and key into the profile.
- * `runPage` carries out a command in the hidden page and reports its progress, and `closePage` closes that page if there is one.
+ * `runPage` carries out a command in the hidden page and reports its progress. It throws only when that page is gone or could not load,
+ * because the page answers every other error itself. `closePage` closes the page if there is one.
+ * `runWindow` does the same in the window, and `showWindow` shows the window. A new one opens with the project of the id.
  * `stays` says whether MattCut goes on without a window, as an app on macOS does after its window was closed.
  */
-async function openChannel({ profile, version, runPage, closePage, hasWindow, stays, quit }) {
+async function openChannel({ profile, version, runPage, closePage, runWindow, showWindow, hasWindow, stays, quit }) {
   const file = channelFile(profile), id = randomBytes(16).toString('hex'), key = Buffer.from(randomBytes(32).toString('hex'))
   const name = process.platform === 'win32' ? `\\\\.\\pipe\\mattcut-${id}` : path.join(os.tmpdir(), `mattcut-${id}.sock`)
   let running = 0, ending = false, quitting = false, idle
@@ -68,9 +70,35 @@ async function openChannel({ profile, version, runPage, closePage, hasWindow, st
       if (!hasWindow() && !stays()) quit()
     }, idleTime)
   }
+  async function inPage(message, progress) {
+    try {
+      return await runPage(message, progress)
+    } catch (error) {
+      closePage()
+      throw error
+    }
+  }
   async function carryOut(message, progress) {
+    let open, last = false
     for (;;) {
-      const { quit: asked, ...answer } = await runPage({ ...message, window: hasWindow(), busy: running > 1 }, progress)
+      const { quit: asked, ask, inWindow, show, ...answer } = await inPage({ ...message, window: hasWindow(), busy: running > 1, ...(open && { open }) }, progress)
+      if (ask) {
+        // A window that closes at this moment has no project.
+        open = await runWindow({ ask, save: answer.save }).catch(() => ({}))
+        continue
+      }
+      if (show) {
+        await showWindow(show)
+        return runWindow({ words: message.words, show, notes: answer.notes })
+      }
+      if (inWindow !== undefined) {
+        const done = hasWindow() && await runWindow({ words: message.words, input: message.input, project: inWindow, last })
+        if (done) return done
+        // The window has another project by now, so the command looks for its own once more.
+        last = true
+        open = undefined
+        continue
+      }
       if (!asked) return answer
       // A window can have opened, or a command can have come, while the page read the words.
       if (hasWindow() || running > 1) continue
@@ -95,9 +123,8 @@ async function openChannel({ profile, version, runPage, closePage, hasWindow, st
           else socket.end(JSON.stringify(answer) + '\n', sent)
         })
       } catch {
-        // The page is gone. Whether the command did its work is not known, so nothing is answered.
+        // The page or the window is gone. Whether the command did its work is not known, so nothing is answered.
         socket.destroy()
-        closePage()
       } finally {
         if (!--running) rest()
       }
