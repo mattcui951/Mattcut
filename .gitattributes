@@ -2,3 +2,5 @@
 *.mp4 binary
 *.wav binary
 *.jpg binary
+*.woff2 binary
+web/src/fonts/IBMPlexMono-LICENSE.txt -text

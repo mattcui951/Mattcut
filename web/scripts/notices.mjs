@@ -1,6 +1,6 @@
 import { readFileSync, readdirSync } from 'node:fs'
 import { join, resolve } from 'node:path'
-import { adapted, fonts, models, sharedTexts } from './notices-list.mjs'
+import { adapted, answers, fonts, models, sharedTexts } from './notices-list.mjs'
 
 const file = 'THIRD-PARTY-NOTICES.txt'
 const accepted = [
@@ -23,6 +23,9 @@ const licenseFiles = {
   'onnxruntime-common': 'public/speakers/LICENSE-ONNXRuntime.txt',
 }
 const notes = {
+  '@huggingface/transformers': [
+    'Transformers.js also holds short pieces adapted from these answers on Stack Overflow:', ...answers,
+  ].join('\n'),
   mediabunny: 'The source code of this version is available at the address above under the Mozilla Public License 2.0.',
   'onnxruntime-web': 'The notices of the software inside ONNX Runtime are in speakers/NOTICE-ONNXRuntime.txt.',
 }
@@ -89,6 +92,10 @@ export function noticesText(folders, root) {
     return { ...one, version: `(Adapted by Transformers.js ${checkedTransformers})`, text: read(join(root, one.text)) }
   })
   const fontEntries = fonts.map((font) => {
+    if (!font.package) {
+      checkLicense(font.name, font.license)
+      return { ...font, text: read(join(root, font.text)) }
+    }
     const { version, license, text, source } = readPackage(join(root, 'node_modules', font.package), root)
     return { ...font, version: `(${font.package} ${version})`, license, text, source }
   })

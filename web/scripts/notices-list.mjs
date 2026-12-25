@@ -61,14 +61,27 @@ export const adapted = [
   },
 ]
 
-/** Version, licence and licence text come from the installed package. */
+const bySa = (version) => `CC BY-SA ${version} (https://creativecommons.org/licenses/by-sa/${version}/)`
+/** Answers on Stack Overflow that Transformers.js names as adapted in its source, with the author and the licence. */
+export const answers = [
+  `https://stackoverflow.com/a/71091338/13989043 (no longer on the site, archived copy: https://web.archive.org/web/20221205172120/https://stackoverflow.com/questions/15251879/how-to-check-if-a-variable-is-a-typed-array-in-javascript/29651223), kungfooman, ${bySa('4.0')}`,
+  `https://stackoverflow.com/a/6768642/13989043, ninjagecko, ${bySa('4.0')}`,
+  `https://stackoverflow.com/a/43053803, rsp, ${bySa('4.0')}`,
+  `https://stackoverflow.com/a/42919752/13989043, gyre, ${bySa('3.0')}`,
+  `https://stackoverflow.com/a/55142565, anneb, ${bySa('4.0')}`,
+]
+
+/** With `package`, the version, licence, source and licence text come from the installed package. */
 export const fonts = [
   {
     name: 'IBM Plex Mono',
-    package: '@fontsource/ibm-plex-mono',
+    version: 'v6.3.0, font version 2.3',
     copyright: 'Copyright © 2017 IBM Corp. with Reserved Font Name "Plex"',
+    license: 'OFL-1.1',
+    text: 'src/fonts/IBMPlexMono-LICENSE.txt',
+    source: 'https://github.com/IBM/plex/releases/tag/v6.3.0',
     original: 'https://github.com/IBM/plex',
-    changes: 'None. The reduced font file is the one that Fontsource distributes.',
+    changes: 'None. The file is the one that IBM publishes.',
   },
   {
     name: 'Inter',
