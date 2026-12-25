@@ -51,6 +51,27 @@ test('[CLI-04] a hidden start shows no window, asks for no update and leaves the
   expect(t.state()).toMatchObject({ pid: t.channel().pid, fetches: 0 })
 })
 
+test('[CLI-31] when PowerShell is blocked the command says so at once and works through an open window', async ({ terminal: t }) => {
+  test.skip(process.platform !== 'win32', 'Only Windows starts MattCut through PowerShell')
+  for (const how of ['missing', 'refused']) {
+    t.env.E2E_POWERSHELL = how
+    const began = Date.now(), { code, stdout, stderr } = await t.run(['help'])
+    expect(Date.now() - began).toBeLessThan(5000)
+    expect([code, stdout, lines(stderr)]).toEqual([6, '', 'Error: MattCut could not start.\nOpen MattCut yourself and try the command again.\n'])
+    expect(existsSync(t.file)).toBe(false)
+  }
+  const closed = t.open()
+  await expect.poll(() => existsSync(t.file)).toBe(true)
+  for (const how of ['missing', 'refused']) {
+    t.env.E2E_POWERSHELL = how
+    expect((await t.run(['help'])).code).toBe(0)
+  }
+  // The window answers, not a hidden MattCut.
+  expect((await t.run(['quit'])).code).toBe(4)
+  await t.end()
+  await closed
+})
+
 test('[CLI-05] two commands at once start one MattCut and both get their answer', async ({ terminal: t }) => {
   const both = await Promise.all([t.run(['onne']), t.run(['twoo'])])
   expect(both.map(({ code, stderr }) => [code, lines(stderr).split('\n')[0]])).toEqual([[2, 'Error: There is no command "onne".'], [2, 'Error: There is no command "twoo".']])

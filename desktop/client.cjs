@@ -80,6 +80,8 @@ const failed = (words, code, message, hint) => ({
   error: `Error: ${message}${hint ? '\n' + hint : ''}`,
 })
 
+const notStarted = (words) => failed(words, 6, 'MattCut could not start.', 'Open MattCut yourself and try the command again.')
+
 /** A connection to the MattCut that wrote the channel file, if it still runs. */
 async function reach(profile) {
   let channel
@@ -114,19 +116,22 @@ async function ask({ socket, key, version }, message, progress) {
   return undefined
 }
 
-/** Carries out a command and gives the code, the output and the text of an error. `start` starts MattCut without a window. */
+/** Carries out a command and gives the code, the output and the text of an error. `start` starts MattCut without a window, and calls the function it gets when that failed. */
 async function carryOut({ words, folder, input, profile, version, start, progress, wait = waits }) {
   // With any other words the page says what is wrong with them.
   const onlyQuit = words[0] === 'quit' && (words.length === 1 || (words.length === 2 && words[1] === '--json')), began = Date.now()
-  let started = -Infinity, channel
-  while (!(channel = await reach(profile))) {
+  let started = -Infinity, broken = false, channel
+  for (;;) {
+    // One that somebody else has just opened still answers, so the connection is tried once more after a failed start.
+    const giveUp = broken
+    if ((channel = await reach(profile))) break
     if (onlyQuit) return { code: 0, output: wantsJSON(words) ? JSON.stringify({ ok: true, command: 'quit', closed: false }) : 'MattCut was not running.', error: '' }
     const now = Date.now()
-    if (now - began >= wait.limit) return failed(words, 6, 'MattCut could not start.')
+    if (giveUp || now - began >= wait.limit) return notStarted(words)
     // One that is still closing sends the new one away, so another one follows.
     if (now - started >= wait.again) {
       started = now
-      start()
+      start(() => { broken = true })
     }
     await delay(wait.look)
   }
@@ -138,18 +143,26 @@ async function carryOut({ words, folder, input, profile, version, start, progres
     failed(words, 4, 'MattCut closed before it answered.', 'Read state to see whether the change was made.')
 }
 
-function startHidden(profile, app) {
-  const env = { ...process.env, ELECTRON_NO_ATTACH_CONSOLE: '1' }, words = [...(app.isPackaged ? [] : [app.getAppPath()]), '--user-data-dir=' + profile, '--hidden']
+/** What `spawn` gets to start a program that goes on after the client. */
+function startOf(program, words, env, windows = process.platform === 'win32') {
   // Without holding on to the working folder.
-  const options = { stdio: 'ignore', env, cwd: path.dirname(process.execPath) }
-  const child = process.platform === 'win32'
+  const options = { stdio: 'ignore', env, cwd: path.dirname(program) }
+  return windows
     // Electron leaves the pipes of the caller open for a child, so a program that reads the output would wait until MattCut ends.
-    ? spawn(path.join(process.env.SystemRoot, 'System32/WindowsPowerShell/v1.0/powershell.exe'),
+    ? [path.join(process.env.SystemRoot, 'System32/WindowsPowerShell/v1.0/powershell.exe'),
       ['-NoProfile', '-NonInteractive', '-Command', '[void][Diagnostics.Process]::Start($env:MATTCUT_START, $env:MATTCUT_START_WORDS)'],
-      { ...options, windowsHide: true, env: { ...env, MATTCUT_START: process.execPath, MATTCUT_START_WORDS: words.map(quoteWord).join(' ') } })
+      { ...options, windowsHide: true, env: { ...env, MATTCUT_START: program, MATTCUT_START_WORDS: words.map(quoteWord).join(' ') } }]
     // Without the console of the terminal, which would end it too.
-    : spawn(process.execPath, words, { ...options, detached: true })
-  child.on('error', () => {}).unref()
+    : [program, words, { ...options, detached: true }]
+}
+/** Starts a program, and calls `broken` when that failed. */
+function launch(program, words, env, broken) {
+  spawn(...startOf(program, words, env)).on('error', broken)
+    // On Windows this is the end of PowerShell, elsewhere that of the program itself.
+    .on('exit', (code) => { if (process.platform === 'win32' && code !== 0) broken() }).unref()
+}
+function startHidden(profile, app, broken) {
+  launch(process.execPath, [...(app.isPackaged ? [] : [app.getAppPath()]), '--user-data-dir=' + profile, '--hidden'], { ...process.env, ELECTRON_NO_ATTACH_CONSOLE: '1' }, broken)
 }
 
 /** Writes texts to a stream. `written` waits until all of them are out. */
@@ -181,10 +194,10 @@ async function runClient(app) {
     const input = words.includes('-') ? await readInput(process.platform === 'win32' ? fs.createReadStream('', { fd: 0 }) : process.stdin) : ''
     answer = input === undefined ? failed(words, 2, 'The text on standard input is larger than 20 MB.') : await carryOut({
       words, folder: process.cwd(), input, profile, version: app.getVersion(),
-      start: () => startHidden(profile, app), progress: errors.print,
+      start: (broken) => startHidden(profile, app, broken), progress: errors.print,
     })
   } catch {
-    answer = failed(words, 6, 'MattCut could not start.')
+    answer = notStarted(words)
   }
   out.print(answer.output)
   errors.print(answer.error)
@@ -192,4 +205,4 @@ async function runClient(app) {
   app.exit(answer.code)
 }
 
-module.exports = { isClient, splitLine, quoteWord, wordsOf, profileFor, readInput, printer, carryOut, runClient }
+module.exports = { isClient, splitLine, quoteWord, wordsOf, profileFor, readInput, printer, startOf, launch, carryOut, runClient }

@@ -5,10 +5,11 @@ const os = require('node:os')
 const path = require('node:path')
 const { Readable, Writable } = require('node:stream')
 const test = require('node:test')
-const { carryOut, isClient, printer, profileFor, quoteWord, readInput, splitLine, wordsOf } = require('../client.cjs')
+const { carryOut, isClient, launch, printer, profileFor, quoteWord, readInput, splitLine, startOf, wordsOf } = require('../client.cjs')
 const { channelFile, openChannel } = require('../commands.cjs')
 const { awkward } = require('./shells.cjs')
 
+const notStarted = 'Error: MattCut could not start.\nOpen MattCut yourself and try the command again.'
 const wait = { limit: 400, again: 100, look: 10 }
 function folder(t) {
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'mattcut-client-'))
@@ -124,11 +125,51 @@ test('the name of a MattCut that ended is not used, even when another program wa
 test('a MattCut that does not start gives code 6', async (t) => {
   const profile = folder(t)
   let starts = 0
-  assert.deepEqual(await command(profile, { start: () => starts++ }), { code: 6, output: '', error: 'Error: MattCut could not start.' })
+  assert.deepEqual(await command(profile, { start: () => starts++ }), { code: 6, output: '', error: notStarted })
   assert.ok(starts >= 2 && starts <= 5, String(starts))
   const { output, error } = await command(profile, { words: ['state', '--json'], start() {} })
-  assert.deepEqual(JSON.parse(output), { ok: false, code: 6, message: 'MattCut could not start.' })
-  assert.equal(error, 'Error: MattCut could not start.')
+  assert.deepEqual(JSON.parse(output), { ok: false, code: 6, message: 'MattCut could not start.', hint: 'Open MattCut yourself and try the command again.' })
+  assert.equal(error, notStarted)
+})
+
+test('a failed start is answered at once', async (t) => {
+  const began = Date.now()
+  let starts = 0
+  const start = (broken) => {
+    starts++
+    setTimeout(broken, 20)
+  }
+  assert.deepEqual(await command(folder(t), { start, wait: { ...wait, limit: 30_000, again: 2000 } }), { code: 6, output: '', error: notStarted })
+  assert.ok(Date.now() - began < 1000)
+  assert.equal(starts, 1)
+})
+
+test('a MattCut that appears in the moment of a failed start gets the command', async (t) => {
+  const profile = folder(t)
+  const start = (broken) => void mattcut(t, profile).then(broken)
+  assert.equal((await command(profile, { start })).output, 'help')
+})
+
+test('a program that cannot be started is a failed start', async () => {
+  let limit
+  const late = new Promise((_, failed) => { limit = setTimeout(() => failed(Error('Nothing was said.')), 20_000) })
+  await Promise.race([new Promise((broken) => launch(path.join(os.tmpdir(), 'no-mattcut-here.exe'), ['a b'], process.env, broken)), late])
+  clearTimeout(limit)
+})
+
+test('the start on Windows shows no window, reads no profile and takes the names from outside its code', { skip: process.platform !== 'win32' }, () => {
+  const program = path.join(os.tmpdir(), "a b'中$(exit 9)`&;c.exe"), words = ["x'$(exit 9)`&;c", '--hidden']
+  const [shell, given, { windowsHide, detached, stdio, env }] = startOf(program, words, { A: '1' }, true)
+  assert.match(shell, /powershell\.exe$/)
+  assert.deepEqual(given.slice(0, 3), ['-NoProfile', '-NonInteractive', '-Command'])
+  assert.equal(given.length, 4)
+  assert.doesNotMatch(given[3], /exit|中/)
+  assert.deepEqual([windowsHide, detached, stdio, env.A, env.MATTCUT_START, splitLine(env.MATTCUT_START_WORDS)], [true, undefined, 'ignore', '1', program, words])
+})
+
+test('elsewhere the program is started directly and outlives the terminal', () => {
+  const [program, words, { detached, stdio }] = startOf('/x/MattCut', ['--hidden'], {}, false)
+  assert.deepEqual([program, words, detached, stdio], ['/x/MattCut', ['--hidden'], true, 'ignore'])
 })
 
 test('a MattCut of another version gets no command', async (t) => {
