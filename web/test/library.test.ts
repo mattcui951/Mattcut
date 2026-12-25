@@ -14,11 +14,12 @@ import { madeUpStore } from './made-up-store'
 import { example } from './session-example'
 
 /** The hidden page and the window of one MattCut, with projects a, b, c and d. */
-function mattcut() {
-  const store = madeUpStore(), pages = browser()
+function mattcut(wait?: () => Promise<void>, folder: () => Promise<DraftFolder | undefined> = async () => undefined) {
+  const store = madeUpStore(), pages = browser(wait)
+  if (wait) store.wait = wait
   for (const id of ['d', 'c', 'b', 'a']) store.put({ ...example(), id: id.repeat(8), name: 'Project ' + id }, { revision: 5 })
   const sessions = new Sessions(store, (asked) => new Owner(asked, pages.channel(), pages.locks))
-  const window = new Session(store.saveProject), said: (string | undefined)[] = []
+  const window = new Session(store.saver()), said: (string | undefined)[] = []
   const desk = new Desk(window, (text) => said.push(text), pages.channel(), pages.locks)
   const say = (words: string[], more: Partial<Message> = {}) => carryOut({ words, window: false, busy: false, ...more }, sessions)
   return {
@@ -128,6 +129,27 @@ test('--if-revision is compared with the saved project too', async () => {
     assert.deepEqual(failed(await say([...words, '--project', a, '--if-revision', '4'])), [4, 'Error: The project is at revision 5, not 4, so nothing was changed.\nRead state again.'])
   assert.deepEqual([store.records.size, store.saves, (await store.projects())[0].deleted], [4, 0, false])
   assert.equal((await run('project', 'delete', '--project', a, '--if-revision', '5')).code, 0)
+})
+
+test('a delete that is refused leaves the project open with its steps', async () => {
+  const { run, store } = mattcut()
+  assert.equal((await run('split', '--all', '--at', '1', '--project', a)).revision, 6)
+  assert.equal((await run('project', 'delete', '--project', a, '--if-revision', '5')).message, 'The project is at revision 6, not 5, so nothing was changed.')
+  assert.equal((await run('undo', '--project', a)).code, 0)
+  assert.equal((await run('project', 'delete', '--project', a, '--if-revision', '7')).code, 0)
+  assert.equal((await store.projects()).find(({ id }) => id === a)!.deleted, true)
+})
+
+test('a project whose last change cannot be saved is neither deleted nor copied', async () => {
+  const { say, run, store } = mattcut()
+  store.full = true
+  await run('project', 'rename', 'New', '--project', a)
+  assert.deepEqual(failed(await say(['project', 'delete', '--project', a])), [5, 'Error: The project was not deleted, because its last change could not be saved. No space.'])
+  assert.deepEqual(failed(await say(['project', 'duplicate', '--project', a])), [5, 'Error: The project was not made. No space.'])
+  assert.deepEqual([store.records.size, (await store.projects()).some(({ deleted }) => deleted)], [4, false])
+  store.full = false
+  const { result, revision } = await run('state', '--project', a)
+  assert.deepEqual([result.name, revision], ['New', 6])
 })
 
 test('new, duplicate, delete, undelete and delete for good', async () => {
@@ -288,4 +310,64 @@ test('deleting in the window waits for the command, and one that comes meanwhile
   await settled()
   assert.equal((await run('state', '--project', a)).code, 3)
   assert.deepEqual(pages.locked, [])
+})
+
+test('commands that meet a handover each happen once, in 500 random orders', async (t) => {
+  const { text } = Blob.prototype
+  const went = { page: 0, window: 0, waited: 0, during: 0 }
+  for (let round = 1; round <= 500; round++) {
+    let seed = round * 7919
+    const random = (below: number) => (seed = (seed * 48271) % 2147483647) % below
+    const wait = async () => {
+      for (let turns = random(5); turns; turns--) await new Promise((done) => setImmediate(done))
+    }
+    // Steps are read while the command has the project, so the handover can come in the middle of it.
+    t.mock.method(Blob.prototype, 'text', async function (this: Blob) {
+      const read = await text.call(this)
+      await wait()
+      return read
+    })
+    const { say, run, store, desk, window, pages, said } = mattcut(wait), byPage: number[] = [], byWindow: number[] = []
+    const start = () => window.project.texts!.find(({ id }) => id === 'high')!.start
+    const near = (value: number, wanted: number, what: string) => assert.ok(Math.abs(value - wanted) < 1e-6, `round ${round}: ${what} is ${value}, not ${wanted}`)
+    const sum = (list: number[]) => list.reduce((all, one) => all + one, 0)
+    /** As the main process brings a command to its page. The sum of the ways shows which commands happened, and how often. */
+    async function move(by: number) {
+      const answer = await say(['run', '-', '--project', a], { input: steps([{ command: 'move', item: 'high', by }]) })
+      if ('code' in answer) {
+        assert.equal(answer.code, 0, answer.error)
+        return void byPage.push(by)
+      }
+      assert.deepEqual(answer, { inWindow: a })
+      while (desk.busy) await new Promise((done) => setImmediate(done))
+      assert.equal(window.project.id, a)
+      await window.run('move', { item: 'high', by }, 'command')
+      await window.saved()
+      byWindow.push(by)
+    }
+    await run('state', '--project', a)
+    const queued = [move(0.1), move(0.3)]
+    await wait()
+    let atOpening = NaN
+    const opening = desk.read(a, store.restore).then((draft) => desk.open(a, () => {
+      window.open(draft.project, draft.revision)
+      atOpening = start()
+      near(store.records.get(a)!.project.texts!.find(({ id }) => id === 'high')!.start, atOpening, 'the saved place at the opening')
+    }))
+    for (let turns = random(12); turns && desk.busy; turns--) await new Promise((done) => setImmediate(done))
+    went.during += Number(desk.busy)
+    const third = move(0.9)
+    await Promise.all([...queued, third, opening])
+    await window.saved()
+    near(atOpening, 5 + sum(byPage), 'the place at the opening')
+    near(start(), 6.3, 'the place at the end')
+    const { project, revision } = store.records.get(a)!
+    near(project.texts!.find(({ id }) => id === 'high')!.start, 6.3, 'the saved place')
+    assert.deepEqual([byPage.length + byWindow.length, revision, pages.locked], [3, 8, [a]], `round ${round}`)
+    went.waited += Number(said.length > 0)
+    went.page += byPage.length
+    went.window += byWindow.length
+  }
+  assert.equal(went.waited, 500, 'the window waits for the hidden page in each round')
+  assert.ok(went.page > 100 && went.window > 100 && went.during > 400, JSON.stringify(went))
 })

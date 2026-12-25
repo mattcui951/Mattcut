@@ -6,10 +6,28 @@ type Saved = { project: Project; updated: number; revision: number; old?: true; 
 export function madeUpStore() {
   const records = new Map<string, Saved>()
   let now = 1e12
+  /** Saves of one page. Those of one project happen one after another. */
+  const saver = () => {
+    const last = new Map<string, Promise<void>>()
+    return (project: Project, revision = 0) => {
+      const job = (last.get(project.id) ?? Promise.resolve()).catch(() => {}).then(async () => {
+        await new Promise((done) => setImmediate(done))
+        await store.wait()
+        if (store.full) throw Error('No space.')
+        store.saves++
+        store.put(project, { revision })
+      })
+      last.set(project.id, job)
+      return job
+    }
+  }
   const store = {
-    records, full: false, saves: 0,
+    records, saver, saveProject: saver(), full: false, saves: 0,
+    /** Comes before everything that is read or saved. */
+    wait: async () => {},
     put(project: Project, more: Partial<Saved> = {}) { records.set(project.id, { project, revision: 0, updated: ++now, ...more }) },
     async projects() {
+      await store.wait()
       const list = [...records.values()].sort((a, b) => b.updated - a.updated)
       return list.map(({ project: { id, name, upgradedFrom }, updated, revision, old, deletedAt = 0 }): Draft => ({
         id, name, upgradedFrom, updated, revision, formatVersion: old ? undefined : 3,
@@ -17,15 +35,10 @@ export function madeUpStore() {
       }))
     },
     async restore(id: string) {
+      await store.wait()
       const found = records.get(id)
       if (!found) throw Error('That local project is unavailable.')
       return { project: found.old ? { ...found.project, id: uid(), upgradedFrom: id } : found.project, revision: found.revision }
-    },
-    async saveProject(project: Project, revision = 0) {
-      await new Promise((done) => setImmediate(done))
-      if (store.full) throw Error('No space.')
-      store.saves++
-      store.put(project, { revision })
     },
     async deleteProject(id: string) { records.get(id)!.deletedAt = ++now },
     async undelete(id: string) { records.get(id)!.deletedAt = undefined },

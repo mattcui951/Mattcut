@@ -1,11 +1,12 @@
 type Request = { held: (lock: unknown) => unknown; done: (value: unknown) => void }
-/** Web Locks and a BroadcastChannel in memory, as one browser has them for all of its pages. */
-export function browser() {
+/** Web Locks and a BroadcastChannel in memory, as one browser has them for all of its pages. `wait` comes before each lock and each word. */
+export function browser(wait = async () => {}) {
   const queues = new Map<string, Request[]>(), channels: { onmessage: ((event: MessageEvent) => void) | null }[] = [], words: object[] = []
   function next(name: string) {
     const [first] = queues.get(name) ?? []
     if (!first) return
     queueMicrotask(async () => {
+      await wait()
       first.done(await first.held({ name }))
       queues.get(name)!.shift()
       next(name)
@@ -19,7 +20,7 @@ export function browser() {
       request(name: string, { signal, ifAvailable }: LockOptions, held: (lock: unknown) => unknown) {
         const queue = queues.get(name) ?? []
         queues.set(name, queue)
-        if (ifAvailable && queue.length) return Promise.resolve().then(() => held(null))
+        if (ifAvailable && queue.length) return wait().then(() => held(null))
         return new Promise<unknown>((done, failed) => {
           const request = { held, done }
           signal?.addEventListener('abort', () => {
@@ -33,11 +34,15 @@ export function browser() {
       },
     },
     channel() {
+      let said = Promise.resolve()
       const own: (typeof channels)[number] & { postMessage: (word: object) => void } = {
         onmessage: null,
         postMessage(word) {
           words.push(word)
-          for (const other of channels) if (other !== own) setImmediate(() => other.onmessage?.({ data: structuredClone(word) } as MessageEvent))
+          // The words of a page arrive in their order.
+          said = said.then(() => new Promise<void>((done) => setImmediate(done))).then(wait).then(() => {
+            for (const other of channels) if (other !== own) other.onmessage?.({ data: structuredClone(word) } as MessageEvent)
+          })
         },
       }
       channels.push(own)

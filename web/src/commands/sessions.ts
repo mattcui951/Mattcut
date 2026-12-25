@@ -2,7 +2,7 @@ import type { Owner } from '../owner'
 import type { Project } from '../project'
 import { currentSequence } from '../sequences'
 import { Session } from '../session'
-import { busy, made, save } from './answering'
+import { busy, made } from './answering'
 import { CommandError } from './command'
 
 /** Opening and saving, as project.ts does it. */
@@ -92,11 +92,5 @@ export class Sessions {
       session.close()
     }
     this.owner.letGo(id)
-  }
-  /** As `close`, for a command. */
-  async closeFor(id: string) {
-    const session = this.open.get(id)
-    if (session) await save(session)
-    await this.close(id)
   }
 }

@@ -2,7 +2,7 @@ import { newProject, storedDefaults } from '../new-project'
 import { Kept, Owner } from '../owner'
 import * as saved from '../project'
 import { checkRevision } from '../session'
-import { answered, busy as busyInWindow, done, made, notMade, refuseFiles, runIn, save, type Answer } from './answering'
+import { answered, busy as busyInWindow, done, made, notMade, reasonOf, refuseFiles, runIn, save, type Answer } from './answering'
 import { ascii, helpFor, type Line } from './cli'
 import { CommandError } from './command'
 import { copyOf, findProject, isOld, projectLines, type Listed } from './library'
@@ -109,17 +109,18 @@ async function work(line: Line, message: Message, sessions: Sessions): Promise<A
       }
     }
     async function change(id: string): Promise<Answer> {
-      const { name } = draft
+      const { name } = draft, session = sessions.has(id) ? await sessions.get(id) : undefined
+      checkRevision(ifRevision, session?.revision ?? draft.revision ?? 0)
       if (command === 'project duplicate') {
-        const session = sessions.has(id) ? await sessions.get(id) : undefined
-        if (session) await save(session)
-        checkRevision(ifRevision, session?.revision ?? draft.revision ?? 0)
+        if (session) await made(() => session.saved())
         // As in the Projects dialog the copy does not become the project that opens next.
         const next = open.id ?? drafts.find((one) => !one.original && !one.deleted)?.id ?? id
         const project = await made(() => store.duplicateProject(id, next))
         return done({ command, project, revision: 0, ids: [project.id] }, line)
       }
-      await sessions.closeFor(id)
+      await sessions.close(id).catch((error) => {
+        throw new CommandError(5, 'The project was not deleted, because its last change could not be saved. ' + reasonOf(error))
+      })
       try {
         await sessions.lock(id)
         const [now] = (await store.projects()).filter((one) => one.id === id), revision = now?.revision ?? 0
