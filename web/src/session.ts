@@ -1,8 +1,10 @@
+import { find, load, perform } from './commands'
+import { check, CommandError, type Values } from './commands/command'
 import { followCompound, opened } from './compounds'
 import { timed } from './editing'
 import { blank, saveProject, type Project } from './project'
 import { currentSequence, withSequenceTime } from './sequences'
-import { protect, settle } from './tracks'
+import { protect, same, settle } from './tracks'
 
 /** Who made a change: the person at the screen, or a command from outside of it. */
 export type Origin = 'person' | 'command'
@@ -14,6 +16,25 @@ export type View = {
   /** Angle switches of a running playback, which become cuts with an edit of the person. `step` has the cuts alone. */
   cuts?: (previous: Project, next: Project, time: number) => { step: Project; project: Project } | undefined
   report?: (message: string) => void
+}
+
+/** What a command did. */
+export type Result = {
+  command: string
+  changed: boolean
+  /** The items made or changed, in order. */
+  ids: string[]
+  time?: number
+  notes: string[]
+  problems: string[]
+  /** Linked items that went with their shot. */
+  removed: number
+  /** Where the playhead and the selection were, after undo and redo. */
+  cursor?: Cursor
+  /** The answer of a command that only reads. */
+  value?: unknown
+  project: { id: string; name: string }
+  revision: number
 }
 
 const historyLimit = 40
@@ -162,6 +183,31 @@ export class Session {
     this.past = [...this.past, base].slice(-historyLimit)
     this.future = []
     this.set(next, 'person')
+  }
+  /**
+   * Runs a command. Without files to read the change is there when this returns, before the promise is done.
+   * `done` gets the result at once, so that the interface shows the change and what follows from it together.
+   */
+  async run(name: string, values: Values = {}, origin: Origin = 'person', done?: (result: Result) => void): Promise<Result> {
+    const command = find(name), checked = check(command, values), loading = load(command, checked)
+    const loaded = loading && (await loading)
+    const result: Result = { command: name, changed: false, ids: [], notes: [], problems: [], removed: 0, project: this.project, revision: this.revision }
+    if (command.history) {
+      const step = this.history(command.history === 'undo', origin)
+      if (!step) throw new CommandError(1, `Nothing to ${command.history}.`)
+      Object.assign(result, step, { changed: true })
+    } else if (command.read) result.value = command.read(this.project, this.revision)
+    else {
+      const before = this.project, { project, follow: _, ...outcome } = perform(before, command, checked, loaded)
+      result.changed = !same(before, project, 0)
+      if (result.changed && command.unrecorded) this.set(project, origin)
+      else if (result.changed) this.commit(before, project, origin, outcome.time ?? this.view.cursor().time)
+      Object.assign(result, outcome)
+    }
+    const { id, name: title } = this.project
+    Object.assign(result, { project: { id, name: title }, revision: this.revision })
+    done?.(result)
+    return result
   }
   /** Goes one step back or on. Returns where the playhead and the selection were, or nothing without a step. */
   history(undo: boolean, origin: Origin = 'person'): { cursor?: Cursor } | undefined {

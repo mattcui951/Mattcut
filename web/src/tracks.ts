@@ -160,13 +160,13 @@ export function settle<P extends Timeline>(previous: P, next: P): P {
   }
 }
 
-export function same(a: unknown, b: unknown): boolean {
+export function same(a: unknown, b: unknown, slack = 0.00001): boolean {
   if (a === b) return true
   // Closing gaps may move a shot by a rounding error.
-  if (typeof a === 'number' && typeof b === 'number') return Math.abs(a - b) <= 0.00001
+  if (typeof a === 'number' && typeof b === 'number') return Math.abs(a - b) <= slack
   if (!a || !b || typeof a !== 'object' || typeof b !== 'object' || a instanceof Blob || b instanceof Blob) return false
   const keys = new Set([...Object.keys(a), ...Object.keys(b)])
-  return [...keys].every((key) => same(a[key as keyof typeof a], b[key as keyof typeof b]))
+  return [...keys].every((key) => same(a[key as keyof typeof a], b[key as keyof typeof b], slack))
 }
 
 /** Refuses an edit that changes a locked item, or anything on a locked track. Compares contents, because edits rebuild lists. */

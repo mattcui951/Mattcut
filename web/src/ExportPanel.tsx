@@ -35,12 +35,12 @@ type Result = { url: string; name: string; blob: Blob; format: VideoFormat; vide
 
 export function ExportPanel({
   p,
-  edit,
+  setFps,
   report,
   abort,
 }: {
   p: Project
-  edit: (p: Project) => boolean
+  setFps: (fps: number) => void
   report: (message: string) => void
   abort: RefObject<AbortController | null>
   close: () => void
@@ -239,7 +239,7 @@ export function ExportPanel({
         </label>
         <label>
           Frame rate
-          <select value={fps} disabled={disabled} onChange={(e) => edit({ ...p, fps: +e.target.value })}>
+          <select value={fps} disabled={disabled} onChange={(e) => setFps(+e.target.value)}>
             {[24, 25, 30, 60].map((n) => (
               <option key={n} value={n}>
                 {n} fps

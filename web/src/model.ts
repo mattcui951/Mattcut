@@ -41,6 +41,9 @@ export type Visual = {
   filterStrength?: number
 }
 
+/** How a new overlay lies over the picture. */
+export const pipDefaults: Visual = { x: 0.27, y: 0.26, scale: 0.34, fit: 'fit' }
+
 export const visualChannels = ['x', 'y', 'scaleX', 'scaleY', 'rotation', 'opacity'] as const
 export type VisualChannel = (typeof visualChannels)[number]
 export type VisualKeyframe = { time: number } & Partial<Pick<Visual, VisualChannel>>

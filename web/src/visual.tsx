@@ -29,8 +29,6 @@ import { paintFilterThumbnail } from './compositor'
 import { resolveVisual, visualGeometry } from './render-composition'
 import './visual.css'
 
-export const pipDefaults: Visual = { x: 0.27, y: 0.26, scale: 0.34, fit: 'fit' }
-
 type VisualPatch = Pick<Segment, 'visual' | 'visualKeyframes'>
 type VisualProps = {
   segment: Pick<Segment, 'start' | 'end'> & VisualPatch

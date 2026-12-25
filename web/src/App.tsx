@@ -28,13 +28,15 @@ import {
   Save,
   FolderOpen as OpenFile,
 } from 'lucide-react'
-import { Placement, pipDefaults } from './visual'
-import { readCaptions } from './caption-files'
+import { Placement } from './visual'
+import { CommandError, type Values } from './commands/command'
+import { append, isMusic, replacesSample } from './commands/media'
+import { nameLimit } from './commands/project'
 import { ExportPanel } from './ExportPanel'
 import { LinkedMedia } from './LinkedMedia'
 import { Capture } from './Capture'
 import { useDraftFolder } from './DraftFolder'
-import { followMain, assertEditable, patchShot, stepLayer } from './editing'
+import { followMain, patchShot, stepLayer } from './editing'
 import { AngleGrid } from './AngleGrid'
 import { angleList, applySwitches, hasMulticam, multicamAt, setAngle, type Switch } from './angles'
 import { anglesOf, breakApart, canMulticam, footage, isCompound, leaveCompound, makeCompound, makeMulticam, openCompound, openToDo } from './compounds'
@@ -49,9 +51,8 @@ import { downloadBlob, newerVersion, packageProject, unpackProject } from './por
 import { Timeline } from './Timeline'
 import { adjacentMarker, markerNear } from './markers'
 import { Templates, Slots } from './TemplatePicker'
-import { templateSlots } from './templates'
-import { currentSequence, switchSequence, withSequenceTime, usesClipInOtherSequence } from './sequences'
-import { canSplit, nudgeItems, splitItem, splitItems, stepItems, swapShots, trimTo, underPlayhead } from './items'
+import { currentSequence, switchSequence, withSequenceTime } from './sequences'
+import { canSplit, splitItem, underPlayhead } from './items'
 import type { Trim } from './TrimButtons'
 import type { EditMain } from './dragging'
 import { Inspector, Library } from './Panels'
@@ -61,7 +62,6 @@ import {
   clock,
   demo,
   loadMedia,
-  loadSong,
   projects,
   recut,
   removeExpired,
@@ -82,7 +82,7 @@ import { frameRates, jumpLimits, newProject, ratios, stillLimits } from './new-p
 import { LayoutMenu, useLayout } from './LayoutMenu'
 import { isMac } from './popover'
 import { useGuides } from './guides'
-import { Session, type Cursor } from './session'
+import { Session, type Cursor, type Result } from './session'
 import { usePlayer } from './player'
 import { freeze, freezeName, sourceTime, videoUnder } from './freeze'
 import { readFrame } from './export-client'
@@ -90,11 +90,11 @@ import { usePreviewZoom, zoomChoices, zoomLabel } from './preview-zoom'
 import { useStoredChoice } from './choice'
 import { ItemMenu, type Command, type ItemMenuHandle } from './ItemMenu'
 import {
-  allItems, groupItems, isShot, isText, removeItems, selectAll, toggleItems, ungroupItems, wholeGroups, type AnyItem,
+  allItems, groupItems, isShot, isText, selectAll, toggleItems, ungroupItems, wholeGroups, type AnyItem,
 } from './selection'
 import { SelectionBar } from './SelectionBar'
 import { ImportProblems } from './ImportProblems'
-import { importMedia, whyNot } from './import-problems'
+import { importMedia } from './import-problems'
 import { ProjectList } from './ProjectList'
 import { canHide, canMute } from './TrackLabel'
 import { isLocked, mainLocked, patchTrack, protect, tolerance } from './tracks'
@@ -104,21 +104,10 @@ import { renderParts, useParts } from './parts'
 import { SmoothPlayback } from './SmoothPlayback'
 import { previewDimensions, previewQualities, type PreviewQuality } from './render'
 
-import { exportDimensions, resolutions, type Resolution, type Segment } from './model'
+import { exportDimensions, resolutions, type Segment } from './model'
 
 const offlineMedia = 'Video unavailable here. Relink it in Media or try Chrome. Only a still preview is shown.'
 const clickKey = isMac ? '⌘' : 'Ctrl'
-
-function append(current: Project, clips: Media[]) {
-  let t = current.segments.at(-1)?.end ?? 0
-  const added = clips.map((c) => {
-    const duration = c.kind === 'image' ? (current.stillSeconds ?? c.duration) : c.duration
-    const s = { id: uid(), clipId: c.id, start: t, end: t + duration, locked: false, offset: 0 }
-    t = s.end
-    return s
-  })
-  return { ...current, segments: [...current.segments, ...added], duration: t }
-}
 
 export default function App() {
   const newVersion = useSyncExternalStore(subscribeUpdates, updateReady)
@@ -248,9 +237,19 @@ export default function App() {
       setTool('Clip')
     }
     place(Math.min(t, session.project.duration))
-    if (removed) say(`Removed ${removed} linked ${removed === 1 ? 'item' : 'items'}.`)
+    tellRemoved(removed)
     return true
   }
+  function tellRemoved(removed: number) {
+    if (removed) say(`Removed ${removed} linked ${removed === 1 ? 'item' : 'items'}.`)
+  }
+  /** Runs a command for a button, a key or a panel. `then` shows what follows from the result, together with the change itself. */
+  const act = (name: string, values: Values, then?: (result: Result) => void) =>
+    session.run(name, values, 'person', (result) => {
+      if (result.changed) place(Math.min(result.time ?? time, session.project.duration))
+      tellRemoved(result.removed)
+      then?.(result)
+    }).catch(error)
   const editMain: EditMain = (n, t, own, trimmed) => {
     const { project, removed } = followMain(p, n, own, trimmed)
     return edit(project, t, removed)
@@ -263,13 +262,14 @@ export default function App() {
       stop()
       return
     }
-    const done = session.history(undo)
-    if (!done) return
-    const next = session.project, chosen = done.cursor?.ids ?? []
-    if (currentSequence(next).id !== currentSequence(p).id) setTool('Clip')
-    place(Math.min(done.cursor?.time ?? time, next.duration))
-    setIds(chosen)
-    showPanel(allItems(next).find((item) => item.id === chosen.at(-1)))
+    if (!(undo ? session.canUndo : session.canRedo)) return
+    void session.run(undo ? 'undo' : 'redo', {}, 'person', ({ cursor }) => {
+      const next = session.project, chosen = cursor?.ids ?? []
+      if (currentSequence(next).id !== currentSequence(p).id) setTool('Clip')
+      place(Math.min(cursor?.time ?? time, next.duration))
+      setIds(chosen)
+      showPanel(allItems(next).find((item) => item.id === chosen.at(-1)))
+    }).catch(error)
   }
   function project(n: Project, revision?: number) {
     session.open(n, revision)
@@ -287,9 +287,10 @@ export default function App() {
     tab('preview')
   }
   function error(e: unknown) {
-    say(e instanceof Error ? e.message : 'Could not complete this action.')
+    if (e instanceof CommandError && e.problems) setProblems(e.problems)
+    else say(e instanceof Error ? e.message : 'Could not complete this action.')
   }
-  async function run(name: string, fn: () => Promise<void>) {
+  async function run(name: string, fn: () => Promise<unknown>) {
     stop()
     wait(name)
     try {
@@ -360,6 +361,10 @@ export default function App() {
     const timer = setTimeout(() => say(''), 5200)
     return () => clearTimeout(timer)
   }, [msg])
+  useEffect(() => {
+    // An edit of the person sets the playhead itself. A command moves it only when the project ends before it.
+    if (session.origin === 'command' && !playing && time > p.duration) place(p.duration)
+  }, [p])
   useEffect(() => (playing ? undefined : session.savePlayhead()), [p, ready, time, playing])
   useEffect(() => {
     const finish = () => session.endGesture()
@@ -374,20 +379,9 @@ export default function App() {
       window.removeEventListener('pointercancel', finish, true)
     }
   }, [])
-  function replaceDemo() {
-    return (
-      p.clips.length > 0 &&
-      p.clips.every((c) => !c.file && !c.linked) &&
-      !mainLocked(p) &&
-      !p.overlays?.length &&
-      !p.otherSequences?.length &&
-      !templateSlots(p).length &&
-      !p.segments.some((s) => s.locked || s.visual || s.speed || s.visualKeyframes?.length)
-    )
-  }
   function addLinked(items: Media[]) {
     if (!items.length) return
-    const base = replaceDemo()
+    const base = replacesSample(p)
       ? {
           ...p,
           name: 'My edit',
@@ -414,67 +408,16 @@ export default function App() {
       await run('Opening project…', async () => project(await unpackProject(packaged)))
       return
     }
-    const subtitles = files.filter((f) => /\.(srt|ass|lrc|txt|vtt)$/i.test(f.name))
-    files = files.filter((f) => !subtitles.includes(f))
-    const music = files.filter(
-      (f) => f.type.startsWith('audio/') || /\.(wav|mp3|m4a|aac|flac|ogg)$/i.test(f.name),
-    )
-    await run(music.length ? 'Detecting beats…' : 'Reading footage…', async () => {
-      const loaded: Media[] = [],
-        bad: string[] = []
-      for (const f of files.filter((f) => !music.includes(f))) {
-        const { media, problem } = await importMedia(f)
-        if (media) loaded.push(media)
-        if (problem) bad.push(problem)
-      }
-      let song = p.song
-      if (music.length) {
-        try {
-          song = await loadSong(music[0])
-        } catch {
-          bad.push(await whyNot(music[0], 'sound'))
-        }
-      }
-      const cues = []
-      for (const sub of subtitles) {
-        try {
-          cues.push(...(await readCaptions(sub)))
-        } catch {
-          bad.push(`${sub.name} is ${sub.size ? 'damaged or incomplete' : 'empty'}.`)
-        }
-      }
-      setProblems(bad)
-      if (!loaded.length && song === p.song && !cues.length) return
-      const sample = loaded.length > 0 && replaceDemo()
-      const clips = sample ? loaded : [...p.clips, ...loaded]
-      const replaced = song !== p.song
-      if (sample && !song?.file) song = null
-      let next: Project = {
-        ...p,
-        clips,
-        song,
-        beats: song ? (replaced ? song.analysis.beats : p.beats) : [],
-        musicMix: replaced ? undefined : p.musicMix,
-        texts: [...(p.texts ?? []), ...cues],
-        emphasis: replaced ? 'all' : p.emphasis,
-        name: sample ? 'My edit' : p.name,
-      }
-      if (sample) next = { ...next, segments: [], overlays: [], duration: 0 }
-      if (!mainLocked(p)) next = append(next, loaded)
-      if (!edit(next, loaded.length ? 0 : time)) return
-      setIds(cues.length ? [cues[0].id] : [])
-      setTool(cues.length ? 'Text' : replaced ? 'Beat Cut' : 'Clip')
-      const notices = [
-        music.length > 1 ? 'Only the first song was used. Add more tracks from Audio.' : '',
-        sample ? 'Sample footage replaced. Undo to restore.' : '',
-        loaded.length && mainLocked(p) ? 'Video track locked. Footage added to Media.' : '',
-        replaced && !next.beats.length
-          ? 'No beats found.' + (keyOf('beat') ? ` Use ${keyOf('beat')} to mark beats.` : '')
-          : replaced
-            ? 'Choose Cut to beat to sync footage.'
-            : '',
-      ]
-      say(notices.filter(Boolean).join(' ') || 'Media imported')
+    await run(files.some(isMusic) ? 'Detecting beats…' : 'Reading footage…', () => {
+      const { song } = p
+      return act('import', { files }, ({ changed, ids, notes, problems }) => {
+        setProblems(problems)
+        if (!changed) return
+        const next = session.project, added = new Set(ids), cue = next.texts?.find(({ id }) => added.has(id))
+        setIds(cue ? [cue.id] : [])
+        setTool(cue ? 'Text' : next.song && next.song !== song ? 'Beat Cut' : 'Clip')
+        say(notes.join(' ') || 'Media imported')
+      })
     })
   }
   function change(patch: Partial<Segment>) {
@@ -488,45 +431,28 @@ export default function App() {
   const lock = (ids = targets) => edit(toggleItems(p, ids, 'locked'))
   function split() {
     if (!targets.length) return
-    safe(() => {
-      const { project, rights } = splitItems(p, targets, time)
-      if (edit(project)) setIds(targets.map((id) => rights.get(id) ?? id))
+    void act('split', { item: targets, at: time }, ({ ids }) => {
+      // Those too close to an edge stay whole.
+      const rights = [...ids]
+      setIds(targets.map((id) => (canSplit(items.get(id)!, time) && rights.shift()) || id))
     })
   }
   /** Cuts one item, or everything that is not locked. */
   function cut(at: number, id?: string) {
     if (id && !canSplit(items.get(id)!, at)) return
-    safe(() => edit(splitItems(p, id ? [id] : underPlayhead(p, at), at).project))
+    void act('split', id ? { item: id, at } : { all: true, at })
   }
   const trim: Trim = (edge, ripple) => {
     const item = primary ?? selected
     if (!item) return
-    // The playhead stays on what is left of the item.
-    const back = edge === 'start' && (ripple || (p.magnet && !item.track))
-    safe(() =>
-      editMain(
-        trimTo(p, item, edge, time, ripple), back ? item.start : edge === 'end' ? time - 0.001 : time,
-        [item.id], edge === 'start' ? item.id : undefined,
-      ),
-    )
+    // The command can also make an item longer, which these buttons do not.
+    if (time < item.start || time > item.end) say(`Move the playhead inside the selected ${isShot(item) ? 'shot' : 'item'}.`)
+    else void act('trim', { item: item.id, [edge]: time, ripple })
   }
   function remove(ids = targets) {
-    if (!ids.length) return
-    safe(() => {
-      if (editMain(removeItems(p, ids), time, ids)) setIds([])
-    })
+    if (ids.length) void act('delete', { item: ids }, () => setIds([]))
   }
-  function removeSource(clipId: string) {
-    if (usesClipInOtherSequence(p, clipId)) {
-      say('This source is still in use on another timeline.')
-      return
-    }
-    safe(() => {
-      const used = [...p.segments, ...(p.overlays ?? [])].filter((s) => s.clipId === clipId).map(({ id }) => id)
-      const next = removeItems(p, used)
-      if (editMain({ ...next, clips: p.clips.filter((c) => c.id !== clipId) }, time, used)) setIds([])
-    })
-  }
+  const removeSource = (media: string) => void act('media remove', { media }, () => setIds([]))
   function copy(cut = false) {
     if (!some.length) return
     setClipboard(copyItems(p, targets))
@@ -551,34 +477,15 @@ export default function App() {
     setAttributes(some.at(-1)!)
     say('Attributes copied')
   }
-  function insert(clipId: string) {
-    safe(() => {
-      assertEditable(p)
-      const next = append(p, [p.clips.find((c) => c.id === clipId)!])
-      const added = next.segments.at(-1)!
-      if (!edit(next, added.start)) return
-      setIds([added.id])
-      setTool('Clip')
-    })
-  }
-  function overlay(clipId: string) {
-    const c = p.clips.find((c) => c.id === clipId)!
-    const start = time >= p.duration ? 0 : time
-    const duration = c.kind === 'image' ? (p.stillSeconds ?? c.duration) : c.duration
-    const item = {
-      id: uid(),
-      clipId,
-      start,
-      end: start + Math.min(duration, p.duration - start || duration),
-      visual: { ...pipDefaults },
-      offset: 0,
-      locked: false,
-    }
-    if (!edit({ ...p, overlays: [...(p.overlays ?? []), item] }, start)) return
-    setIds([item.id])
+  const insert = (media: string) => void act('add', { media }, ({ ids }) => {
+    setIds(ids)
+    setTool('Clip')
+  })
+  const overlay = (media: string) => void act('add', { media, overlay: true, at: time >= p.duration ? 0 : time }, ({ ids }) => {
+    setIds(ids)
     setTool('Clip')
     tab('preview')
-  }
+  })
   function replace(target: string, clipId: string) {
     const seg = p.segments.find((s) => s.id === target)
     if (seg && isCompound(p, seg)) say(openToDo)
@@ -593,21 +500,15 @@ export default function App() {
       edit(stepLayer(p, selected, n))
       return
     }
-    const i = p.segments.indexOf(selected),
-      other = p.segments[i + n]
-    if (!other || other.locked) return
-    safe(() => {
-      assertEditable(p)
-      const next = swapShots(p, Math.min(i, i + n))
-      editMain(next, next.segments[i + n].start)
-    })
+    const other = p.segments[p.segments.indexOf(selected) + n]
+    if (other && !other.locked) void act('move', { item: selected.id, swap: n > 0 ? 'next' : 'previous' })
   }
   /** Moves the selection by some frames. */
   function nudge(e: KeyboardEvent, frames: number) {
     if (!targets.length) return
     // While the key is held, only the first step goes into the history.
     if (!e.repeat) session.startGesture()
-    safe(() => editMain(nudgeItems(p, targets, frames / fps), time, targets) && setIds(targets))
+    void act('move', { item: targets, by: frames / fps }, () => setIds(targets))
   }
 
   function relink(id: string, file: File) {
@@ -874,8 +775,9 @@ export default function App() {
     const target = adjacentMarker((p.markers ?? []).filter((m) => m <= p.duration), time, direction)
     if (target !== undefined) jump(target)
   }
-  const toTrack = (direction: 1 | -1) =>
-    targets.length && safe(() => editMain(stepItems(p, targets, direction), time, targets) && setIds(targets))
+  function toTrack(track: 'up' | 'down') {
+    if (targets.length) void act('move', { item: targets, track }, () => setIds(targets))
+  }
   /** What each keyboard command does. The keys are in shortcuts.ts. */
   const actions: Record<CommandId, (e: KeyboardEvent) => void> = {
     play: () => void play(),
@@ -931,8 +833,8 @@ export default function App() {
     nudgeOn: (e) => nudge(e, 1),
     nudgeBackFar: (e) => nudge(e, -step),
     nudgeOnFar: (e) => nudge(e, step),
-    trackUp: () => toTrack(1),
-    trackDown: () => toTrack(-1),
+    trackUp: () => toTrack('up'),
+    trackDown: () => toTrack('down'),
     select: () => setBlade(false),
     blade: () => setBlade(true),
     zoomIn: () => view.zoomBy(1),
@@ -1033,7 +935,7 @@ export default function App() {
         <select
           aria-label="Canvas aspect ratio"
           value={p.ratio}
-          onChange={(e) => edit({ ...p, ratio: e.target.value as Project['ratio'] })}
+          onChange={(e) => void act('project set', { ratio: e.target.value })}
         >
           {ratios.map((r) => (
             <option key={r}>{r}</option>
@@ -1468,8 +1370,8 @@ export default function App() {
                   <input
                     aria-label="Project name"
                     value={p.name}
-                    maxLength={80}
-                    onChange={(e) => session.rename(e.target.value)}
+                    maxLength={nameLimit}
+                    onChange={({ target: { value: name } }) => (name ? void session.run('project rename', { name }).catch(error) : session.rename(name))}
                   />
                 </label>
                 <div className="filetools">
@@ -1477,7 +1379,7 @@ export default function App() {
                     Canvas resolution
                     <select
                       value={p.resolution ?? 720}
-                      onChange={(e) => edit({ ...p, resolution: Number(e.target.value) as Resolution })}
+                      onChange={(e) => void act('project set', { resolution: e.target.value })}
                     >
                       {resolutions.map((size) => {
                         const dimensions = exportDimensions(p.ratio, size)
@@ -1491,7 +1393,7 @@ export default function App() {
                   </label>
                   <label>
                     Timeline frame rate
-                    <select value={fps} onChange={(e) => edit({ ...p, fps: Number(e.target.value) })}>
+                    <select value={fps} onChange={(e) => void act('project set', { fps: e.target.value })}>
                       {frameRates.map((rate) => (
                         <option key={rate} value={rate}>
                           {rate} fps
@@ -1501,8 +1403,8 @@ export default function App() {
                   </label>
                 </div>
                 <div className="filetools timeline-prefs">
-                  <NumberSetting label="Still duration (s)" value={p.stillSeconds ?? 5} limits={stillLimits} change={(stillSeconds) => edit({ ...p, stillSeconds })} />
-                  <NumberSetting label="Frame jump" value={p.frameStep ?? 5} limits={jumpLimits} change={(frameStep) => edit({ ...p, frameStep })} />
+                  <NumberSetting label="Still duration (s)" value={p.stillSeconds ?? 5} limits={stillLimits} change={(stillSeconds) => void act('project set', { stillSeconds })} />
+                  <NumberSetting label="Frame jump" value={p.frameStep ?? 5} limits={jumpLimits} change={(frameStep) => void act('project set', { frameStep })} />
                 </div>
                 <div className="filetools">
                   <button className="primary" onClick={() => project(newProject())}>
@@ -1676,7 +1578,7 @@ export default function App() {
                 </a>
               </>
             )}
-            {modal === 'export' && <ExportPanel p={p} edit={edit} report={say} abort={abort} close={close} />}
+            {modal === 'export' && <ExportPanel p={p} setFps={(fps) => void act('project set', { fps })} report={say} abort={abort} close={close} />}
           </section>
         </div>
       )}
