@@ -6,7 +6,7 @@ const fs = require('node:fs')
 const base = process.argv[2] || 'http://127.0.0.1:5174/mattcut/'
 
 async function run() {
-  const browser = await chromium.launch({ channel: 'chrome' })
+  const browser = await chromium.launch()
   const folder = fs.mkdtempSync(join(tmpdir(), 'mattcut-check-'))
   try {
     const page = await browser.newPage({ viewport: { width: 1380, height: 840 } })

@@ -6,7 +6,7 @@ const dir = resolve(__dirname, '../../.audit')
 const file = (name) => resolve(dir, name)
 const url = process.argv[2] || 'http://127.0.0.1:5174/mattcut/'
 async function test() {
-  const b = await chromium.launch({ channel: 'chrome' })
+  const b = await chromium.launch()
   const p = await b.newPage({ viewport: { width: 1410, height: 880 } })
   p.setDefaultTimeout(13000)
   const errors = []

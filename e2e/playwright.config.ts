@@ -1,4 +1,7 @@
 import { defineConfig } from '@playwright/test'
+import { refuseWindow } from './full-browser.cjs'
+
+refuseWindow(process.argv, process.env)
 
 // Set E2E_PORT to reuse a server that is already running while writing tests.
 const port = process.env.E2E_PORT ?? '4399'
@@ -9,15 +12,15 @@ export default defineConfig({
   outputDir: `.results/${process.env.E2E_RUN ?? 'artifacts'}`,
   globalSetup: './setup.ts',
   fullyParallel: true,
-  workers: 8,
+  workers: 6,
   retries: 0,
   timeout: 60_000,
   expect: { timeout: 8_000 },
   reporter: [['list'], ['json', { outputFile: `.results/${process.env.E2E_RUN ?? 'results'}.json` }]],
   use: {
     baseURL,
-    // The full Chromium build. The separate headless shell is not needed.
-    channel: 'chromium',
+    // No channel, so this is the headless shell. Full Chromium, Chrome and Edge test the Windows account
+    // for a blank password in every new profile, and ten of those tries lock the account.
     viewport: { width: 1440, height: 900 },
     actionTimeout: 8_000,
     serviceWorkers: 'block',
