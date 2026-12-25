@@ -1,0 +1,242 @@
+{
+  "id": "0a1b2c3d-project",
+  "name": "Summer trip",
+  "revision": 7,
+  "ratio": "9:16",
+  "resolution": 720,
+  "fps": 25,
+  "duration": 9,
+  "stillSeconds": 3,
+  "frameStep": 5,
+  "magnet": true,
+  "follow": {
+    "text": true,
+    "audio": true,
+    "overlay": true
+  },
+  "timeline": {
+    "id": "main",
+    "name": "Timeline 1"
+  },
+  "timelines": [
+    {
+      "id": "main",
+      "name": "Timeline 1"
+    }
+  ],
+  "tracks": [
+    {
+      "id": "t2",
+      "name": "Title 2",
+      "kind": "title",
+      "items": [
+        {
+          "id": "high",
+          "kind": "caption",
+          "start": 5,
+          "end": 8,
+          "text": "high",
+          "speaker": "Ana"
+        }
+      ]
+    },
+    {
+      "id": "t1",
+      "name": "Title 1",
+      "kind": "title",
+      "items": [
+        {
+          "id": "low",
+          "kind": "title",
+          "start": 0,
+          "end": 2,
+          "text": "Two\nlines",
+          "size": 90,
+          "color": "#ff0000",
+          "group": "11112222-group"
+        }
+      ]
+    },
+    {
+      "id": "o2",
+      "name": "Overlay 2",
+      "kind": "overlay",
+      "locked": true,
+      "items": [
+        {
+          "id": "z",
+          "kind": "video",
+          "start": 1,
+          "end": 5,
+          "source": {
+            "id": "video",
+            "name": "video.mp4"
+          }
+        }
+      ]
+    },
+    {
+      "id": "o1",
+      "name": "Overlay 1",
+      "kind": "overlay",
+      "items": [
+        {
+          "id": "x",
+          "kind": "video",
+          "start": 0,
+          "end": 2,
+          "source": {
+            "id": "video",
+            "name": "video.mp4"
+          },
+          "to": 2,
+          "group": "11112222-group"
+        },
+        {
+          "id": "y",
+          "kind": "video",
+          "start": 4,
+          "end": 6,
+          "source": {
+            "id": "video",
+            "name": "video.mp4"
+          },
+          "to": 2,
+          "disabled": true,
+          "visualKeyframes": [
+            {
+              "time": 0.333,
+              "x": 0.5,
+              "y": 0.5,
+              "scale": 1
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "main",
+      "name": "Video",
+      "kind": "main",
+      "items": [
+        {
+          "id": "m1",
+          "kind": "video",
+          "start": 0,
+          "end": 2,
+          "source": {
+            "id": "video",
+            "name": "video.mp4"
+          },
+          "from": 1,
+          "to": 2,
+          "speed": 0.5,
+          "volume": 0.4,
+          "fadeIn": 0.25
+        },
+        {
+          "id": "cccc1111-item",
+          "kind": "compound",
+          "start": 2,
+          "end": 5,
+          "source": {
+            "id": "cccc2222-clip",
+            "name": "Compound 1"
+          }
+        },
+        {
+          "id": "m3",
+          "kind": "image",
+          "start": 5,
+          "end": 9,
+          "source": {
+            "id": "photo",
+            "name": "photo.png"
+          },
+          "transition": "dissolve",
+          "transitionDuration": 0.4,
+          "x": 0.123456,
+          "y": 0.5,
+          "locked": true
+        }
+      ]
+    },
+    {
+      "id": "a1",
+      "name": "Audio 1",
+      "kind": "audio",
+      "items": [
+        {
+          "id": "s1",
+          "kind": "audio",
+          "start": 1,
+          "end": 4,
+          "source": {
+            "name": "s1.wav"
+          },
+          "from": 2,
+          "to": 5,
+          "volume": 0.5,
+          "fadeOut": 1
+        }
+      ]
+    },
+    {
+      "id": "a2",
+      "name": "Audio 2",
+      "kind": "audio",
+      "muted": true,
+      "items": [
+        {
+          "id": "s2",
+          "kind": "audio",
+          "start": 4,
+          "end": 9,
+          "source": {
+            "name": "s2.wav"
+          }
+        }
+      ]
+    }
+  ],
+  "media": [
+    {
+      "id": "video",
+      "name": "video.mp4",
+      "kind": "video",
+      "duration": 4,
+      "width": 1280,
+      "height": 720,
+      "offline": false,
+      "used": true
+    },
+    {
+      "id": "photo",
+      "name": "photo.png",
+      "kind": "image",
+      "duration": 5,
+      "width": 1280,
+      "height": 720,
+      "offline": true,
+      "used": true
+    }
+  ],
+  "music": {
+    "name": "song.mp3",
+    "duration": 63.123,
+    "bpm": 120,
+    "beats": 3
+  },
+  "markers": [
+    {
+      "time": 1.235,
+      "name": "",
+      "color": "#86d2ff"
+    },
+    {
+      "time": 4,
+      "name": "Chorus",
+      "color": "#ff8800"
+    }
+  ]
+}

@@ -1,0 +1,28 @@
+Summer trip  0a1b2c3d  revision 7
+9:16, 720 x 1280, 25 fps, 9 s
+Stills 3 s, frame step 5, magnet on, linked items: text, audio, overlay
+Timeline: Timeline 1
+Music: song.mp3, 63.123 s, 120 BPM, 3 beats
+Title 2  t2
+  high  5 - 8  caption  "high"  speaker Ana
+Title 1  t1
+  low  0 - 2  title  "Two lines"  size 90, color #ff0000, group 11112222
+Overlay 2  o2, locked
+  z  1 - 5  video  video.mp4
+Overlay 1  o1
+  x  0 - 2  video  video.mp4  to 2, group 11112222
+  y  4 - 6  video  video.mp4  to 2, disabled, visualKeyframes 1
+Video  main
+  m1  0 - 2  video  video.mp4  from 1, to 2, speed 0.5, volume 0.4, fadeIn 0.25
+  cccc1111  2 - 5  compound  Compound 1
+  m3  5 - 9  image  photo.png  transition dissolve, transitionDuration 0.4, x 0.123, y 0.5, locked
+Audio 1  a1
+  s1  1 - 4  audio  s1.wav  from 2, to 5, volume 0.5, fadeOut 1
+Audio 2  a2, muted
+  s2  4 - 9  audio  s2.wav
+Media
+  video  video  video.mp4  4 s, 1280 x 720
+  photo  image  photo.png  1280 x 720, offline
+Markers
+  1.235  #86d2ff
+  4  Chorus  #ff8800
