@@ -155,7 +155,10 @@ test('[CLI-09] quit closes a hidden MattCut and starts none', async ({ terminal:
   expect([without.code, lines(without.stdout), existsSync(t.file)]).toEqual([0, 'MattCut was not running.\n', false])
   await t.run(['help'])
   const { pid } = t.channel()
-  expect((await t.run(['quit'])).code).toBe(0)
+  const wrong = await t.run(['quit', 'now'])
+  expect([wrong.code, t.channel().pid]).toEqual([2, pid])
+  const { code, stdout } = await t.run(['quit'])
+  expect([code, lines(stdout)]).toEqual([0, 'MattCut was closed.\n'])
   await expect.poll(() => alive(pid)).toBe(false)
   expect(existsSync(t.file)).toBe(false)
   // At once again: the old one can still be closing.

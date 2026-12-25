@@ -16,7 +16,7 @@ export function carryOut({ words, window, busy }: Message): Answer {
     if (command !== 'quit') throw new CommandError(6, 'This command is not ready yet.')
     if (window) throw new CommandError(4, 'The MattCut window is open, so MattCut was not closed.')
     if (busy) throw new CommandError(4, 'Another command is still running.')
-    return { code: 0, output: json ? ascii({ ok: true, command }) : 'Done: quit', error: '', quit: true }
+    return { code: 0, output: json ? ascii({ ok: true, command, closed: true }) : 'MattCut was closed.', error: '', quit: true }
   } catch (error) {
     const { code, text } = failure(command, error, false)
     return { code, output: json ? failure(command, error, true).text : '', error: text }

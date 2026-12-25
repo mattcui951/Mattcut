@@ -6,12 +6,14 @@ const os = require('node:os')
 const path = require('node:path')
 
 const messageLimit = 30e6
+const lineTime = 30_000
 const idleTime = 10 * 60 * 1000
 const channelFile = (profile) => path.join(profile, 'command-channel.json')
 
-/** Reads the first line of a connection. One that is too long ends the connection. */
+/** Reads the first line of a connection. One that is too long or takes too long ends the connection. */
 function readLine(socket, limit, done) {
   const chunks = []
+  const timer = setTimeout(() => socket.destroy(), lineTime)
   let size = 0
   const read = (chunk) => {
     const end = chunk.indexOf(10)
@@ -19,12 +21,13 @@ function readLine(socket, limit, done) {
     if (size > limit) return void socket.destroy()
     chunks.push(end < 0 ? chunk : chunk.subarray(0, end))
     if (end < 0) return
+    clearTimeout(timer)
     socket.off('data', read)
     // Goes on reading, because only then a closed connection is noticed.
     socket.resume()
     done(Buffer.concat(chunks).toString())
   }
-  socket.on('data', read)
+  socket.on('data', read).once('close', () => clearTimeout(timer))
 }
 
 /** The message without its key, or nothing when the key or the message is wrong. */
@@ -41,8 +44,9 @@ function openMessage(line, key) {
 /**
  * Opens the channel and writes its name and key into the profile.
  * `runPage` carries out a command in the hidden page and reports its progress, and `closePage` closes that page if there is one.
+ * `stays` says whether MattCut goes on without a window, as an app on macOS does after its window was closed.
  */
-async function openChannel({ profile, version, runPage, closePage, hasWindow, quit }) {
+async function openChannel({ profile, version, runPage, closePage, hasWindow, stays, quit }) {
   const file = channelFile(profile), id = randomBytes(16).toString('hex'), key = Buffer.from(randomBytes(32).toString('hex'))
   const name = process.platform === 'win32' ? `\\\\.\\pipe\\mattcut-${id}` : path.join(os.tmpdir(), `mattcut-${id}.sock`)
   let running = 0, ending = false, quitting = false, idle
@@ -61,7 +65,7 @@ async function openChannel({ profile, version, runPage, closePage, hasWindow, qu
     clearTimeout(idle)
     idle = setTimeout(() => {
       closePage()
-      if (!hasWindow()) quit()
+      if (!hasWindow() && !stays()) quit()
     }, idleTime)
   }
   async function carryOut(message, progress) {
@@ -120,4 +124,4 @@ async function openChannel({ profile, version, runPage, closePage, hasWindow, qu
   }
 }
 
-module.exports = { openChannel, channelFile, messageLimit, idleTime }
+module.exports = { openChannel, channelFile, messageLimit, lineTime, idleTime }

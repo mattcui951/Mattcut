@@ -161,6 +161,7 @@ function listen() {
     },
     closePage: () => commandPage?.window.destroy(),
     hasWindow: () => !!mainWindow,
+    stays: () => mac && !hidden,
     quit: () => app.quit(),
   }).then((opened) => { channel = opened })
 }
@@ -248,6 +249,10 @@ async function start() {
   ses.protocol.handle(scheme, await createAssetHandler(root))
   configureSession(ses)
   started = true
+  // Not earlier, because macOS can send it for the start itself.
+  app.on('activate', () => {
+    if (!mainWindow) showWindow()
+  })
   if (hidden) return listen()
   // Without the channel the editor works as usual. The command line then says that MattCut could not start.
   await Promise.all([openWindow(), listen().catch((error) => console.error('MattCut takes no commands:', error.code))])
@@ -264,6 +269,11 @@ async function openWindow() {
   if (!updateTimer) configureUpdates()
 }
 
+function showWindow() {
+  hidden = false
+  if (started) void openWindow().catch(reportStartupError)
+}
+
 function reportStartupError(error) {
   if (!hidden) dialog.showErrorBox('MattCut could not open', error.message)
   app.quit()
@@ -271,15 +281,8 @@ function reportStartupError(error) {
 
 if (app.requestSingleInstanceLock({ hidden })) {
   if (hidden) app.dock?.hide()
-  const show = () => {
-    hidden = false
-    if (started) void openWindow().catch(reportStartupError)
-  }
   app.on('second-instance', (_event, _words, _folder, second) => {
-    if (!second?.hidden) show()
-  })
-  app.on('activate', () => {
-    if (!mainWindow) show()
+    if (!second?.hidden) showWindow()
   })
   app.on('window-all-closed', () => {
     if (!mac) app.quit()

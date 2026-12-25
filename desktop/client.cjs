@@ -109,10 +109,11 @@ async function ask({ socket, key, version }, message, progress) {
 
 /** Carries out a command and gives the code, the output and the text of an error. `start` starts MattCut without a window. */
 async function carryOut({ words, folder, input, profile, version, start, progress, wait = waits }) {
-  const began = Date.now()
+  // With any other words the page says what is wrong with them.
+  const onlyQuit = words[0] === 'quit' && (words.length === 1 || (words.length === 2 && words[1] === '--json')), began = Date.now()
   let started = -Infinity, channel
   while (!(channel = await reach(profile))) {
-    if (words[0] === 'quit') return { code: 0, output: wantsJSON(words) ? JSON.stringify({ ok: true, command: 'quit' }) : 'MattCut was not running.', error: '' }
+    if (onlyQuit) return { code: 0, output: wantsJSON(words) ? JSON.stringify({ ok: true, command: 'quit', closed: false }) : 'MattCut was not running.', error: '' }
     const now = Date.now()
     if (now - began >= wait.limit) return failed(words, 6, 'MattCut could not start.')
     // One that is still closing sends the new one away, so another one follows.
@@ -138,12 +139,18 @@ function startHidden(profile, app) {
   }).on('error', () => {}).unref()
 }
 
-const print = (stream, text) => new Promise((done) => {
-  if (!text) return done()
+/** Writes texts to a stream. `written` waits until all of them are out. */
+function printer(stream) {
+  const writes = []
   // A reader such as head can close before everything is written.
-  stream.on('error', done)
-  stream.write(text + '\n', done)
-})
+  stream.on('error', () => {})
+  return {
+    print(text) {
+      if (text) writes.push(new Promise((done) => stream.write(text + '\n', done)))
+    },
+    written: () => Promise.all(writes),
+  }
+}
 
 async function runClient(app) {
   const words = wordsOf(process.argv, process.env.MATTCUT_LINE)
@@ -154,18 +161,21 @@ async function runClient(app) {
   // Two programs must not write into one profile, so what Chromium stores for the client gets a folder of its own.
   app.setPath('userData', path.join(profile, 'client'))
   app.dock?.hide()
+  const out = printer(process.stdout), errors = printer(process.stderr)
   let answer
   try {
     const input = words.includes('-') ? await readInput(process.stdin) : ''
     answer = input === undefined ? failed(words, 2, 'The text on standard input is larger than 20 MB.') : await carryOut({
       words, folder: process.cwd(), input, profile, version: app.getVersion(),
-      start: () => startHidden(profile, app), progress: (text) => void print(process.stderr, text),
+      start: () => startHidden(profile, app), progress: errors.print,
     })
   } catch {
     answer = failed(words, 6, 'MattCut could not start.')
   }
-  await Promise.all([print(process.stdout, answer.output), print(process.stderr, answer.error)])
+  out.print(answer.output)
+  errors.print(answer.error)
+  await Promise.all([out.written(), errors.written()])
   app.exit(answer.code)
 }
 
-module.exports = { isClient, splitLine, wordsOf, profileFor, readInput, carryOut, runClient }
+module.exports = { isClient, splitLine, wordsOf, profileFor, readInput, printer, carryOut, runClient }

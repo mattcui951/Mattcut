@@ -3,9 +3,9 @@ const fs = require('node:fs')
 const { createServer } = require('node:net')
 const os = require('node:os')
 const path = require('node:path')
-const { Readable } = require('node:stream')
+const { Readable, Writable } = require('node:stream')
 const test = require('node:test')
-const { carryOut, isClient, profileFor, readInput, splitLine, wordsOf } = require('../client.cjs')
+const { carryOut, isClient, printer, profileFor, readInput, splitLine, wordsOf } = require('../client.cjs')
 const { channelFile, openChannel } = require('../commands.cjs')
 
 const wait = { limit: 400, again: 100, look: 10 }
@@ -15,7 +15,7 @@ function folder(t) {
   return profile
 }
 async function mattcut(t, profile, { version = '1.0.0', page = ({ words }) => ({ code: 0, output: words.join(' '), error: '' }) } = {}) {
-  const channel = await openChannel({ profile, version, runPage: async (...given) => page(...given), closePage() {}, hasWindow: () => false, quit() {} })
+  const channel = await openChannel({ profile, version, runPage: async (...given) => page(...given), closePage() {}, hasWindow: () => false, stays: () => false, quit() {} })
   t.after(channel.close)
   return channel
 }
@@ -137,7 +137,44 @@ test('a channel that closes before the answer gives code 4, and the command is n
 test('quit does not start MattCut', async (t) => {
   const profile = folder(t)
   assert.deepEqual(await command(profile, { words: ['quit'] }), { code: 0, output: 'MattCut was not running.', error: '' })
-  assert.equal(JSON.parse((await command(profile, { words: ['quit', '--json'] })).output).ok, true)
+  const { code, output, error } = await command(profile, { words: ['quit', '--json'] })
+  assert.deepEqual([code, JSON.parse(output), error], [0, { ok: true, command: 'quit', closed: false }, ''])
+})
+
+test('quit with other words goes to the page like every command', async (t) => {
+  for (const words of [['quit', 'now'], ['quit', '--', '--json'], ['quit now'], ['quit --json']]) {
+    const profile = folder(t)
+    let starts = 0
+    const start = () => {
+      if (!starts++) void mattcut(t, profile, { page: (message) => ({ code: 2, output: JSON.stringify(message.words), error: 'no' }) })
+    }
+    assert.deepEqual(await command(profile, { words, start }), { code: 2, output: JSON.stringify(words), error: 'no' })
+    assert.equal(starts, 1)
+  }
+})
+
+test('everything printed is out before the client ends, also to a slow reader', async () => {
+  const got = []
+  const slow = printer(new Writable({ highWaterMark: 1, write(chunk, _, done) {
+    setTimeout(() => {
+      got.push(String(chunk))
+      done()
+    }, 20)
+  } }))
+  for (let i = 1; i <= 12; i++) slow.print(`Export ${i} %`)
+  slow.print('')
+  assert.deepEqual(got, [])
+  await slow.written()
+  assert.deepEqual(got, Array.from({ length: 12 }, (_, i) => `Export ${i + 1} %\n`))
+})
+
+test('a reader that closes early does not keep the client', async () => {
+  const closed = printer(new Writable({ write(_, __, done) { done(Error('EPIPE')) } }))
+  closed.print('one')
+  closed.print('two')
+  await closed.written()
+  closed.print('three')
+  await closed.written()
 })
 
 test('no key appears in an answer', async (t) => {

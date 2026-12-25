@@ -5,19 +5,19 @@ const { connect } = require('node:net')
 const os = require('node:os')
 const path = require('node:path')
 const test = require('node:test')
-const { openChannel, channelFile, idleTime, messageLimit } = require('../commands.cjs')
+const { openChannel, channelFile, idleTime, lineTime, messageLimit } = require('../commands.cjs')
 
 /** A MattCut without Electron. `page` answers instead of the hidden page. */
 async function running(t, page = ({ words }) => ({ code: 0, output: words.join(' '), error: '' })) {
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'mattcut-channel-'))
-  const app = { window: false, quits: 0, closed: 0, messages: [], profile }
+  const app = { window: false, stays: false, quits: 0, closed: 0, messages: [], profile }
   app.channel = await openChannel({
     profile, version: '1.0.0',
     runPage: async (message, progress) => {
       app.messages.push(message)
       return page(message, progress)
     },
-    closePage: () => app.closed++, hasWindow: () => app.window, quit: () => app.quits++,
+    closePage: () => app.closed++, hasWindow: () => app.window, stays: () => app.stays, quit: () => app.quits++,
   })
   app.saved = JSON.parse(fs.readFileSync(channelFile(profile), 'utf8'))
   t.after(() => {
@@ -173,12 +173,59 @@ test('after 10 minutes without a command the hidden page closes, and without a w
   assert.deepEqual([app.closed, app.quits], [1, 1])
 })
 
-test('with a window only the hidden page closes after 10 minutes', async (t) => {
+test('with a window, or on macOS after one was closed, only the hidden page closes after 10 minutes', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  for (const state of [{ window: true }, { stays: true }]) {
+    const app = await running(t)
+    Object.assign(app, state)
+    t.mock.timers.tick(idleTime)
+    assert.deepEqual([app.closed, app.quits], [1, 0])
+  }
+})
+
+test('quit also ends a MattCut that stays without a window', async (t) => {
+  const app = await running(t, () => ({ code: 0, output: '', error: '', quit: true }))
+  app.stays = true
+  await send(app, message(app))
+  await until(() => app.quits)
+  assert.equal(app.quits, 1)
+})
+
+test('a connection without a complete line is closed after 30 seconds, whatever arrives', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] })
   const app = await running(t)
-  app.window = true
-  t.mock.timers.tick(idleTime)
-  assert.deepEqual([app.closed, app.quits], [1, 0])
+  assert.equal(lineTime, 30_000)
+  for (const byte of ['', 'x']) {
+    const socket = connect(app.saved.name)
+    let back = '', closed = false
+    socket.on('error', () => {}).on('data', (chunk) => { back += chunk }).once('close', () => { closed = true })
+    await once(socket, 'connect')
+    // Another connection that is answered shows that the server has seen this one too.
+    const seen = () => send(app, message(app))
+    await seen()
+    for (let second = 0; second < 29; second++) {
+      if (byte) await new Promise((sent) => socket.write(byte, sent))
+      await seen()
+      t.mock.timers.tick(1000)
+    }
+    t.mock.timers.tick(999)
+    await seen()
+    assert.equal(closed, false)
+    t.mock.timers.tick(1)
+    await until(() => closed)
+    assert.equal(back, '')
+  }
+})
+
+test('a command that runs longer than 30 seconds is not cut off', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  let finish
+  const app = await running(t, () => new Promise((done) => { finish = () => done({ code: 0, output: 'done', error: '' }) }))
+  const sent = send(app, message(app))
+  await until(() => finish)
+  t.mock.timers.tick(lineTime * 3)
+  finish()
+  assert.equal(JSON.parse(await sent).output, 'done')
 })
 
 test('when the window closes, MattCut goes on until the running command is done', async (t) => {

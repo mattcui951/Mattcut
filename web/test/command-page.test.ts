@@ -36,9 +36,9 @@ test('words are checked before a command is refused as not ready', () => {
 })
 
 test('quit closes MattCut only without a window and without another command', () => {
-  assert.deepEqual([say(['quit']).code, say(['quit']).quit], [0, true])
-  assert.equal(JSON.parse(say(['quit', '--json']).output).ok, true)
+  assert.deepEqual(say(['quit']), { code: 0, output: 'MattCut was closed.', error: '', quit: true })
+  assert.deepEqual(JSON.parse(say(['quit', '--json']).output), { ok: true, command: 'quit', closed: true })
   assert.deepEqual(say(['quit'], { window: true, busy: true }), { code: 4, output: '', error: 'Error: The MattCut window is open, so MattCut was not closed.' })
   assert.deepEqual(say(['quit'], { window: false, busy: true }), { code: 4, output: '', error: 'Error: Another command is still running.' })
-  assert.deepEqual([say(['quit', 'now']).code, say(['quit', 'now']).quit], [2, undefined])
+  for (const words of [['quit', 'now'], ['quit', '--', '--json']]) assert.deepEqual([say(words).code, say(words).quit], [2, undefined])
 })
