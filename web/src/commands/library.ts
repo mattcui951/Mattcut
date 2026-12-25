@@ -28,8 +28,8 @@ export const libraryCommands: LibraryCommand[] = [
     name: 'project new', about: 'Makes an empty project with the settings for new projects.', examples: ['mattcut project new "Summer trip"', 'mattcut project new Reel --ratio 9:16'], changes: true, alone: true,
     parameters: [{ name: 'name', type: 'text', positional: true, needed: true, min: 1, max: nameLimit, about: 'The name of the project.' }, ...preset],
   },
-  { name: 'project open', about: 'Opens it in the MattCut window and shows the window.', examples: ['mattcut project open --project "Summer trip"'], changes: false, parameters: [] },
-  { name: 'project duplicate', about: 'As in the Projects dialog.', examples: ['mattcut project duplicate --project "Summer trip"'], changes: true, parameters: [] },
+  { name: 'project open', about: 'Opens the project in the MattCut window and shows the window.', examples: ['mattcut project open --project "Summer trip"'], changes: false, parameters: [] },
+  { name: 'project duplicate', about: 'Makes a copy of the project, as in the Projects dialog.', examples: ['mattcut project duplicate --project "Summer trip"'], changes: true, parameters: [] },
   {
     name: 'project save', about: 'Saves the project as a file.', examples: ['mattcut project save --project current --out trip.mattcut'], changes: false,
     parameters: [
@@ -42,7 +42,7 @@ export const libraryCommands: LibraryCommand[] = [
     parameters: [{ name: 'file', type: 'file', positional: true, needed: true, about: 'The .mattcut file.' }],
   },
   {
-    name: 'project delete', about: 'Moves it to Recently deleted.', changes: true,
+    name: 'project delete', about: 'Moves the project to Recently deleted.', changes: true,
     details: ['With --for-good it removes one that is there already, and needs --yes.'],
     examples: ['mattcut project delete --project "Summer trip"', 'mattcut project delete --project "Summer trip" --for-good --yes'],
     parameters: [
@@ -53,7 +53,7 @@ export const libraryCommands: LibraryCommand[] = [
       if (forGood && !yes) throw new CommandError(2, 'Deleting for good cannot be undone. Add --yes to do it.')
     },
   },
-  { name: 'project undelete', about: 'Takes it out of Recently deleted.', examples: ['mattcut project undelete --project "Summer trip"'], changes: true, parameters: [] },
+  { name: 'project undelete', about: 'Takes the project out of Recently deleted.', examples: ['mattcut project undelete --project "Summer trip"'], changes: true, parameters: [] },
 ]
 
 /** The saved project for an id, the first characters of one, or an exact name. */

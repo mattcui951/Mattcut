@@ -483,7 +483,7 @@
       },
       {
         "name": "project open",
-        "about": "Opens it in the MattCut window and shows the window.",
+        "about": "Opens the project in the MattCut window and shows the window.",
         "details": [],
         "usage": "mattcut project open --project <project>",
         "examples": [
@@ -494,7 +494,7 @@
       },
       {
         "name": "project duplicate",
-        "about": "As in the Projects dialog.",
+        "about": "Makes a copy of the project, as in the Projects dialog.",
         "details": [],
         "usage": "mattcut project duplicate --project <project>",
         "examples": [
@@ -547,7 +547,7 @@
       },
       {
         "name": "project delete",
-        "about": "Moves it to Recently deleted.",
+        "about": "Moves the project to Recently deleted.",
         "details": [
           "With --for-good it removes one that is there already, and needs --yes."
         ],
@@ -572,7 +572,7 @@
       },
       {
         "name": "project undelete",
-        "about": "Takes it out of Recently deleted.",
+        "about": "Takes the project out of Recently deleted.",
         "details": [],
         "usage": "mattcut project undelete --project <project>",
         "examples": [

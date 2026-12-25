@@ -12,11 +12,20 @@ export type WindowMessage =
   | { words: string[]; project: string | null; input?: string; last: boolean }
 
 const patience = 5000
+/** A window that is just starting can be opening the very project that it is to show. */
+const patienceToShow = 30_000
 const after = (time: number) => new Promise<undefined>((done) => setTimeout(done, time))
+
+/** The editor, or nothing when it does not come in time. */
+function editor(limit: number) {
+  let timer: ReturnType<typeof setTimeout>
+  return Promise.race([host.promise, new Promise<undefined>((done) => { timer = setTimeout(done, limit) })]).finally(() => clearTimeout(timer))
+}
 
 /** Carries out a command on the project in the window. Without an answer the project is not here any more. */
 export async function carryOut(message: WindowMessage): Promise<Answer | Open | undefined> {
-  const page = await Promise.race([host.promise, after(patience)])
+  const limit = 'show' in message ? patienceToShow : patience, began = Date.now()
+  const page = await editor(limit)
   if ('ask' in message) {
     if (!page?.session.ready) return {}
     let unsaved: string | undefined
@@ -28,10 +37,10 @@ export async function carryOut(message: WindowMessage): Promise<Answer | Open | 
     if (!page) throw busy()
     const { session } = page
     /** Waits for the end of a drag, and of what the window does with its waiting text. */
-    const rest = async () => {
-      for (const end = Date.now() + patience; page.busy() || session.busy; await after(20)) if (Date.now() >= end) throw busy()
+    const rest = async (end = Date.now() + patience) => {
+      for (; page.busy() || session.busy; await after(20)) if (Date.now() >= end) throw busy()
     }
-    await rest()
+    await rest('show' in message ? began + limit : undefined)
     if ('show' in message) {
       if (session.project.id === message.show) checkRevision(line.ifRevision, session.revision)
       else await page.open(message.show).catch((error) => { throw error instanceof Kept ? new CommandError(error.code, error.message) : error })
@@ -44,7 +53,7 @@ export async function carryOut(message: WindowMessage): Promise<Answer | Open | 
     }
     let result: Result
     try {
-      result = await runIn(session, line, message.input, rest)
+      result = await runIn(session, line, message.input, () => rest())
     } catch (error) {
       // Another project was opened meanwhile, so nothing was changed.
       if (!message.last && codeOf(error) === 4 && session.project.id !== id) return

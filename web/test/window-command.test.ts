@@ -78,6 +78,35 @@ test('a command for a project that is not here any more goes back once', async (
   assert.deepEqual([session.project.id, session.revision], ['next', 0])
 })
 
+test('project open waits up to 30 seconds for a window that is opening', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] })
+  const words = ['project', 'open', '--project', 'x']
+  session.open(example())
+  const wait = async (seconds: number) => {
+    for (let time = 0; time < seconds * 1000; time += 20) {
+      await settled()
+      t.mock.timers.tick(20)
+    }
+  }
+  state.busy = true
+  const shown = carryOut({ words, show: 'large', notes: [] })
+  await wait(20)
+  session.open({ ...example(), id: 'large' })
+  state.busy = false
+  await wait(1)
+  assert.deepEqual(text(await shown), [0, 'The project is open in the window.'])
+  state.busy = true
+  let answer: unknown
+  void carryOut({ words, show: 'other', notes: [] }).then((one) => { answer = one })
+  await wait(29.9)
+  assert.equal(answer, undefined)
+  await wait(0.2)
+  await settled()
+  assert.deepEqual(text(answer), [4, 'Error: MattCut is busy in the window. Try again in a moment.'])
+  state.busy = false
+  assert.equal(session.project.id, 'large')
+})
+
 test('project open opens it once and tells why it could not', async () => {
   session.open(example())
   const words = ['project', 'open', '--project', 'x'], show = (id: string) => carryOut({ words, show: id, notes: ['A note.'] })
