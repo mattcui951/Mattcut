@@ -305,7 +305,7 @@ test('[DSK-17] screen recording offers a native source menu that can be cancelle
 test('[DSK-18] credits open in their own window and cannot lead elsewhere', async ({ app: s }) => {
   await s.page.getByTitle('Keyboard shortcuts and help').click()
   const links = s.dialog('Editor help').getByRole('link')
-  await expect(links).toHaveCount(4)
+  await expect(links).toHaveCount(5)
   for (const link of await links.all()) {
     const [credits] = await Promise.all([s.app.waitForEvent('window'), link.click()])
     await credits.waitForLoadState()
@@ -313,6 +313,11 @@ test('[DSK-18] credits open in their own window and cannot lead elsewhere', asyn
     expect((await credits.locator('body').innerText()).length).toBeGreaterThan(20)
     await credits.close()
   }
+  const [licences] = await Promise.all([s.app.waitForEvent('window'), s.dialog('Editor help').getByRole('link', { name: 'Licences', exact: true }).click()])
+  await licences.waitForLoadState()
+  expect(licences.url()).toBe('mattcut://app/mattcut/THIRD-PARTY-NOTICES.txt')
+  await expect(licences.locator('body')).toHaveText(/mediabunny/)
+  await licences.close()
 })
 test('[DSK-19] Import opens files from disk through the file window', async ({ app: s }) => {
   await s.start()
