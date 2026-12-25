@@ -7,6 +7,11 @@ refuseWindow(process.argv, process.env)
 const port = process.env.E2E_PORT ?? '4399'
 const baseURL = `http://127.0.0.1:${port}/mattcut/`
 
+// The headless shell draws in software unless it is told to use the graphics card. Colors, repeated exports and encoding differ there.
+const launchOptions = {
+  args: ['--mute-audio', '--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream', '--enable-gpu', '--use-gl=angle', '--use-angle=d3d11'],
+}
+
 export default defineConfig({
   testDir: '.',
   outputDir: `.results/${process.env.E2E_RUN ?? 'artifacts'}`,
@@ -26,13 +31,12 @@ export default defineConfig({
     serviceWorkers: 'block',
     acceptDownloads: true,
     screenshot: 'only-on-failure',
-    launchOptions: { args: ['--mute-audio', '--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'] },
   },
   projects: [
-    { name: 'browser', testDir: './browser' },
+    { name: 'browser', testDir: './browser', use: { launchOptions } },
     { name: 'desktop', testDir: './desktop', workers: 2 },
     // Measures how long the page is busy, so it waits until nothing else uses the processor.
-    { name: 'timing', testDir: './timing', workers: 1, dependencies: ['browser', 'desktop'] },
+    { name: 'timing', testDir: './timing', workers: 1, use: { launchOptions }, dependencies: ['browser', 'desktop'] },
   ],
   webServer: {
     command: process.env.E2E_PORT
