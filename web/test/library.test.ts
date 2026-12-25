@@ -7,6 +7,7 @@ import { libraryCommands } from '../src/commands/library'
 import { carryOut, type Message, type Step } from '../src/commands/page'
 import { Sessions } from '../src/commands/sessions'
 import { Desk } from '../src/desk'
+import { folderConnected, type DraftFolder } from '../src/draft-folder'
 import { Kept, Owner } from '../src/owner'
 import { Session } from '../src/session'
 import { browser, settled } from './made-up-locks'
@@ -18,7 +19,7 @@ function mattcut(wait?: () => Promise<void>, folder: () => Promise<DraftFolder |
   const store = madeUpStore(), pages = browser(wait)
   if (wait) store.wait = wait
   for (const id of ['d', 'c', 'b', 'a']) store.put({ ...example(), id: id.repeat(8), name: 'Project ' + id }, { revision: 5 })
-  const sessions = new Sessions(store, (asked) => new Owner(asked, pages.channel(), pages.locks))
+  const sessions = new Sessions(store, (asked) => new Owner(asked, pages.channel(), pages.locks), () => folderConnected(folder))
   const window = new Session(store.saver()), said: (string | undefined)[] = []
   const desk = new Desk(window, (text) => said.push(text), pages.channel(), pages.locks)
   const say = (words: string[], more: Partial<Message> = {}) => carryOut({ words, window: false, busy: false, ...more }, sessions)
@@ -310,6 +311,25 @@ test('deleting in the window waits for the command, and one that comes meanwhile
   await settled()
   assert.equal((await run('state', '--project', a)).code, 3)
   assert.deepEqual(pages.locked, [])
+})
+
+test('with a drafts folder a change made here says when the file follows', async () => {
+  const folder = (permission: PermissionState) => async () => ({ id: 'f', directory: { queryPermission: async () => permission } }) as unknown as DraftFolder
+  const note = 'The drafts folder is updated when the project is next opened in the MattCut window.'
+  const { say, run, store } = mattcut(undefined, folder('granted'))
+  const notes = async (...words: string[]) => (await run(...words)).notes
+  const twice = steps([{ command: 'split', all: true, at: 1 }, { command: 'split', all: true, at: 3 }])
+  assert.deepEqual(JSON.parse((await say(['run', '-', '--project', a, '--json'], { input: twice }) as Answer).output).notes, [note])
+  for (const words of [['undo', '--project', a], ['project', 'rename', 'N', '--project', a], ['project', 'new', 'X'], ['project', 'duplicate', '--project', a]]) assert.deepEqual(await notes(...words), [note], words.join(' '))
+  for (const words of [['project', 'rename', 'N', '--project', a], ['state', '--project', a], ['projects'], ['project', 'delete', '--project', a], ['project', 'undelete', '--project', a]])
+    assert.deepEqual(await notes(...words), [], words.join(' '))
+  store.records.get(b)!.old = true
+  const old = await notes('split', '--all', '--at', '1', '--project', b)
+  assert.deepEqual([old.length, old[1]], [2, note])
+  for (const other of [async () => undefined, folder('prompt'), folder('denied'), async () => { throw Error('Unreadable.') }]) {
+    const { run, store } = mattcut(undefined, other), answer = await run('split', '--all', '--at', '1', '--project', a)
+    assert.deepEqual([answer.code, answer.notes, store.records.get(a)!.revision], [0, [], 6])
+  }
 })
 
 test('commands that meet a handover each happen once, in 500 random orders', async (t) => {

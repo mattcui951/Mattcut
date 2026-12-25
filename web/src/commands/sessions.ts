@@ -17,7 +17,8 @@ export class Sessions {
   private readonly open = new Map<string, Session>()
   private readonly turns = new Map<string, Promise<unknown>>()
   readonly owner: Owner
-  constructor(readonly store: Store, own: (asked: (id: string) => Promise<void>) => Owner) {
+  /** `inFolder` says whether a drafts folder is connected, which only the window writes to. */
+  constructor(readonly store: Store, own: (asked: (id: string) => Promise<void>) => Owner, readonly inFolder: () => Promise<boolean>) {
     this.owner = own((id) => this.inTurn(id, () => this.close(id)))
   }
 

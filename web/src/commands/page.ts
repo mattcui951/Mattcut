@@ -1,3 +1,4 @@
+import { folderConnected } from '../draft-folder'
 import { newProject, storedDefaults } from '../new-project'
 import { Kept, Owner } from '../owner'
 import * as saved from '../project'
@@ -20,7 +21,7 @@ export type Step = { ask: true; save?: true } | { inWindow: string | null } | { 
 
 const openInWindow = () => new CommandError(1, 'This project is open in the window. Open another one there first.')
 let own: Sessions | undefined
-const mine = () => (own ??= new Sessions(saved, (asked) => new Owner(asked, new BroadcastChannel('mattcut-projects'), navigator.locks)))
+const mine = () => (own ??= new Sessions(saved, (asked) => new Owner(asked, new BroadcastChannel('mattcut-projects'), navigator.locks), folderConnected))
 
 /** Carries out a command in the hidden page. */
 export const carryOut = (message: Message, sessions?: Sessions): Promise<Answer | Step> =>
@@ -38,10 +39,15 @@ export const carryOut = (message: Message, sessions?: Sessions): Promise<Answer 
 
 async function work(line: Line, message: Message, sessions: Sessions): Promise<Answer | Step> {
   const { command, values, project: wanted = '', ifRevision } = line, { store } = sessions, { window, open = {} } = message
+  /** The answer to a command that worked on a project here. */
+  const answer = async (result: Parameters<typeof done>[0]) => {
+    const later = result.changed !== false && await sessions.inFolder()
+    return done(later ? { ...result, notes: [...(result.notes ?? []), 'The drafts folder is updated when the project is next opened in the MattCut window.'] } : result, line)
+  }
   if (command === 'project new') {
     const { name, ...settings } = values, project = { ...newProject(storedDefaults()), ...settings, name }
     await made(() => store.saveProject(project))
-    return done({ command, project, revision: 0, ids: [project.id] }, line)
+    return answer({ command, project, revision: 0, ids: [project.id] })
   }
   if (window && !message.open) return { ask: true, ...(command === 'project duplicate' && { save: true as const }) }
   if (command === 'projects') {
@@ -80,7 +86,7 @@ async function work(line: Line, message: Message, sessions: Sessions): Promise<A
     try {
       const session = await sessions.get(id), result = await runIn(session, line, message.input)
       if (result.changed) await save(session)
-      return done(result, line)
+      return await answer(result)
     } catch (error) {
       // The window has opened it meanwhile.
       if (error instanceof Kept) return { inWindow: id }
@@ -103,7 +109,7 @@ async function work(line: Line, message: Message, sessions: Sessions): Promise<A
         if (reads) return done(result, line)
         await sessions.adopt(session)
         kept = true
-        return done({ ...result, notes: [...result.notes, ...notes] }, line)
+        return await answer({ ...result, notes: [...result.notes, ...notes] })
       } finally {
         if (!kept) session.close()
       }
@@ -116,7 +122,7 @@ async function work(line: Line, message: Message, sessions: Sessions): Promise<A
         // As in the Projects dialog the copy does not become the project that opens next.
         const next = open.id ?? drafts.find((one) => !one.original && !one.deleted)?.id ?? id
         const project = await made(() => store.duplicateProject(id, next))
-        return done({ command, project, revision: 0, ids: [project.id] }, line)
+        return answer({ command, project, revision: 0, ids: [project.id] })
       }
       await sessions.close(id).catch((error) => {
         throw new CommandError(5, 'The project was not deleted, because its last change could not be saved. ' + reasonOf(error))

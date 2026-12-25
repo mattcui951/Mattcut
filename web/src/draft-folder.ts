@@ -50,6 +50,16 @@ async function store(key: string, value: unknown) {
 export const readDraftFolder = () => setting<DraftFolder>('folder')
 export const saveDraftFolder = (value: DraftFolder | null) => store('folder', value)
 
+/** Says whether drafts go into a folder now. One that cannot be read counts as none. */
+export async function folderConnected(read = readDraftFolder) {
+  try {
+    const folder = await read()
+    return !!folder && (await folderPermission(folder)) === 'granted'
+  } catch {
+    return false
+  }
+}
+
 async function draftFileName(folder: DraftFolder, project: Project) {
   const key = `${folder.id}/${project.id}`
   const saved = await setting<string>(key)
