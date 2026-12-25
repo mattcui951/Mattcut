@@ -8,6 +8,8 @@ files:
   - protocol.cjs
   - updates.cjs
   - performance.cjs
+  - client.cjs
+  - commands.cjs
 extraResources:
   - from: ../web/dist
     to: web-dist

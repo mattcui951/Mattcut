@@ -2,6 +2,12 @@ const {
   app, BrowserWindow, desktopCapturer, dialog, Menu, protocol, session, shell,
 } = require('electron')
 const path = require('node:path')
+const { isClient, runClient } = require('./client.cjs')
+
+// The command line opens no page and needs nothing of the app below.
+if (isClient(process.argv)) return void runClient(app)
+
+const { openChannel } = require('./commands.cjs')
 const { appURL, scheme, matchesAppOrigin, isAppPage, canRequest, createAssetHandler } = require('./protocol.cjs')
 const { createUpdateChecker, updateInterval } = require('./updates.cjs')
 const { applyPerformance, performanceMenu, readPerformance } = require('./performance.cjs')
@@ -14,7 +20,12 @@ protocol.registerSchemesAsPrivileged([{
 }])
 
 let mainWindow
+let commandPage
+let channel
 let updateTimer
+// Started by the command line. A normal start opens the window.
+let hidden = process.argv.includes('--hidden')
+let started = false
 const mac = process.platform === 'darwin'
 const supportsLoopback = process.platform === 'win32' || (mac && parseInt(process.getSystemVersion(), 10) >= 13)
 const developerMode = !app.isPackaged
@@ -27,7 +38,9 @@ const credits = new Set([
 ].map((file) => appURL + file))
 
 function allowedPermission(contents, permission, origin) {
-  return contents === mainWindow?.webContents && matchesAppOrigin(origin) && allowedPermissions.has(permission)
+  if (!matchesAppOrigin(origin)) return false
+  if (contents === mainWindow?.webContents) return allowedPermissions.has(permission)
+  return contents === commandPage?.window.webContents && permission === 'fileSystem'
 }
 
 function configureSession(ses) {
@@ -111,8 +124,45 @@ function createWindow() {
     protectNavigation(window.webContents, (target) => target === url)
   })
   protectNavigation(contents, isAppPage)
-  mainWindow.on('closed', () => { mainWindow = undefined })
+  mainWindow.on('closed', () => {
+    mainWindow = undefined
+    if (!mac) channel?.windowClosed()
+  })
   return mainWindow.loadURL(appURL)
+}
+
+/** The page that carries out commands. Nobody sees or hears it. */
+function openCommandPage() {
+  const window = new BrowserWindow({
+    show: false, focusable: false, skipTaskbar: true, webPreferences: { ...securePreferences, backgroundThrottling: false },
+  })
+  const contents = window.webContents
+  contents.setAudioMuted(true)
+  contents.setWindowOpenHandler(() => ({ action: 'deny' }))
+  protectNavigation(contents, () => false)
+  contents.once('render-process-gone', () => window.destroy())
+  // A script that runs in a page which is gone never ends by itself.
+  const gone = new Promise((_, failed) => window.once('closed', () => {
+    commandPage = undefined
+    failed(Error('The page is gone.'))
+  }))
+  gone.catch(() => {})
+  const loaded = window.loadURL(appURL + '?commands=1')
+  return { window, run: (script) => Promise.race([gone, loaded.then(() => contents.executeJavaScript(script))]) }
+}
+
+function listen() {
+  return openChannel({
+    profile: app.getPath('userData'),
+    version: app.getVersion(),
+    runPage(message) {
+      commandPage ??= openCommandPage()
+      return commandPage.run(`mattcutCommand(${JSON.stringify(message)})`)
+    },
+    closePage: () => commandPage?.window.destroy(),
+    hasWindow: () => !!mainWindow,
+    quit: () => app.quit(),
+  }).then((opened) => { channel = opened })
 }
 
 // The editor runs its own action on the timeline. Text fields, open dialogs and other windows get the text action.
@@ -180,7 +230,7 @@ function configureUpdates() {
       showMessageBox: dialog.showMessageBox,
       showErrorBox: dialog.showErrorBox,
       restart: () => {
-        app.relaunch()
+        app.relaunch({ args: process.argv.slice(1).filter((word) => word !== '--hidden') })
         app.quit()
       },
     }),
@@ -197,28 +247,45 @@ async function start() {
   const ses = session.defaultSession
   ses.protocol.handle(scheme, await createAssetHandler(root))
   configureSession(ses)
+  started = true
+  if (hidden) return listen()
+  // Without the channel the editor works as usual. The command line then says that MattCut could not start.
+  await Promise.all([openWindow(), listen().catch((error) => console.error('MattCut takes no commands:', error.code))])
+}
+
+async function openWindow() {
+  if (mainWindow) {
+    if (mainWindow.isMinimized()) mainWindow.restore()
+    mainWindow.focus()
+    return
+  }
+  app.dock?.show()
   await createWindow()
-  configureUpdates()
-  app.on('activate', () => {
-    if (!mainWindow) void createWindow().catch(reportStartupError)
-  })
+  if (!updateTimer) configureUpdates()
 }
 
 function reportStartupError(error) {
-  dialog.showErrorBox('MattCut could not open', error.message)
+  if (!hidden) dialog.showErrorBox('MattCut could not open', error.message)
   app.quit()
 }
 
-if (app.requestSingleInstanceLock()) {
-  app.on('second-instance', () => {
-    if (!mainWindow) return
-    if (mainWindow.isMinimized()) mainWindow.restore()
-    mainWindow.focus()
+if (app.requestSingleInstanceLock({ hidden })) {
+  if (hidden) app.dock?.hide()
+  const show = () => {
+    hidden = false
+    if (started) void openWindow().catch(reportStartupError)
+  }
+  app.on('second-instance', (_event, _words, _folder, second) => {
+    if (!second?.hidden) show()
+  })
+  app.on('activate', () => {
+    if (!mainWindow) show()
   })
   app.on('window-all-closed', () => {
     if (!mac) app.quit()
   })
   app.on('before-quit', () => clearInterval(updateTimer))
+  app.on('will-quit', () => channel?.close())
   void app.whenReady().then(start).catch(reportStartupError)
 } else {
   app.quit()
