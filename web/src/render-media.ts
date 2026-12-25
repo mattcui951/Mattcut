@@ -8,8 +8,9 @@ import {
 } from 'mediabunny'
 import { ExportError } from './export-file'
 import type { Clip } from './model'
-import { loopTime, type Layer, type Picture } from './render-composition'
+import { loopTime, type HeldPicture, type Layer, type Picture as AnyPicture } from './render-composition'
 
+type Picture = Exclude<AnyPicture, HeldPicture>
 type Source = Pick<Layer, 'clip' | 'time' | 'key'>
 
 export type ReadVideo = { frame: (time: number) => Promise<Picture>; dispose: () => void }

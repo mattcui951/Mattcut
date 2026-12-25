@@ -7,7 +7,7 @@ import { fixtures, lastApp, oldApp, root, results } from './paths'
 const ffmpeg = (...args: string[]) => execFileSync('ffmpeg', ['-v', 'error', '-y', ...args], { cwd: fixtures })
 
 // Change this name when the fixtures change, so that they are made again.
-const done = 'done-10'
+const done = 'done-11'
 
 // A 3 second clip with sound: red left half, blue right half and a white bar that moves with time.
 const clip = [
@@ -125,14 +125,19 @@ export default function setup() {
 /** Videos that are large enough for a preview copy. The top shows the number of the frame in eight bits, and below are eight flat colors. */
 function copySources() {
   const colors = [[200, 60, 40], [40, 160, 80], [50, 70, 190], [128, 128, 128], [230, 200, 60], [20, 20, 20], [235, 235, 235], [160, 90, 170]]
-  const plane = (i: number) => `'if(lt(Y,3),255*mod(floor(N/pow(2,floor(X/2))),2),${colors.reduceRight((rest, color, x) => `if(lt(X,${2 * x + 2}),${color[i]},${rest})`, '0')})'`
-  const picture = (seconds: number, more = '') => `nullsrc=s=16x9:r=30:d=${seconds},format=gbrp,geq=r=${plane(0)}:g=${plane(1)}:b=${plane(2)}${more}`
+  const plane = (colors: number[][], i: number) => `'if(lt(Y,3),255*mod(floor(N/pow(2,floor(X/2))),2),${colors.reduceRight((rest, color, x) => `if(lt(X,${2 * x + 2}),${color[i]},${rest})`, '0')})'`
+  const picture = (seconds: number, more = '', rate = '30', order = colors) =>
+    `nullsrc=s=16x9:r=${rate}:d=${seconds},format=gbrp,geq=r=${plane(order, 0)}:g=${plane(order, 1)}:b=${plane(order, 2)}${more}`
   const large = ',scale=1280:720:flags=neighbor:out_color_matrix=bt709:out_range=tv,format=yuv420p'
   const tags = ['-colorspace', 'bt709', '-color_primaries', 'bt709', '-color_trc', 'bt709', '-color_range', 'tv']
   const h264 = ['-c:v', 'libx264', '-crf', '12', '-c:a', 'aac']
   const sound = (seconds: number) => ['-f', 'lavfi', '-i', `sine=frequency=440:duration=${seconds}:sample_rate=48000`]
   ffmpeg('-f', 'lavfi', '-i', picture(4.2, large), ...sound(4.2), ...h264, ...tags, 'numbers.mp4')
   ffmpeg('-f', 'lavfi', '-i', picture(8.4, large), ...h264, ...tags, 'numbers long.mp4')
+  // The colors in the other order tell the pictures of this one from all others.
+  ffmpeg('-f', 'lavfi', '-i', picture(8.4, large, '30', colors.toReversed()), ...h264, ...tags, 'numbers other.mp4')
+  for (const [name, rate] of [['23.976', '24000/1001'], ['29.97', '30000/1001'], ['60', '60']])
+    ffmpeg('-f', 'lavfi', '-i', picture(4.2, large, rate), ...h264, ...tags, `numbers ${name}.mp4`)
   ffmpeg('-f', 'lavfi', '-i', picture(4.2, large + ",settb=1/9000,setpts='(N+0.35*mod(N,3))/30/TB'"), ...h264, ...tags,
     '-fps_mode', 'passthrough', '-enc_time_base', '1:9000', '-video_track_timescale', '9000', 'numbers uneven.mp4')
   ffmpeg('-display_rotation', '-90', '-i', 'numbers.mp4', '-c', 'copy', 'numbers phone.mp4')
