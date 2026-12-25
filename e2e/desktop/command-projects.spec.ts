@@ -1,5 +1,5 @@
 import type { TestInfo } from '@playwright/test'
-import { writeFileSync } from 'node:fs'
+import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { layers, openProject } from '../project'
 import { expect, type Draft } from '../studio'
@@ -368,4 +368,104 @@ test('[CLI-25] deleting a project in the window waits for its command and leaves
   expect((await t.ask('undo', '--project', one)).code).toBe(3)
   ok(await t.ask('project', 'undelete', '--project', one))
   expect((await t.ask('state', '--project', one)).result.fps).toBe(25)
+})
+
+/** Opens `One` and changes it while the store of the projects is full. It has room again once a project was removed for good. */
+async function fillStore(s: DesktopStudio, info: TestInfo) {
+  await withTwo(s, info)
+  await s.click('Projects')
+  await s.click('New project')
+  await rename(s, 'Three')
+  await choose(s, 'One')
+  await expect(s.shots).toHaveCount(3)
+  await s.saved()
+  await s.page.evaluate(() => {
+    const proto = IDBObjectStore.prototype, { put, delete: remove } = proto
+    proto.put = function (...args) {
+      if (this.name === 'projects') throw new DOMException('Full', 'QuotaExceededError')
+      return put.apply(this, args)
+    }
+    proto.delete = function (...args) {
+      if (this.name === 'projects') Object.assign(proto, { put, delete: remove })
+      return remove.apply(this, args)
+    }
+  })
+  await s.item('m2').click()
+  await s.page.keyboard.press('Delete')
+  await expect(s.shots).toHaveCount(2)
+  await expect(s.page.locator('.saved')).toHaveText('Unsaved · check storage')
+  expect((await s.draft('One')).segments).toHaveLength(3)
+}
+/** The description at the start of a .mattcut file. */
+const manifest = (file: Buffer): Draft => JSON.parse(file.subarray(12, 12 + file.readUInt32BE(8)).toString())
+
+test('[CLI-26] with full storage a person reads why, saves a file, makes room and goes on', async ({ app: s }, info) => {
+  await fillStore(s, info)
+  await choose(s, 'Three')
+  await expect(s.notice).toContainText('Unsaved · check storage')
+  await s.page.keyboard.press('Escape')
+  await expect(s.shots).toHaveCount(2)
+  await expect(s.page.locator('.saved')).toHaveText('Unsaved · check storage')
+
+  await s.click('Projects')
+  const { path } = await s.download(() => s.click('Save file'))
+  expect(manifest(readFileSync(path)).scene.segments.map(({ id }: Draft) => id)).toEqual(['m1', 'm3'])
+  await s.idle()
+
+  const trash = s.page.locator('details.deleted')
+  await s.button('Delete Two').click()
+  await trash.locator('summary').click()
+  await s.button('Delete Two forever').click()
+  await s.button('Delete forever', trash.getByRole('alert')).click()
+  await expect(trash).toHaveCount(0)
+  await s.page.keyboard.press('Escape')
+  await choose(s, 'Three')
+  await expect(s.shots).toHaveCount(0)
+  expect(await nameInWindow(s)).toBe('Three')
+  expect((await s.draft('One')).segments.map(({ id }: Draft) => id)).toEqual(['m1', 'm3'])
+})
+
+test('[CLI-27] with full storage the window still closes', async ({ app: s }, info) => {
+  await fillStore(s, info)
+  await choose(s, 'Three')
+  await expect(s.notice).toContainText('Unsaved · check storage')
+  const closed = s.app.waitForEvent('close')
+  await s.menu('Window', 'Close').catch(() => {})
+  await closed
+})
+
+test('[CLI-28] a change by command is not lost to the drafts folder, and reaches it with the next opening', async ({ app: s }, info) => {
+  const { t, one } = await withTwo(s, info)
+  // As in the tests of the drafts folder: the private file system of the page stands for the folder.
+  await s.page.evaluate(() => {
+    Object.assign(window, { showDirectoryPicker: async () => (await navigator.storage.getDirectory()).getDirectoryHandle('Drafts', { create: true }) })
+  })
+  const files = () => s.page.evaluate(async () => {
+    const folder = await (await navigator.storage.getDirectory()).getDirectoryHandle('Drafts'), found: { fps: number; name: string; shots: number }[] = []
+    for await (const handle of (folder as unknown as { values: () => AsyncIterable<FileSystemFileHandle> }).values()) {
+      const bytes = await (await handle.getFile()).arrayBuffer()
+      // A file that is just being made is still empty.
+      if (!bytes.byteLength) continue
+      const { scene } = JSON.parse(new TextDecoder().decode(bytes.slice(12, 12 + new DataView(bytes).getUint32(8))))
+      found.push({ fps: scene.fps ?? 30, name: scene.name, shots: scene.segments.length })
+    }
+    return found.filter(({ name }) => name === 'One')
+  })
+  await choose(s, 'One')
+  await s.click('Projects')
+  await s.click('Choose drafts folder')
+  await expect(s.page.locator('.draft-folder-path')).toContainText('Connected')
+  await s.page.keyboard.press('Escape')
+  await s.item('m2').click()
+  await s.page.keyboard.press('Delete')
+  await expect.poll(files).toEqual([{ fps: 30, name: 'One', shots: 2 }])
+  await choose(s, 'Two')
+  await expect(s.shots).toHaveCount(0)
+  const { notes } = await t.ask('project', 'set', '--fps', '25', '--project', one)
+  expect(notes).toEqual(['The drafts folder is updated when the project is next opened in the MattCut window.'])
+  expect(await files()).toEqual([{ fps: 30, name: 'One', shots: 2 }])
+  await choose(s, 'One')
+  await expect(s.shots).toHaveCount(2)
+  await expect.poll(files).toEqual([{ fps: 25, name: 'One', shots: 2 }])
+  expect((await t.ask('state', '--project', 'current')).result.fps).toBe(25)
 })
