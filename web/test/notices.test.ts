@@ -25,11 +25,21 @@ test('a build contains the notices of everything it ships', async () => {
   const bunny = versionOf('mediabunny')
   assert.match(entry(`mediabunny ${bunny}`), /^Licence: MPL-2\.0$/m)
   assert.ok(entry(`mediabunny ${bunny}`).includes(`\nSource: https://registry.npmjs.org/mediabunny/-/mediabunny-${bunny}.tgz\n`))
+  assert.match(entry(`mediabunny ${bunny}`), /^Copyright: Copyright \(c\) 2026-present, Vanilagy and contributors$/m)
   assert.match(entry(`mediabunny ${bunny}`), /^The source code of this version is available at the address above/m)
   for (const name of ['react', 'react-dom', 'scheduler', 'lucide-react', '@huggingface/transformers', 'onnxruntime-web'])
     entry(`${name} ${versionOf(name)}`)
   entry(`Inter (@fontsource-variable/inter ${versionOf('@fontsource-variable/inter')})`)
-  entry(`IBM Plex Mono (@fontsource/ibm-plex-mono ${versionOf('@fontsource/ibm-plex-mono')})`)
+  assert.ok(
+    entry(`IBM Plex Mono (@fontsource/ibm-plex-mono ${versionOf('@fontsource/ibm-plex-mono')})`).includes(
+      '\nCopyright: Copyright © 2017 IBM Corp. with Reserved Font Name "Plex"\n',
+    ),
+  )
+  for (const [name, license] of [
+    ['audiobuffer-to-wav', 'MIT'], ['fft.js', 'MIT'], ['huggingface_hub', 'Apache-2.0'], ['librosa', 'ISC'],
+    ['llama-tokenizer-js', 'MIT'], ['torchaudio', 'BSD-2-Clause'], ['transformers', 'Apache-2.0'],
+  ])
+    assert.ok(entry(`${name} (Adapted by Transformers.js 3.8.1)`).includes(`\nLicence: ${license}\n`), name)
   for (const model of ['CAM++', 'OPUS-MT Chinese to English', 'OPUS-MT English to Chinese', 'Silero VAD', 'Whisper Base', 'Whisper Tiny'])
     assert.ok(text.includes('='.repeat(80) + '\n' + model + ' '), model)
   assert.equal(text.match(/no licence stated for the conversion/g)?.length, 2)
@@ -58,6 +68,22 @@ test('a package needs a licence file and an accepted licence', () => {
   } finally {
     rmSync(folder, { recursive: true, force: true })
   }
+})
+
+test('another version of Transformers.js needs a new check of the packages inside it', () => {
+  const folder = mkdtempSync(join(tmpdir(), 'mattcut-notices-'))
+  try {
+    writeFileSync(join(folder, 'package.json'), JSON.stringify({ name: '@huggingface/transformers', version: '3.8.2', license: 'Apache-2.0' }))
+    assert.throws(() => readPackage(folder, root), /3\.8\.2, not 3\.8\.1\. The packages inside transformers\.min\.js must be checked again/)
+  } finally {
+    rmSync(folder, { recursive: true, force: true })
+  }
+})
+
+test('the entry of jinja is the version inside Transformers.js', () => {
+  const { name, version, source } = readPackage(join(root, 'node_modules/@huggingface/jinja'), root)
+  assert.equal(`${name} ${version}`, '@huggingface/jinja 0.5.3')
+  assert.ok(source.includes('https://registry.npmjs.org/@huggingface/jinja/-/jinja-0.5.3.tgz'))
 })
 
 test('modules are counted for the package that holds them', () => {

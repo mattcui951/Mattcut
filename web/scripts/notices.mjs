@@ -1,6 +1,6 @@
 import { readFileSync, readdirSync } from 'node:fs'
 import { join, resolve } from 'node:path'
-import { fonts, models, sharedTexts } from './notices-list.mjs'
+import { adapted, fonts, models, sharedTexts } from './notices-list.mjs'
 
 const file = 'THIRD-PARTY-NOTICES.txt'
 const accepted = [
@@ -12,6 +12,11 @@ const copied = [
   '@huggingface/transformers', '@huggingface/jinja', 'onnxruntime-web', 'onnxruntime-common',
   'onnxruntime-web/node_modules/onnxruntime-common',
 ]
+// transformers.min.js holds its own copy of jinja, which is older than the installed package.
+const bundledJinja = '0.5.3'
+const checkedTransformers = '3.8.1'
+// The licence file of mediabunny names no holder. This line stands at the head of its source files.
+const copyrights = { mediabunny: 'Copyright (c) 2026-present, Vanilagy and contributors' }
 // Packages of ONNX Runtime come without their licence file.
 const licenseFiles = {
   'onnxruntime-web': 'public/speakers/LICENSE-ONNXRuntime.txt',
@@ -41,7 +46,12 @@ function checkLicense(name, license) {
 
 /** Reads what the notices say about an installed package. Refuses one without an accepted licence. */
 export function readPackage(folder, root) {
-  const { name, version, license, repository, author } = JSON.parse(readFileSync(join(folder, 'package.json'), 'utf8'))
+  const { name, version: installed, license, repository, author } = JSON.parse(readFileSync(join(folder, 'package.json'), 'utf8'))
+  if (name === '@huggingface/transformers' && installed !== checkedTransformers)
+    throw Error(
+      `Third-party notices: ${name} is ${installed}, not ${checkedTransformers}. The packages inside transformers.min.js must be checked again.`,
+    )
+  const version = name === '@huggingface/jinja' ? bundledJinja : installed
   checkLicense(name, license)
   const files = readdirSync(folder).filter((entry) => /^(?:licen[cs]e|copying)(?:[.-]|$)/i.test(entry)).sort().map((entry) => join(folder, entry))
   if (!files.length && licenseFiles[name]) files.push(join(root, licenseFiles[name]))
@@ -49,7 +59,7 @@ export function readPackage(folder, root) {
   // The file of Vite goes on with the packages inside Vite itself.
   const text = files.map(read).join('\n\n').replace(/\n# Licenses of bundled dependencies\n[^]*$/, '').trimEnd()
   const lines = text.split('\n').filter((line) => /^Copyright\b/.test(line))
-  const copyright = lines.length ? lines : [author?.name ?? author].filter(Boolean)
+  const copyright = copyrights[name] ? [copyrights[name]] : lines.length ? lines : [author?.name ?? author].filter(Boolean)
   if (!copyright.length) throw Error(`Third-party notices: ${name} names no copyright holder and no author.`)
   const address = (repository?.url ?? repository ?? '').replace(/^git\+/, '').replace(/\.git$/, '')
   const archive = `https://registry.npmjs.org/${name}/-/${name.split('/').pop()}-${version}.tgz`
@@ -74,6 +84,10 @@ export function noticesText(folders, root) {
     const one = readPackage(folder, root)
     if (!fonts.some((font) => font.package === one.name)) packages.set(key(one), one)
   }
+  const adaptedEntries = adapted.map((one) => {
+    checkLicense(one.name, one.license)
+    return { ...one, version: `(Adapted by Transformers.js ${checkedTransformers})`, text: read(join(root, one.text)) }
+  })
   const fontEntries = fonts.map((font) => {
     const { version, license, text, source } = readPackage(join(root, 'node_modules', font.package), root)
     return { ...font, version: `(${font.package} ${version})`, license, text, source }
@@ -85,7 +99,7 @@ export function noticesText(folders, root) {
   })
   return (
     'THIRD-PARTY NOTICES\n\nMattCut includes the following software, fonts and models.\n\n' +
-    section('SOFTWARE', packages.values()) + section('FONTS', fontEntries) + section('MODELS', modelEntries) +
+    section('SOFTWARE', [...packages.values(), ...adaptedEntries]) + section('FONTS', fontEntries) + section('MODELS', modelEntries) +
     'LICENCE TEXTS OF THE MODELS\n\n' +
     Object.entries(sharedTexts).map(([license, path]) => `${bar}\n${license}\n\n${read(join(root, path))}\n`).join('\n')
   )

@@ -1,16 +1,72 @@
-// Fonts and models we ship. The packages of the build are found by notices.mjs.
+// Adapted code, fonts and models we ship. The packages of the build are found by notices.mjs.
 const xenova = (repo, revision) => `https://huggingface.co/Xenova/${repo}/tree/${revision}`
 const decoderDivided = 'The decoder is divided into parts, weights unchanged.'
 const bothDivided = 'The encoder and the decoder are divided into parts, weights unchanged.'
 const helsinki =
   'Jörg Tiedemann and Santhosh Thottingal, Helsinki-NLP Research Group: OPUS-MT - Building open translation services for the World, 2020 (https://aclanthology.org/2020.eamt-1.61/)'
 
+/** Projects whose code Transformers.js names as adapted in its source. It ships in transformers.min.js. */
+export const adapted = [
+  {
+    name: 'audiobuffer-to-wav',
+    copyright: 'Copyright (c) 2015 Jam3',
+    license: 'MIT',
+    source: 'https://github.com/Jam3/audiobuffer-to-wav',
+    text: 'scripts/licences/audiobuffer-to-wav.txt',
+  },
+  {
+    name: 'fft.js',
+    copyright: 'Copyright Fedor Indutny, 2017.',
+    license: 'MIT',
+    source: 'https://github.com/indutny/fft.js',
+    text: 'scripts/licences/fft.js.txt',
+  },
+  {
+    name: 'huggingface_hub',
+    copyright: 'Copyright 2022-present, the HuggingFace Inc. team.',
+    license: 'Apache-2.0',
+    source: 'https://github.com/huggingface/huggingface_hub',
+    text: 'scripts/licences/huggingface_hub.txt',
+  },
+  {
+    name: 'librosa',
+    copyright: 'Copyright (c) 2013--2026, librosa development team.',
+    license: 'ISC',
+    source: 'https://github.com/librosa/librosa',
+    text: 'scripts/licences/librosa.txt',
+  },
+  {
+    name: 'llama-tokenizer-js',
+    copyright: 'Copyright 2023 belladore.ai',
+    license: 'MIT',
+    source: 'https://github.com/belladoreai/llama-tokenizer-js',
+    text: 'scripts/licences/llama-tokenizer-js.txt',
+  },
+  {
+    name: 'torchaudio',
+    copyright: 'Copyright (c) 2017 Facebook Inc. (Soumith Chintala), All rights reserved.',
+    license: 'BSD-2-Clause',
+    source: 'https://github.com/pytorch/audio',
+    text: 'scripts/licences/torchaudio.txt',
+  },
+  {
+    name: 'transformers',
+    copyright: [
+      'Copyright 2018- The Hugging Face team. All rights reserved.',
+      'Copyright 2018 T5 Authors and HuggingFace Inc. team.',
+    ],
+    license: 'Apache-2.0',
+    source: 'https://github.com/huggingface/transformers',
+    text: 'scripts/licences/transformers.txt',
+  },
+]
+
 /** Version, licence and licence text come from the installed package. */
 export const fonts = [
   {
     name: 'IBM Plex Mono',
     package: '@fontsource/ibm-plex-mono',
-    copyright: 'Copyright 2017 IBM Corp. All rights reserved.',
+    copyright: 'Copyright © 2017 IBM Corp. with Reserved Font Name "Plex"',
     original: 'https://github.com/IBM/plex',
     changes: 'None. The reduced font file is the one that Fontsource distributes.',
   },
