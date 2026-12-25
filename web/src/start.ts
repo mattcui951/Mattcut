@@ -1,13 +1,15 @@
-import type { Answer, Message } from './commands/page'
 import { isDesktop } from './popover'
 
 declare global {
   interface Window {
-    /** Only in the hidden page of the desktop app. The main process calls it. */
-    mattcutCommand?: (message: Message) => Promise<Answer>
+    /** Only in the desktop app. The main process calls it with a command, in the window and in the hidden page. */
+    mattcutCommand?: (message: never) => Promise<unknown>
   }
 }
 
-if (isDesktop && new URLSearchParams(location.search).get('commands') === '1')
-  window.mattcutCommand = async (message) => (await import('./commands/page')).carryOut(message)
-else void import('./main')
+const hidden = isDesktop && new URLSearchParams(location.search).get('commands') === '1'
+if (hidden) window.mattcutCommand = async (message) => (await import('./commands/page')).carryOut(message)
+else {
+  if (isDesktop) window.mattcutCommand = async (message) => (await import('./commands/window')).carryOut(message)
+  void import('./main')
+}

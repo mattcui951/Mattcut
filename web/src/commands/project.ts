@@ -1,9 +1,13 @@
 import { resolutions } from '../model'
 import { defaultsOf, frameRates, jumpLimits, ratios, stillLimits } from '../new-project'
-import { CommandError, type Command } from './command'
+import { CommandError, type Command, type Parameter } from './command'
 
 const undo: Command = {
   name: 'undo', about: 'Takes back the last step.', examples: ['mattcut undo --project current'], parameters: [], changes: true, history: 'undo',
+  details: [
+    'For a project that is not open in the window, the steps are kept for 10 minutes after the last command. They end earlier when MattCut closes, when the project is opened in the window, or when commands work on more than three projects.',
+    'For the project in the window they end when it is left.',
+  ],
 }
 const redo: Command = {
   name: 'redo', about: 'Repeats the step that was taken back last.', examples: ['mattcut redo --project current'], parameters: [], changes: true, history: 'redo',
@@ -18,6 +22,11 @@ const rename: Command = {
   parameters: [{ name: 'name', type: 'text', positional: true, needed: true, min: 1, max: nameLimit, about: 'The new name.' }],
   apply: (p, { name }) => ({ project: { ...p, name } }),
 }
+export const settings: Record<'ratio' | 'resolution' | 'fps', Parameter> = {
+  ratio: { name: 'ratio', type: 'choice', choices: ratios, about: 'The shape of the picture.' },
+  resolution: { name: 'resolution', type: 'choice', choices: resolutions, unit: 'pixels', about: 'The short edge of the picture.' },
+  fps: { name: 'fps', type: 'choice', choices: frameRates, unit: 'frames per second', about: 'The frame rate.' },
+}
 const set: Command = {
   name: 'project set',
   about: 'Changes the settings of the project.',
@@ -25,9 +34,7 @@ const set: Command = {
   examples: ['mattcut project set --project current --ratio 9:16 --resolution 1080'],
   changes: true,
   parameters: [
-    { name: 'ratio', type: 'choice', choices: ratios, about: 'The shape of the picture.' },
-    { name: 'resolution', type: 'choice', choices: resolutions, unit: 'pixels', about: 'The short edge of the picture.' },
-    { name: 'fps', type: 'choice', choices: frameRates, unit: 'frames per second', about: 'The frame rate.' },
+    settings.ratio, settings.resolution, settings.fps,
     { name: 'still-seconds', type: 'number', min: stillLimits.min, max: stillLimits.max, unit: 'seconds', about: 'How long a new picture is shown.' },
     { name: 'frame-step', type: 'number', min: jumpLimits.min, max: jumpLimits.max, whole: true, unit: 'frames', about: 'How far the keys for a frame jump go.' },
   ],

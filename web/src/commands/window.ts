@@ -1,0 +1,56 @@
+import { Kept } from '../owner'
+import { checkRevision, type Result } from '../session'
+import { answered, busy, done, runIn, save, type Answer } from './answering'
+import { codeOf, CommandError } from './command'
+import { host } from './host'
+import type { Open } from './page'
+
+/** What the main process sends to the window. `project` is the id of the project that the command is for, and `last` says that it is not sent anywhere else. */
+export type WindowMessage =
+  | { ask: true; save?: true }
+  | { show: string; words: string[]; notes: string[] }
+  | { words: string[]; project: string | null; input?: string; last: boolean }
+
+const patience = 5000
+const after = (time: number) => new Promise<undefined>((done) => setTimeout(done, time))
+
+/** Carries out a command on the project in the window. Without an answer the project is not here any more. */
+export async function carryOut(message: WindowMessage): Promise<Answer | Open | undefined> {
+  const page = await Promise.race([host.promise, after(patience)])
+  if ('ask' in message) {
+    if (!page?.session.ready) return {}
+    let unsaved: string | undefined
+    if (message.save) await page.session.saved().catch((error) => { unsaved = error instanceof Error ? error.message : String(error) })
+    const { id, name } = page.session.project
+    return { id, name, unsaved }
+  }
+  return answered<Answer | undefined>(message.words, async (line) => {
+    if (!page) throw busy()
+    const { session } = page
+    /** Waits for the end of a drag, and of what the window does with its waiting text. */
+    const rest = async () => {
+      for (const end = Date.now() + patience; page.busy() || session.busy; await after(20)) if (Date.now() >= end) throw busy()
+    }
+    await rest()
+    if ('show' in message) {
+      if (session.project.id === message.show) checkRevision(line.ifRevision, session.revision)
+      else await page.open(message.show).catch((error) => { throw error instanceof Kept ? new CommandError(error.code, error.message) : error })
+      return done({ command: line.command, project: session.project, revision: session.revision, changed: false, notes: message.notes }, line)
+    }
+    const { id } = session.project
+    if (message.project && message.project !== id) {
+      if (message.last) throw busy()
+      return
+    }
+    let result: Result
+    try {
+      result = await runIn(session, line, message.input, rest)
+    } catch (error) {
+      // Another project was opened meanwhile, so nothing was changed.
+      if (!message.last && codeOf(error) === 4 && session.project.id !== id) return
+      throw error
+    }
+    if (result.changed) await save(session)
+    return done(result, line)
+  })
+}

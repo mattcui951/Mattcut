@@ -160,6 +160,9 @@ Takes back the last step.
 
 mattcut undo --project <project>
 
+For a project that is not open in the window, the steps are kept for 10 minutes after the last command. They end earlier when MattCut closes, when the project is opened in the window, or when commands work on more than three projects.
+For the project in the window they end when it is left.
+
 Examples
   mattcut undo --project current
 
