@@ -643,6 +643,16 @@ export class Compositor {
       }
   }
 
+  /** Another size clears the canvas. This draws the last frame on it again, stretched to the new size. */
+  keep(): void {
+    const { canvas, resources } = this, scene = resources.targets.get('scene')
+    if (this.lost || !scene || (canvas.width === this.width && canvas.height === this.height)) return
+    this.resize()
+    this.quad(null, scene)
+    // The next paint can draw into the same target.
+    scene.mipmaps = false
+  }
+
   private compose(
     scene: Target, name: string, frame: Frame,
     own: (layer: Layer | undefined, place: 'current' | 'previous' | number) => Picture | undefined,

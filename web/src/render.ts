@@ -460,7 +460,7 @@ export class Preview {
           }
           this.paintedShot = now.name
           this.painted = true
-        }
+        } else this.keep()
         // While there is no picture, the last one stays, as with a shot.
         shown = true
       }
@@ -537,7 +537,10 @@ export class Preview {
       return
     }
     // After a part its last picture stays until every live one is there. They were loaded for its end, so a stop inside it needs others.
-    if (this.leaving && mediaLayers(frame).some((layer) => (!this.playing || !pictureOf(layer)) && this.assets.get(assetKey(layer))?.asset.busy)) return
+    if (this.leaving && mediaLayers(frame).some((layer) => (!this.playing || !pictureOf(layer)) && this.assets.get(assetKey(layer))?.asset.busy)) {
+      this.keep()
+      return
+    }
     const held = mediaLayers(frame).some(waits)
     this.leaving &&= held
 
@@ -552,8 +555,8 @@ export class Preview {
       }
     }
     // A video without a picture of its shot holds the whole frame, so that nothing on it runs ahead.
-    if (held && this.painted) return
-    if (ready(frame) || !this.paintedShot) {
+    if (held && this.painted) this.keep()
+    else if (ready(frame) || !this.paintedShot) {
       try {
         this.compositor.paint(frame, pictureOf(frame.current), pictureOf(frame.previous), frame.overlays.map(pictureOf), pictureOf)
         this.report('')
@@ -563,6 +566,15 @@ export class Preview {
       }
       this.painted = true
       this.paintedShot = (has(frame.current) ? frame.current : has(frame.previous) ? frame.previous : undefined)?.segment.id
+    } else this.keep()
+  }
+
+  /** The last frame stays on the canvas, also when its size has changed. */
+  private keep(): void {
+    try {
+      this.compositor.keep()
+    } catch (error) {
+      this.report(error instanceof Error ? error.message : String(error))
     }
   }
 

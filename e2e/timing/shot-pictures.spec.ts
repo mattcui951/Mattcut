@@ -287,6 +287,41 @@ test('[CUT-09] a video that stands still outside its shot is sent back into it, 
   expect(canvas.at(-1)!.frame).toBeGreaterThan(80)
 })
 
+// The first one holds a picture that it kept. The others have none yet, because their video stands still from the cut on.
+// The time of a video can be a little behind its picture, so in the part it stands still from just before the cut.
+for (const [title, part, from, file, least] of [
+  ['a picture is held', false, 1.5, 'other', 40], ['a shot has no picture yet', false, 1, 'one', 55], ['a rendered part has no picture yet', true, 3.4, 'one', 100],
+] as const)
+  test('[CUT-13] the canvas is not black when its size changes while ' + title, async ({ studio: s, page }, info) => {
+    await open(s, info, { segments: part ? around : two() })
+    if (part) await renderAll(s, 2)
+    await page.evaluate((from) => { (window as unknown as Recorder).__pictures.stuck = { file: 'other', from } }, from)
+    let changed = { at: 0, width: 0, before: 0 }
+    const { canvas, jumps, stuck } = await plays(s, part ? 2.5 : 0, part ? 4.7 : 4, part ? [['one', 75, 104], ['other', 30, 74]] : [['one', 0, 59], ['other', 30, 119]], async () => {
+      changed = await page.evaluate(async () => {
+        const { stuck } = (window as unknown as Recorder).__pictures, frame = () => new Promise(requestAnimationFrame)
+        const canvas = document.querySelector<HTMLCanvasElement>('canvas[aria-label="Video preview"]')!, quality = document.querySelector<HTMLSelectElement>('[aria-label="Preview quality"]')!, before = canvas.width
+        while (!stuck!.since) await frame()
+        await frame()
+        quality.value = 'half'
+        quality.dispatchEvent(new Event('change', { bubbles: true }))
+        const at = performance.now()
+        await frame()
+        return { at, width: canvas.width, before }
+      })
+    })
+    expect(changed.width).toBe(changed.before / 2)
+    // The change came while the video stood still.
+    const back = jumps.find(({ at }) => at > stuck!.since!)!, during = canvas.filter(({ at }) => at > changed.at && at < back.at)
+    console.log('looks between the change and the jump', during.length, 'black', during.filter(({ black }) => black).length, 'pictures', [...new Set(during.map(name))].join(', '))
+    expect(during.length).toBeGreaterThan(1)
+    // The last right picture stays.
+    const last = canvas.findLast(({ at }) => at < changed.at)!
+    expect([...new Set(during.map(name))]).toEqual([name(last)])
+    expect(last.file).toBe(file)
+    expect(last.frame).toBeGreaterThanOrEqual(least)
+  })
+
 // For a time after the end of the pictures Chromium shows the one before the last, also while stopped.
 test('[CUT-10] a shot from after the last picture of its file shows that picture', async ({ studio: s }, info) => {
   await open(s, info, { segments: [shot('a', 'other', 0, 1.5), shot('b', 'clip', 1.5, 2.7, { offset: 3 }), shot('c', 'other', 2.7, 5, { offset: 3 })] }, 'numbers long sound.mp4')
