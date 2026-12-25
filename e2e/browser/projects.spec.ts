@@ -48,7 +48,7 @@ test('[PROJ-15] a row shows the last change, and Duplicate saves a copy without 
   const copy = (await record(page, 'First copy'))!
   expect(copy.key).not.toBe(before!.key)
   // Addresses of files are new each time a project is opened.
-  const plain = ({ value }: Draft) => ({ ...value, id: 0, name: 0, updated: 0, clips: value.clips.map((clip: Draft) => ({ ...clip, url: 0 })) })
+  const plain = ({ value }: Draft) => ({ ...value, id: 0, name: 0, updated: 0, revision: 0, clips: value.clips.map((clip: Draft) => ({ ...clip, url: 0 })) })
   expect(plain(copy)).toEqual(plain(before!))
   expect(await record(page, 'First')).toEqual(before)
   // The open project stays the one that MattCut opens next time.

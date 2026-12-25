@@ -8,6 +8,7 @@ const content = async (s: Studio) => {
   await s.saved()
   const draft = await s.draft()
   delete draft.updated
+  delete draft.revision
   // Object URLs are new after every start.
   return JSON.parse(JSON.stringify(draft, (key, value) => (key === 'url' ? undefined : value)))
 }

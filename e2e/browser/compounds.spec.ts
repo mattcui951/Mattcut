@@ -85,7 +85,7 @@ const spans = (list: Draft[]) => list.map(({ start, end }) => [+start.toFixed(3)
 const chosen = (page: Page) => page.locator('[data-item].selected')
 /** Every new command is one step, and undo and redo bring back exactly the states around it. */
 async function oneStep(s: Studio, before: Draft) {
-  const strip = ({ activeSequence: _, updated: __, ...d }: Draft) => d
+  const strip = ({ activeSequence: _, updated: __, revision: ___, ...d }: Draft) => d
   const after = await s.draft()
   await s.page.keyboard.press('Control+z')
   await s.saved()
