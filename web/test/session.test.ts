@@ -242,3 +242,74 @@ test('a project opens outside of a compound clip and is not told to save before'
   await settled()
   assert.deepEqual([session.ready, saves], [true, [3]])
 })
+
+test('a project that opens without saving is stored with its first change', async () => {
+  const saves: number[] = []
+  const session = new Session((_, revision) => Promise.resolve(void saves.push(revision)))
+  session.open(example(), 7, false)
+  await session.saved()
+  assert.deepEqual([session.ready, session.revision, saves], [true, 7, []])
+  change(session, 'a')
+  await session.saved()
+  assert.deepEqual(saves, [8])
+})
+
+test('saved waits for changes made meanwhile, throws the error of the save and then tries again', async () => {
+  const stored: (string | undefined)[] = [], waiting: (() => void)[] = []
+  let full = false
+  const { session } = opened(example(), ({ background }) => new Promise((done, failed) => {
+    waiting.push(() => (full ? failed(Error('full')) : done(void stored.push(background))))
+  }))
+  const go = async () => {
+    await settled()
+    waiting.shift()!()
+  }
+  let done = false
+  const all = session.saved().then(() => { done = true })
+  await settled()
+  change(session, 'a')
+  await go()
+  await settled()
+  assert.equal(done, false)
+  await go()
+  await all
+  assert.deepEqual(stored, [undefined, 'a'])
+  full = true
+  change(session, 'b')
+  const refused = assert.rejects(session.saved(), { message: 'full' })
+  await go()
+  await refused
+  assert.deepEqual([session.project.background, session.status], ['b', 'Unsaved · check storage'])
+  full = false
+  const again = session.saved()
+  await go()
+  await again
+  assert.deepEqual([stored.at(-1), session.status], ['b', 'Saved locally'])
+  await session.saved()
+  assert.equal(waiting.length, 0)
+})
+
+test('a command waits for rest and is refused at another revision, after its files were read', async () => {
+  const { session } = opened()
+  await assert.rejects(session.run('split', { all: true, at: 1 }, 'command', undefined, { expected: 1 }), {
+    code: 4, message: 'The project is at revision 0, not 1, so nothing was changed.', hint: 'Read state again.',
+  })
+  let rested = () => {}
+  const running = session.run('split', { all: true, at: 1 }, 'command', undefined, { expected: 0, rest: () => new Promise((done) => { rested = done }) })
+  await settled()
+  assert.equal(session.revision, 0)
+  change(session, 'a')
+  rested()
+  await assert.rejects(running, { message: 'The project is at revision 1, not 0, so nothing was changed.' })
+  assert.equal((await session.run('split', { all: true, at: 1 }, 'command', undefined, { expected: 1 })).revision, 2)
+})
+
+test('closing a session frees its files, also those of its history', async () => {
+  const freed = mock.method(URL, 'revokeObjectURL', () => {})
+  const p = example()
+  const { session } = opened({ ...p, clips: p.clips.map((one) => ({ ...one, url: 'blob:' + one.id })) })
+  await session.saved()
+  session.close()
+  assert.deepEqual([freed.mock.calls.map(({ arguments: [url] }) => url), session.ready], [['blob:video', 'blob:photo'], false])
+  freed.mock.restore()
+})
