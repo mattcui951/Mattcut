@@ -9,12 +9,15 @@ import {
   disposeVideo,
   loopTime,
   mediaLayers,
+  outside,
   upcomingLayers,
   videoElement,
   visualDefaults,
   type Frame,
+  type HeldPicture,
   type Layer,
   type Picture,
+  type Range,
 } from './render-composition'
 
 export type VideoFormat = 'mp4' | 'mov' | 'webm'
@@ -97,11 +100,35 @@ export type Sources = {
   failed: (name: string) => void
 }
 
+/** Times that were added up from frames, and the stamps of pictures, are rounded by less than this. */
+const hair = 0.0005
+/** Whether a picture with this stamp and length belongs to what may be seen of its source. */
+export const belongs = (stamp: number, length: number, { from, until }: Range) =>
+  stamp + length > from + hair && stamp < Math.max(until - hair, from + 2 * hair)
+/** The stamp of a repeating source, in the turn that is nearest to the wanted time. */
+export function inTurn(stamp: number, time: number, duration: number): number {
+  if (!Number.isFinite(duration) || duration <= 0) return stamp
+  const off = stamp - loopTime(time, duration)
+  return time + off - Math.round(off / duration) * duration
+}
+
 class PreviewAsset {
   private readonly media: HTMLImageElement | HTMLVideoElement
   private poster: HTMLImageElement | undefined
   private playPending = false
   private playBlocked = false
+  /** The last picture that belonged to its shot. The object stays the same, so that it keeps its texture. */
+  private readonly held: HeldPicture = { videoWidth: 0, videoHeight: 0, frame: undefined }
+  /** What the pictures of the running playback are checked against. */
+  private asked: (Range & { time: number; speed: number }) | undefined
+  private seen = false
+  /** Since when no picture belonged to the shot, and how often one was looked at after the jump that this led to. */
+  private wrongSince: number | undefined
+  private looks: number | undefined
+  /** The stamp of the nearest picture in a file that has none for the shot. */
+  private nearest: number | undefined
+  /** Whether it has pictures, but none that may be seen now. */
+  waits = false
 
   private readonly file: { url: string; free: () => void } | undefined
 
@@ -165,8 +192,59 @@ class PreviewAsset {
     return this.poster?.naturalWidth ? this.poster : undefined
   }
 
-  getPicture(time: number, playing: boolean, speed: number): Picture | undefined {
-    const media = this.media
+  /** Lets go of the picture that is kept. */
+  private forget(): void {
+    this.held.frame?.close()
+    this.held.frame = this.wrongSince = this.looks = undefined
+  }
+
+  /** The picture of a running video if it belongs to the shot, else the last one that did. The clock of a video is not that of the timeline. */
+  private checked(media: HTMLVideoElement, time: number, target: number, range: Range): Picture | undefined {
+    const { held } = this
+    if (media.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) {
+      let frame: VideoFrame | undefined
+      try {
+        frame = new VideoFrame(media)
+      } catch {
+        // shortcut: the time that the video reports can be behind its picture, read the stamp where the browser gives one
+      }
+      const stamp = frame ? frame.timestamp / 1e6 : media.currentTime
+      // A rendered part has no address of its own and does not repeat.
+      const turn = !this.file ? media.duration : this.clip.url ? this.clip.duration : Infinity
+      if (!belongs(inTurn(stamp, time, turn), (frame?.duration ?? 0) / 1e6, range) && stamp !== this.nearest) {
+        const now = performance.now()
+        this.wrongSince ??= now
+        if (this.looks !== undefined && !media.seeking && ++this.looks === 2) this.nearest = stamp
+        else {
+          frame?.close()
+          if (this.looks === undefined && now - this.wrongSince > 250) {
+            media.currentTime = target
+            this.looks = 0
+          }
+          this.waits = !held.frame
+          return held.frame && held
+        }
+      }
+      this.forget()
+      if (!frame) return media
+      return Object.assign(held, { videoWidth: media.videoWidth, videoHeight: media.videoHeight, frame })
+    }
+    this.waits = this.seen && !held.frame
+    return held.frame && held
+  }
+
+  /** While it plays, only pictures in `range` are given. */
+  getPicture(time: number, playing: boolean, speed: number, range: Range = outside): Picture | undefined {
+    const media = this.media, { asked } = this
+    this.waits = false
+    if (!playing) this.forget()
+    else {
+      const other = asked?.from !== range.from || asked.until !== range.until
+      if (other) this.nearest = undefined
+      if (other || asked.speed !== speed || time < asked.time || time > asked.time + speed) this.forget()
+      this.asked = { from: range.from, until: range.until, time, speed }
+    }
+    const running = playing
     if (!(media instanceof HTMLVideoElement)) return media.naturalWidth ? media : this.fallback()
     if (media.error) return this.fallback()
     if (playing && media.playbackRate !== speed) {
@@ -181,10 +259,11 @@ class PreviewAsset {
       this.playBlocked = false
     }
     if (media.readyState < HTMLMediaElement.HAVE_METADATA) return undefined
-    const drawable = () => (media.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA ? media : undefined)
-    if (media.seeking) return drawable()
+    this.seen ||= media.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA
     // A hair later, because a time that was added up from frames can lie just before the frame that it means.
-    const target = Math.min(loopTime(time, this.file ? this.clip.duration : media.duration) + 0.0005, media.duration)
+    const target = Math.min(loopTime(time, this.file ? this.clip.duration : media.duration) + hair, media.duration)
+    const drawable = () => (running ? this.checked(media, time, target, range) : media.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA ? media : undefined)
+    if (media.seeking) return drawable()
     const tolerance = playing ? (media.paused ? 0.05 : 0.11) : 0.004
     if (Math.abs(media.currentTime - target) > tolerance) {
       media.currentTime = target
@@ -205,6 +284,7 @@ class PreviewAsset {
   }
 
   dispose(): void {
+    this.forget()
     if (this.poster) {
       this.poster.onload = this.poster.onerror = null
       this.poster.removeAttribute('src')
@@ -254,7 +334,7 @@ class Successor {
 type Slot = { asset: PreviewAsset; next?: Successor }
 /** A frame with one picture that fills it. */
 const wholePicture = (clip: Clip): Frame => ({
-  current: { clip, key: '', speed: 1, time: 0, segment: { id: clip.id, clipId: clip.id, start: 0, end: 1, offset: 0, locked: false }, visual: { ...visualDefaults, scaleX: 1, scaleY: 1 } },
+  current: { clip, key: '', speed: 1, time: 0, from: 0, until: Infinity, segment: { id: clip.id, clipId: clip.id, start: 0, end: 1, offset: 0, locked: false }, visual: { ...visualDefaults, scaleX: 1, scaleY: 1 } },
   previous: undefined, next: undefined, overlays: [], transition: 'cut', mix: 1, zoom: 1, flash: 0, background: BACKGROUND, texts: [], time: 0,
 })
 
@@ -278,6 +358,7 @@ export class Preview {
   private waiting: number | undefined
   private redrawRequest = 0
   private paintedShot: string | undefined
+  private painted = false
   private grid: (AngleGrid & { compositor: Compositor; painted: boolean }) | undefined
   /** Peeking leaves the grid at the playhead. */
   private playhead = 0
@@ -351,8 +432,8 @@ export class Preview {
     return this.playing && !this.peeking && !this.grid && time < scene!.duration ? this.sources?.partAt?.(scene!, time, canvas.width, canvas.height) : undefined
   }
 
-  /** Paints the rendered part at this time, if it is loaded. Loads the next one ahead. */
-  private renderPart(): { end: number } | undefined {
+  /** Paints the rendered part at this time, if it is loaded. Loads the next one ahead, and tells where it begins. */
+  private renderPart(): { part?: { end: number }; next?: { start: number } } {
     const now = this.partAt(this.time), used = new Set<string>()
     const load = ({ name, start, end }: NonNullable<typeof now>, aim?: number) => {
       used.add(name)
@@ -367,7 +448,9 @@ export class Preview {
     if (now) {
       const part = load(now), time = this.time - now.start
       if (this.shownPart === now.name || part.arrives(time, true, 1)) {
-        const picture = part.asset.getPicture(time, true, 1)
+        // The pictures of a part must not run over the cuts inside it either.
+        const { from, until } = this.composition!.edges(this.time, { from: now.start, until: now.end })
+        const picture = part.asset.getPicture(time, true, 1, { from: from - now.start, until: until - now.start })
         if (picture) {
           try {
             this.compositor.paint(wholePicture(part.asset.clip), picture, undefined, [], () => picture)
@@ -376,6 +459,7 @@ export class Preview {
             this.report(error instanceof Error ? error.message : String(error))
           }
           this.paintedShot = now.name
+          this.painted = true
         }
         // While there is no picture, the last one stays, as with a shot.
         shown = true
@@ -389,14 +473,14 @@ export class Preview {
         asset.dispose()
         this.parts.delete(name)
       }
-    return shown ? now : undefined
+    return { part: shown ? now : undefined, next: after }
   }
 
   private render(): void {
     if (!this.composition) return
-    const part = this.renderPart()
+    const { part, next } = this.renderPart()
     // The pictures after a part are loaded while it is on screen, unless another part follows.
-    const frame = this.composition.frame(part ? part.end : this.time), live = !part
+    const frame = this.composition.frame(part ? part.end : this.time, { ...outside, until: (!part && next?.start) || Infinity }), live = !part
     const skip = part && (part.end >= this.scene!.duration - 1e-6 || !!this.partAt(part.end))
     const used = new Set<string>()
     const pictures = new Map<string, Picture | undefined>()
@@ -427,7 +511,7 @@ export class Preview {
           slot.next = undefined
         }
       }
-      pictures.set(key, slot.asset.getPicture(time, playing, speed))
+      pictures.set(key, slot.asset.getPicture(time, playing, speed, layer))
     }
     const pictureOf = (layer: Layer | undefined) => layer && pictures.get(assetKey(layer))
 
@@ -441,6 +525,7 @@ export class Preview {
       !!layer && (layer.clip.kind === 'compound' ? !layer.inner || ready(layer.inner) : !!pictureOf(layer))
     const ready = ({ current, previous, overlays, texts }: Frame): boolean =>
       has(current) || has(previous) || !current || overlays.length > 0 || texts.length > 0
+    const waits = (layer: Layer) => !!this.assets.get(assetKey(layer))?.asset.waits
     for (const [key, slot] of this.assets) {
       if (!used.has(key)) {
         this.close(slot)
@@ -453,10 +538,11 @@ export class Preview {
     }
     // After a part its last picture stays until every live one is there. They were loaded for its end, so a stop inside it needs others.
     if (this.leaving && mediaLayers(frame).some((layer) => (!this.playing || !pictureOf(layer)) && this.assets.get(assetKey(layer))?.asset.busy)) return
-    this.leaving = false
+    const held = mediaLayers(frame).some(waits)
+    this.leaving &&= held
 
     // The angles keep their last pictures too.
-    const wait = grid?.painted && angles && mediaLayers(angles).some((layer) => !pictureOf(layer) && this.assets.get(assetKey(layer))?.asset.busy)
+    const wait = grid?.painted && angles && mediaLayers(angles).some((layer) => waits(layer) || (!pictureOf(layer) && this.assets.get(assetKey(layer))?.asset.busy))
     if (grid && angles && !wait) {
       try {
         grid.compositor.paint(angles, undefined, undefined, [], pictureOf)
@@ -465,6 +551,8 @@ export class Preview {
         // The program reports what cannot be drawn.
       }
     }
+    // A video without a picture of its shot holds the whole frame, so that nothing on it runs ahead.
+    if (held && this.painted) return
     if (ready(frame) || !this.paintedShot) {
       try {
         this.compositor.paint(frame, pictureOf(frame.current), pictureOf(frame.previous), frame.overlays.map(pictureOf), pictureOf)
@@ -473,6 +561,7 @@ export class Preview {
         this.report(error instanceof Error ? error.message : String(error))
         return
       }
+      this.painted = true
       this.paintedShot = (has(frame.current) ? frame.current : has(frame.previous) ? frame.previous : undefined)?.segment.id
     }
   }
@@ -488,6 +577,7 @@ export class Preview {
     this.scene = undefined
     this.composition = undefined
     this.paintedShot = undefined
+    this.painted = false
     this.waiting = undefined
     cancelAnimationFrame(this.redrawRequest)
     this.redrawRequest = 0

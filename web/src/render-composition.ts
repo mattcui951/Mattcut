@@ -17,6 +17,9 @@ export type Layer = {
   segment: Segment
   /** Where in its source the picture is. */
   time: number
+  /** The part of its source that may be seen, counted on like `time` where the source repeats. */
+  from: number
+  until: number
   visual: Required<Visual>
   /** The way through the compounds to this shot. Every reader of a video has its own. */
   key: string
@@ -140,22 +143,40 @@ function angleScene(scene: Scene, angle: string): Scene {
   return { ...scene, tracks: undefined, segments, overlays: [], texts: [] }
 }
 
-/** Where a frame is drawn: the keys of the readers begin with `path`. `outgoing` runs on past the end of the timeline, for a transition. */
-type Place = { path: string; speed: number; outgoing: boolean }
-const outside: Place = { path: '', speed: 1, outgoing: false }
+/** The first and the last of the shots around this one that follow each other directly with the same reader. */
+function runOf(shots: Shot[], index: number, anyAngle = false): [first: number, last: number] {
+  const goesOn = (i: number) => {
+    const a = shots[i]?.segment, b = shots[i + 1]?.segment
+    return a && b && Math.abs(a.end - b.start) < tolerance && readerOf(a) === readerOf(b) && (anyAngle || a.angle === b.angle)
+  }
+  let first = index, last = index
+  while (goesOn(first - 1)) first--
+  while (goesOn(last)) last++
+  return [first, last]
+}
 
-function layer(shot: Shot, time: number, { path, speed: around, outgoing }: Place): Layer {
+/** The part of a timeline that may be seen of a shot. `runsOn` tells that the shot goes on past its end, for a transition. */
+export type Range = { from: number; until: number; runsOn?: boolean }
+/** Where a frame is drawn: the keys of the readers begin with `path`. `outgoing` runs on past the end of the timeline, for a transition. */
+type Place = Range & { path: string; speed: number; outgoing: boolean }
+export const outside: Place = { path: '', speed: 1, outgoing: false, from: 0, until: Infinity }
+
+function layer(shot: Shot, time: number, { path, speed: around, outgoing, ...seen }: Place, range: Range): Layer {
   const { clip, segment } = shot
+  const inSource = (time: number) => segment.offset + (time - segment.start) * speedOf(segment)
+  const from = Math.max(0, inSource(Math.max(range.from, seen.from))), until = inSource(Math.min(range.until, seen.until))
   const localTime = time - segment.start
   const key = path + readerOf(segment), speed = around * speedOf(segment)
-  const sourceTime = Math.max(0, segment.offset + localTime * speedOf(segment))
+  const sourceTime = Math.max(0, inSource(time))
   return {
     clip,
     segment,
     key,
     speed,
-    inner: shot.inside?.().inside(sourceTime, { path: key + '/', speed, outgoing }),
+    inner: shot.inside?.().inside(sourceTime, { path: key + '/', speed, outgoing, from, until, runsOn: range.runsOn }),
     time: sourceTime,
+    from,
+    until,
     visual: resolveVisual(
       segment.visual,
       segment.visualKeyframes,
@@ -251,8 +272,12 @@ export class Composition {
   /** All angles of a multicamera shot side by side, with the same readers as the shot itself. */
   grid(segment: Segment, angles: string[], columns: number, time: number): Frame {
     const clip = this.scene.clips.find(({ id }) => id === segment.clipId), rows = Math.ceil(angles.length / columns)
+    // Every camera runs on where the program changes over to another one.
+    const row = segment.track ? this.overlays.filter((shot) => shot.segment.track === segment.track).sort((a, b) => a.segment.start - b.segment.start) : this.shots
+    const [first, last] = runOf(row, row.findIndex((shot) => shot.segment.id === segment.id), true).map((index) => row[index]?.segment ?? segment)
+    const range = { from: first.start, until: last.end }
     const overlays = !clip ? [] : angles.map((angle, i): Layer => {
-      const cell = layer({ clip, segment: { ...segment, angle }, inside: this.insideOf(clip, angle) }, Math.min(time, segment.end - 1e-7), outside)
+      const cell = layer({ clip, segment: { ...segment, angle }, inside: this.insideOf(clip, angle) }, Math.min(time, segment.end - 1e-7), outside, range)
       const x = ((i % columns) + 0.5) / columns - 0.5, y = (Math.floor(i / columns) + 0.5) / rows - 0.5
       const scale = 1 / Math.min(columns, rows)
       return { ...cell, visual: { ...visualDefaults, fit: 'fit', x, y, scale, scaleX: scale, scaleY: scale } }
@@ -268,7 +293,7 @@ export class Composition {
     if (!place.outgoing) return
     const held = this.frame(duration, within), last = this.shots.at(-1)
     if (!last || Math.abs(last.segment.end - duration) >= tolerance) return held
-    return { ...held, current: layer(last, time, place), previous: undefined, overlays: [], texts: [], mix: 1, flash: 0 }
+    return { ...held, current: layer(last, time, place, this.range(this.shots.length - 1, place)), previous: undefined, overlays: [], texts: [], mix: 1, flash: 0 }
   }
 
   /** The length of a shot for its transitions: of a compound clip, the length of the shot inside at that end. */
@@ -279,30 +304,61 @@ export class Composition {
     return shot ? Math.min(length, inner!.lengthAt(shot, end) / speed) : length
   }
 
+  /** How long the transition into a main shot shows the one before it too. */
+  private mixInto(index: number): number {
+    const shot = this.shots[index], before = this.shots[index - 1]
+    // A shot after a gap starts without a transition.
+    if (!shot || !before || Math.abs(before.segment.end - shot.segment.start) >= tolerance) return 0
+    const { transition = this.scene.transition, transitionDuration } = shot.segment
+    if (transition === 'cut' || transition === 'flash') return 0
+    const length = this.lengthAt(shot, 'first')
+    return transitionDuration === undefined ? Math.min(0.21, this.lengthAt(before, 'last') * 0.4, length * 0.4) : between(transitionDuration, 0, length)
+  }
+
+  /** What may be seen of a main shot, together with those beside it that go on with the same reader. */
+  private range(index: number, place: Place): Range {
+    const { shots } = this, [first, last] = runOf(shots, index)
+    const from = shots[first].segment.start, { end } = shots[last].segment, mix = this.mixInto(last + 1)
+    if (last === shots.length - 1 && place.runsOn && Math.abs(end - this.scene.duration) < tolerance) return { from, until: place.until, runsOn: true }
+    return { from, until: end + mix, runsOn: mix > 0 }
+  }
+
+  /** The nearest times around this one where a shot begins or ends, also inside compounds. */
+  edges(time: number, { from, until }: Range = outside): Range {
+    for (const [index, { segment, inside }] of [...this.shots, ...this.overlays].entries()) {
+      const { start, end, offset } = segment
+      for (const edge of [start, end])
+        if (edge <= time) from = Math.max(from, edge)
+        else until = Math.min(until, edge)
+      if (!inside || time < start || time >= end + (index < this.shots.length ? this.mixInto(index + 1) : 0)) continue
+      const speed = speedOf(segment), inSource = (time: number) => offset + (time - start) * speed, inTime = (source: number) => start + (source - offset) / speed
+      const inner = inside().edges(inSource(time), { from: inSource(from), until: inSource(until) })
+      from = Math.max(from, inTime(inner.from))
+      until = Math.min(until, inTime(inner.until))
+    }
+    return { from, until }
+  }
+
   frame(requestedTime: number, place = outside): Frame {
     // The end shows the last frame. Any closer to it, a shot that ends with its video would begin again.
     const time = Math.max(0, Math.min(requestedTime, this.scene.duration - 1e-6))
     const index = floorIndex(this.shots, time, (shot) => shot.segment.start)
     const shot = this.shots[index]
     const next = this.shots[index + 1]
-    const current = shot && time < shot.segment.end ? layer(shot, time, place) : undefined
+    const mainLayer = (index: number, time: number, place: Place) => layer(this.shots[index], time, place, this.range(index, place))
+    const current = shot && time < shot.segment.end ? mainLayer(index, time, place) : undefined
     const neighbor = this.shots[index - 1]
-    // A shot after a gap starts without a transition.
     const previousShot = shot && neighbor && Math.abs(neighbor.segment.end - shot.segment.start) < tolerance ? neighbor : undefined
     const transition = current?.segment.transition ?? this.scene.transition
     let previous: Layer | undefined
     let mix = 1
 
     const length = current ? this.lengthAt(shot, 'first') : 0
-    if (current && previousShot && transition !== 'cut' && transition !== 'flash') {
-      const to = current.segment
-      const span =
-        to.transitionDuration === undefined
-          ? Math.min(0.21, this.lengthAt(previousShot, 'last') * 0.4, length * 0.4)
-          : between(to.transitionDuration, 0, length)
-      const progress = span > 0 ? (time - to.start) / span : 1
+    const span = current ? this.mixInto(index) : 0
+    if (current && span > 0) {
+      const progress = (time - current.segment.start) / span
       if (progress < 1 - 1e-7) {
-        previous = layer(previousShot, time, { ...place, outgoing: true })
+        previous = mainLayer(index - 1, time, { ...place, outgoing: true })
         mix = progress * progress * (3 - 2 * progress)
       }
     }
@@ -326,9 +382,9 @@ export class Composition {
     return {
       current,
       previous,
-      next: next ? layer(next, next.segment.start, place) : undefined,
+      next: next ? mainLayer(index + 1, next.segment.start, place) : undefined,
       overlays: this.overlays.flatMap((shot) =>
-        time >= shot.segment.start && time < shot.segment.end ? [layer(shot, time, place)] : [],
+        time >= shot.segment.start && time < shot.segment.end ? [layer(shot, time, place, { from: shot.segment.start, until: shot.segment.end })] : [],
       ),
       transition,
       mix,
@@ -344,7 +400,9 @@ export class Composition {
   }
 }
 
-export type Picture = HTMLImageElement | HTMLVideoElement | HTMLCanvasElement | OffscreenCanvas | ImageBitmap
+/** The picture of a video that is kept while the video itself goes on. */
+export type HeldPicture = { videoWidth: number; videoHeight: number; frame: VideoFrame | undefined }
+export type Picture = HTMLImageElement | HTMLVideoElement | HeldPicture | HTMLCanvasElement | OffscreenCanvas | ImageBitmap
 
 export function visualGeometry(
   sourceWidth: number,

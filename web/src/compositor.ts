@@ -302,6 +302,8 @@ export class Compositor {
     const image = 'naturalWidth' in picture
     const still = image || !('getContext' in picture || 'videoWidth' in picture)
     const source = image ? picture.currentSrc : undefined
+    const pixels = 'frame' in picture ? picture.frame : picture
+    if (!pixels) return undefined
     if (entry && still && entry.source === source) return entry
     entry ??= { texture: this.createTexture(), width, height }
     const limit = this.gl.getParameter(this.gl.MAX_TEXTURE_SIZE) as number
@@ -311,9 +313,9 @@ export class Compositor {
       // Positions are fractions of the picture, so the entry keeps the original size.
       const small = canvas2d(Math.max(1, Math.floor(width * scale)), Math.max(1, Math.floor(height * scale)))
       small.imageSmoothingQuality = 'high'
-      small.drawImage(picture, 0, 0, small.canvas.width, small.canvas.height)
+      small.drawImage(pixels, 0, 0, small.canvas.width, small.canvas.height)
       this.upload(entry.texture, small.canvas)
-    } else this.upload(entry.texture, picture)
+    } else this.upload(entry.texture, pixels)
     uploads.set(picture, entry)
     return entry
   }
