@@ -104,7 +104,7 @@ const move: Command = {
   details: [
     '--to moves the earliest item to a time, and the others by as much, in whatever order they are listed. An item that lands on another one gets a new track.',
     'A move that would put an item before 0 is refused, and nothing changes.',
-    'While the main track magnet is on, shots on the main track go in at the nearest cut, and --by does not move them.',
+    'While the main track magnet is on, shots on the main track go to the nearest cut, side by side, and --by does not move them.',
     '--track up and --track down go to the next track. A track goes together with --to, or alone to keep the time.',
   ],
   examples: [
