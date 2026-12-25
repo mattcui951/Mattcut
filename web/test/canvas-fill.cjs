@@ -222,7 +222,7 @@ async function checkPixels(page) {
 }
 
 async function test() {
-  const browser = await chromium.launch({ channel: 'chrome', headless: true })
+  const browser = await chromium.launch()
   try {
     const page = await browser.newPage({ viewport: { width: 1366, height: 900 } })
     page.setDefaultTimeout(10_000)

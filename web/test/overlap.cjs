@@ -15,7 +15,7 @@ async function test() {
     '[0:a]apad=whole_dur=7[a];[1:a]adelay=1000:all=1,apad=whole_dur=7[b];[a][b]join=inputs=2:channel_layout=stereo[out]',
     '-map', '[out]', stereo,
   ])
-  const b = await chromium.launch({ channel: 'chrome' })
+  const b = await chromium.launch()
   const p = await b.newPage({ viewport: { width: 1390, height: 880 }, acceptDownloads: true })
   const unexpected = []
   p.on('pageerror', (e) => unexpected.push(e.message))

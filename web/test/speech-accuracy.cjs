@@ -38,7 +38,7 @@ function wordErrors(reference, hypothesis) {
 }
 
 async function run() {
-  const browser = await chromium.launch({ channel: 'chrome' })
+  const browser = await chromium.launch()
   const page = await browser.newPage({ serviceWorkers: 'block' })
   const unexpectedRequests = []
   const requests = new Set()

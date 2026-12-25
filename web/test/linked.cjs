@@ -5,7 +5,7 @@ const { resolve } = require('node:path')
 const assert = require('node:assert/strict')
 const url = process.argv[2] || 'http://127.0.0.1:5174/mattcut/'
 async function test() {
-  const b = await chromium.launch({ channel: 'chrome' }),
+  const b = await chromium.launch(),
     p = await b.newPage({ viewport: { width: 1440, height: 900 } })
   p.setDefaultTimeout(10000)
   const press = (name) => p.getByRole('button', { name, exact: true }).click()

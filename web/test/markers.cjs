@@ -5,7 +5,7 @@ const { tmpdir } = require('node:os')
 const url = process.argv[2] || 'http://127.0.0.1:5174/mattcut/'
 
 async function test() {
-  const browser = await chromium.launch({ channel: 'chrome' })
+  const browser = await chromium.launch()
   try {
     const page = await browser.newPage({ viewport: { width: 1440, height: 900 } })
     page.setDefaultTimeout(8000)

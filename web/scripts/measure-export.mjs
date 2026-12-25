@@ -34,7 +34,7 @@ function watchMemory(profile) {
   const script = `
     $ErrorActionPreference = 'SilentlyContinue'
     while ($true) {
-      $all = Get-CimInstance Win32_Process -Filter "Name='chrome.exe' OR Name='electron.exe'"
+      $all = Get-CimInstance Win32_Process -Filter "Name='chrome-headless-shell.exe' OR Name='electron.exe'"
       $ids = @($all | Where-Object { $_.CommandLine -like '*${profile.replaceAll("'", "''")}*' } | ForEach-Object { $_.ProcessId })
       foreach ($p in $all) {
         if ($ids -notcontains $p.ProcessId -and $ids -notcontains $p.ParentProcessId) { continue }
@@ -96,7 +96,7 @@ async function measure(app) {
     if (app === 'browser') {
       server = await preview({ root: join(root, 'web'), preview: { host: '127.0.0.1', port: 4600 }, logLevel: 'error' })
       context = await chromium.launchPersistentContext(profile, {
-        channel: 'chromium', args: ['--mute-audio'], viewport: { width: 1440, height: 900 }, serviceWorkers: 'block',
+        args: ['--mute-audio'], viewport: { width: 1440, height: 900 }, serviceWorkers: 'block',
       })
       page = await context.newPage()
       await page.goto(server.resolvedUrls.local[0])

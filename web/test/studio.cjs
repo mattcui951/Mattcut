@@ -6,7 +6,7 @@ const address = process.argv[2] || 'http://127.0.0.1:5173/mattcut/'
 const out = resolve(__dirname, '../../.audit')
 fs.mkdirSync(out, { recursive: true })
 async function test() {
-  const browser = await chromium.launch({ channel: 'chrome', headless: true })
+  const browser = await chromium.launch()
   const p = await browser.newPage({ viewport: { width: 1440, height: 900 }, acceptDownloads: true })
   const errors = []
   p.on('pageerror', (e) => {

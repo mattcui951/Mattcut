@@ -5,7 +5,7 @@ const fs = require('node:fs')
 const file = (name) => resolve(__dirname, '../../.audit', name)
 const url = process.argv[2] || 'http://127.0.0.1:5174/mattcut/'
 async function test() {
-  const b = await chromium.launch({ channel: 'chrome' })
+  const b = await chromium.launch()
   const p = await b.newPage({ viewport: { width: 1390, height: 880 }, acceptDownloads: true })
   p.setDefaultTimeout(16000)
   const errors = [],

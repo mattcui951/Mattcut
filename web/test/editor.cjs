@@ -36,9 +36,7 @@ async function save(p, button, target) {
   console.log(target, fs.statSync(file(target)).size)
 }
 async function test() {
-  const b = await chromium.launch({
-    channel: 'chrome',
-  })
+  const b = await chromium.launch()
   let p
   try {
     p = await page(b)

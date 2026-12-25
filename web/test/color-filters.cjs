@@ -29,7 +29,7 @@ async function save(page, control, path) {
 
 async function test() {
   const directory = mkdtempSync(join(tmpdir(), 'mattcut-color-'))
-  const browser = await chromium.launch({ channel: 'chrome' })
+  const browser = await chromium.launch()
   try {
     const page = await browser.newPage({ viewport: { width: 1366, height: 850 }, acceptDownloads: true })
     const errors = []

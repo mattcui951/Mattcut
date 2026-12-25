@@ -67,7 +67,7 @@ async function test() {
     }
   })
   await new Promise((ok) => server.listen(0, '127.0.0.1', ok))
-  const browser = await chromium.launch({ channel: 'chrome' })
+  const browser = await chromium.launch()
   try {
     const page = await browser.newPage()
     await page.addInitScript(() => {

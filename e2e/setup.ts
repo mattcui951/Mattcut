@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { fullBrowsers, trackedFiles } from './full-browser.cjs'
 import { fixtures, lastApp, oldApp, root, results } from './paths'
 
 const ffmpeg = (...args: string[]) => execFileSync('ffmpeg', ['-v', 'error', '-y', ...args], { cwd: fixtures })
@@ -33,6 +34,8 @@ function buildApp(commit: string, app: string) {
 }
 
 export default function setup() {
+  const found = fullBrowsers(trackedFiles())
+  if (found.length) throw new Error('These lines start a full browser, which can lock the Windows account:\n' + found.join('\n'))
   if (!process.env.E2E_RUN) rmSync(join(results, 'controls'), { recursive: true, force: true })
   mkdirSync(join(results, 'controls'), { recursive: true })
   mkdirSync(fixtures, { recursive: true })

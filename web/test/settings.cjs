@@ -3,7 +3,7 @@ const assert = require('node:assert/strict')
 const { resolve } = require('node:path')
 const file = (n) => resolve(__dirname, '../../.audit', n)
 async function test() {
-  const b = await chromium.launch({ channel: 'chrome' })
+  const b = await chromium.launch()
   const p = await b.newPage({ viewport: { width: 1350, height: 820 } })
   const errors = []
   p.on('pageerror', (e) => errors.push(e.message))

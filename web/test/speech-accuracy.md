@@ -1,13 +1,13 @@
 # Local caption accuracy check
 
-Run from `web/` with Playwright, Chrome, and the existing `.audit/mic-test.wav` and `.audit/dialogue.wav` fixtures.
+Run from `web/` with Playwright, its Chromium headless shell, and the existing `.audit/mic-test.wav` and `.audit/dialogue.wav` fixtures.
 
 ```sh
 npm run models
 npm exec -- vite --host 127.0.0.1 --port 5191 --strictPort
 ```
 
-In a second terminal, run `node test/speech-accuracy.cjs http://127.0.0.1:5191/mattcut/`. Add `--tiny` to test Tiny alone. The check uses the production audio preparation, speech worker and caption formatting in a clean browser context. It checks model requests, same-origin GET-only traffic and cue timing bounds. Single-digit numerals and their spoken equivalents count as the same word.
+In a second terminal, run `node test/speech-accuracy.cjs http://127.0.0.1:5191/mattcut/`. Add `--tiny` to test Tiny alone. The check uses the production audio preparation, speech worker and caption formatting in a clean context of the headless shell. It checks model requests, same-origin GET-only traffic and cue timing bounds. Single-digit numerals and their spoken equivalents count as the same word.
 
 | Fixture | Tiny word errors | Base word errors | Tiny time | Base time |
 | --- | ---: | ---: | ---: | ---: |

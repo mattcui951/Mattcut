@@ -1,9 +1,11 @@
 import { get } from 'node:http'
+import { createRequire } from 'node:module'
 import { spawn } from 'node:child_process'
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { chromium } from '@playwright/test'
+import { root } from '../paths'
 import { test, expect, frameBytes, framePixel, patchWorker, probe, Studio } from '../studio'
 
 const panel = (s: Studio) => s.dialog('Export video')
@@ -47,31 +49,37 @@ test('exporting a 10 second 1080p clip keeps the page responsive while playing a
   expect(page.workers().some((worker) => worker.url().includes('export-worker')), 'the worker is gone').toBe(false)
 })
 
-test('an export completes while the tab is hidden', async ({ baseURL }) => {
-  // Playwright keeps every page it controls visible, so it disconnects while the tab is in the background.
+test('an export completes in a hidden Electron window', async ({ baseURL }) => {
+  // Playwright keeps every page it controls visible, so it disconnects before the window hides. The page then reports through its title.
   const profile = mkdtempSync(join(tmpdir(), 'mattcut-hidden-'))
-  const browser = spawn(chromium.executablePath(), [
-    '--headless=new', '--window-size=1440,1000', '--mute-audio', '--no-first-run', '--remote-debugging-port=0', '--user-data-dir=' + profile, 'about:blank',
-  ])
+  // The headless shell cannot hide a tab, and full Chromium tries to sign in to the Windows account (see playwright.config.ts).
+  const env = { ...process.env }
+  delete env.ELECTRON_RUN_AS_NODE
+  const browser = spawn(createRequire(join(root, 'desktop/package.json'))('electron') as string, [
+    join(root, 'e2e/hidden-window.cjs'), '--mute-audio', '--remote-debugging-port=0', '--user-data-dir=' + profile,
+  ], { env, stdio: ['ignore', 'ignore', 'ignore', 'ipc'] })
   const gone = new Promise((done) => browser.once('exit', done))
   try {
     const portFile = join(profile, 'DevToolsActivePort')
     await expect.poll(() => existsSync(portFile) && readFileSync(portFile, 'utf8').includes('\n'), { timeout: 20_000 }).toBe(true)
     const address = 'http://127.0.0.1:' + readFileSync(portFile, 'utf8').split('\n')[0]
     let connection = await chromium.connectOverCDP(address)
-    const page = await connection.contexts()[0].newPage()
+    const page = connection.contexts()[0].pages()[0]
     const s = new Studio(page)
     Object.assign(s, { url: baseURL })
     await s.start('long.mp4')
     await page.evaluate(() => {
       const seen: string[] = []
-      Object.assign(window, { seen })
-      document.addEventListener('visibilitychange', () => seen.push(document.visibilityState))
-      new MutationObserver(() => {
-        if (!document.querySelector('.export-actions a[download]') || seen.includes('done')) return
-        seen.push('done')
-        document.title = 'export done'
-      }).observe(document, { subtree: true, childList: true })
+      const note = () => {
+        const step = document.querySelector('.export-actions a[download]') ? 'done'
+          : document.querySelector('[aria-label="Video export progress"]') ? 'running' : 'idle'
+        const now = step + ' ' + document.visibilityState
+        if (now === seen.at(-1)) return
+        seen.push(now)
+        document.title = seen.join(', ')
+      }
+      document.addEventListener('visibilitychange', note)
+      new MutationObserver(note).observe(document.body, { subtree: true, childList: true })
     })
     await begin(s)
     await connection.close()
@@ -80,13 +88,13 @@ test('an export completes while the tab is hidden', async ({ baseURL }) => {
       get(address + path, (answer) => { let text = ''; answer.on('data', (part) => (text += part)).on('end', () => ok(text)) }).on('error', bad)
     })
     const tabs = async () => JSON.parse(await ask('/json/list')) as { id: string; type: string; url: string; title: string }[]
-    const other = (await tabs()).find((tab) => tab.type === 'page' && !tab.url.startsWith(baseURL!))!
-    await ask('/json/activate/' + other.id)
-    await expect.poll(async () => (await tabs()).some((tab) => tab.title === 'export done'), { timeout: 45_000 }).toBe(true)
+    browser.send('hide')
+    // This list comes from the browser and does not touch the page. A page that became visible again would add that to its title.
+    const title = async () => (await tabs()).find((tab) => tab.url.startsWith(baseURL!))?.title
+    await expect.poll(title, { timeout: 5000 }).toBe('idle visible, running visible, running hidden')
+    await expect.poll(title, { timeout: 45_000 }).toBe('idle visible, running visible, running hidden, done hidden')
     connection = await chromium.connectOverCDP(address)
     const back = connection.contexts()[0].pages().find((open) => open.url().startsWith(baseURL!))!
-    const seen = await back.evaluate(() => (window as unknown as { seen: string[] }).seen)
-    expect(seen.slice(0, 2)).toEqual(['hidden', 'done'])
     const duration = await back.evaluate(async () => {
       const video = document.createElement('video')
       video.src = document.querySelector<HTMLAnchorElement>('.export-actions a[download]')!.href

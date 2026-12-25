@@ -33,7 +33,7 @@ async function waitForDraft(page, name) {
 }
 
 async function test() {
-  const browser = await chromium.launch({ channel: 'chrome', headless: true })
+  const browser = await chromium.launch()
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 } })
   const page = await context.newPage()
   page.setDefaultTimeout(10000)
