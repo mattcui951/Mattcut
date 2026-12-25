@@ -68,8 +68,8 @@ const target: Record<Kind, [string, string]> = {
   shot: ['m1', 'm2'], overlay: ['o-low', 'o-top'], title: ['Low title', 'Top title'], caption: ['First caption', 'Upper caption'], sound: ['s1', 's3'],
 }
 const every = (d: Draft): Draft[] => [...d.segments, ...d.overlays, ...d.texts, ...d.audio]
-/** The whole saved project without its time stamp and playhead. */
-const whole = ({ updated, activeSequence, ...d }: Draft) => d
+/** The whole saved project without its time stamp, playhead and revision. */
+const whole = ({ updated, activeSequence, revision, ...d }: Draft) => d
 
 const looks = (more: (id: string) => Draft, tracks: Draft = {}) => layers({
   tracks: ['o1', 'o2', 'c1', 'c2', 't1', 't2', 'a1', 'a2'].map((id) =>
