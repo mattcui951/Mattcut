@@ -24,6 +24,7 @@ const allowedPermissions = new Set([
 ])
 const credits = new Set([
   'demo/credits.txt', 'speech/notices.txt', 'speakers/NOTICE.txt', 'translation/credits.txt',
+  'THIRD-PARTY-NOTICES.txt',
 ].map((file) => appURL + file))
 
 function allowedPermission(contents, permission, origin) {

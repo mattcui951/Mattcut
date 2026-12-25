@@ -1578,6 +1578,9 @@ export default function App() {
                 <a target="_blank" rel="noopener" href="/mattcut/translation/credits.txt">
                   Translation credits <ArrowUpRight size={14} />
                 </a>
+                <a target="_blank" rel="noopener" href="/mattcut/THIRD-PARTY-NOTICES.txt">
+                  Licences <ArrowUpRight size={14} />
+                </a>
               </>
             )}
             {modal === 'export' && <ExportPanel p={p} setFps={(fps) => void act('project set', { fps })} report={say} abort={abort} close={close} />}

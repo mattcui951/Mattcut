@@ -20,6 +20,7 @@ const required = [
   'speakers/campplus-v1.onnx.1',
   'translation/translate.js',
   'translation/credits.txt',
+  'THIRD-PARTY-NOTICES.txt',
 ]
 for (const [model, decoderParts] of [['tiny-v1', 2], ['base-v1', 4]]) {
   const directory = `speech/${model}`
