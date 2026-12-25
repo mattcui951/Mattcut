@@ -370,8 +370,11 @@ test('[CLI-25] deleting a project in the window waits for its command and leaves
   expect((await t.ask('state', '--project', one)).result.fps).toBe(25)
 })
 
-/** Opens `One` and changes it while the store of the projects is full. It has room again once a project was removed for good. */
-async function fillStore(s: DesktopStudio, info: TestInfo) {
+/**
+ * Opens `One` and changes it while the store of the projects is full. It has room again once a project was removed for good.
+ * With `everywhere` the list of deleted projects is full too, and only `makeRoom` ends that.
+ */
+async function fillStore(s: DesktopStudio, info: TestInfo, everywhere = false) {
   await withTwo(s, info)
   await s.click('Projects')
   await s.click('New project')
@@ -379,22 +382,43 @@ async function fillStore(s: DesktopStudio, info: TestInfo) {
   await choose(s, 'One')
   await expect(s.shots).toHaveCount(3)
   await s.saved()
-  await s.page.evaluate(() => {
+  await s.page.evaluate((everywhere) => {
     const proto = IDBObjectStore.prototype, { put, delete: remove } = proto
+    const makeRoom = () => { Object.assign(proto, { put, delete: remove }) }
+    Object.assign(window, { makeRoom })
     proto.put = function (...args) {
-      if (this.name === 'projects') throw new DOMException('Full', 'QuotaExceededError')
+      if (this.name === 'projects' || (everywhere && this.name === 'deleted')) throw new DOMException('Full', 'QuotaExceededError')
       return put.apply(this, args)
     }
     proto.delete = function (...args) {
-      if (this.name === 'projects') Object.assign(proto, { put, delete: remove })
+      if (this.name === 'projects' && !everywhere) makeRoom()
       return remove.apply(this, args)
     }
-  })
+  }, everywhere)
   await s.item('m2').click()
   await s.page.keyboard.press('Delete')
   await expect(s.shots).toHaveCount(2)
   await expect(s.page.locator('.saved')).toHaveText('Unsaved · check storage')
   expect((await s.draft('One')).segments).toHaveLength(3)
+}
+/** Space is made outside MattCut, which does not learn about it. */
+const makeRoom = (s: DesktopStudio) => s.page.evaluate(() => (window as unknown as { makeRoom: () => void }).makeRoom())
+/** `Three` does not open, because the last change of `One` cannot be saved. */
+async function refuseOpening(s: DesktopStudio) {
+  await choose(s, 'Three')
+  await expect(s.notice).toContainText('Unsaved · check storage')
+  await s.page.keyboard.press('Escape')
+  expect(await nameInWindow(s)).toBe('One')
+  await expect(s.shots).toHaveCount(2)
+}
+/** `Two` stays in the list. Leaves the dialog open. */
+async function refuseDelete(s: DesktopStudio) {
+  await s.click('Projects')
+  await s.button('Delete Two').click()
+  await expect(s.page.locator('.projects > [role=status]')).toHaveText('There is not enough free space for this.')
+  // The buttons work again once the list was read anew.
+  await expect(s.button('Delete Two')).toBeEnabled()
+  await expect(s.page.locator('details.deleted')).toHaveCount(0)
 }
 /** The description at the start of a .mattcut file. */
 const manifest = (file: Buffer): Draft => JSON.parse(file.subarray(12, 12 + file.readUInt32BE(8)).toString())
@@ -425,13 +449,31 @@ test('[CLI-26] with full storage a person reads why, saves a file, makes room an
   expect((await s.draft('One')).segments.map(({ id }: Draft) => id)).toEqual(['m1', 'm3'])
 })
 
-test('[CLI-27] with full storage the window still closes', async ({ app: s }, info) => {
-  await fillStore(s, info)
-  await choose(s, 'Three')
-  await expect(s.notice).toContainText('Unsaved · check storage')
+test('[CLI-27] with full storage and a refused delete a person saves a file and closes the window', async ({ app: s }, info) => {
+  await fillStore(s, info, true)
+  await refuseOpening(s)
+  await refuseDelete(s)
+  const { path } = await s.download(() => s.click('Save file'))
+  expect(manifest(readFileSync(path)).scene.segments.map(({ id }: Draft) => id)).toEqual(['m1', 'm3'])
+  await s.idle()
   const closed = s.app.waitForEvent('close')
   await s.menu('Window', 'Close').catch(() => {})
   await closed
+})
+
+test('[CLI-29] once there is room again the last change is saved without a restart', async ({ app: s }, info) => {
+  await fillStore(s, info, true)
+  await refuseOpening(s)
+  await refuseDelete(s)
+  await s.page.keyboard.press('Escape')
+  await makeRoom(s)
+  await choose(s, 'Three')
+  await expect(s.shots).toHaveCount(0)
+  expect(await nameInWindow(s)).toBe('Three')
+  expect((await s.draft('One')).segments.map(({ id }: Draft) => id)).toEqual(['m1', 'm3'])
+  await s.click('Projects')
+  await expect(s.button('Delete Two')).toBeVisible()
+  await expect(s.page.locator('details.deleted')).toHaveCount(0)
 })
 
 test('[CLI-28] a change by command is not lost to the drafts folder, and reaches it with the next opening', async ({ app: s }, info) => {
