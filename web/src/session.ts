@@ -189,8 +189,9 @@ export class Session {
    * `done` gets the result at once, so that the interface shows the change and what follows from it together.
    */
   async run(name: string, values: Values = {}, origin: Origin = 'person', done?: (result: Result) => void): Promise<Result> {
-    const command = find(name), checked = check(command, values), loading = load(command, checked)
+    const command = find(name), checked = check(command, values), { id: asked } = this.project, loading = load(command, checked)
     const loaded = loading && (await loading)
+    if (this.project.id !== asked) throw new CommandError(4, 'Another project was opened meanwhile, so nothing was changed.')
     const result: Result = { command: name, changed: false, ids: [], notes: [], problems: [], removed: 0, project: this.project, revision: this.revision }
     if (command.history) {
       const step = this.history(command.history === 'undo', origin)

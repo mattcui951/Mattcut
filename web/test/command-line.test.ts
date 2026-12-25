@@ -48,6 +48,10 @@ test('words become the command and its values', () => {
   assert.deepEqual(read('move --item a1b2 --track "Overlay 2" --to 1:00:01 --project x').values, { item: ['a1b2'], track: 'Overlay 2', to: 3601 })
   assert.equal(parse([]).command, 'help')
   assert.deepEqual(read('help media remove').values, { command: 'media remove' })
+  for (const command of ['move', 'media remove'])
+    for (const line of ['--json ' + command, command + ' --json', command.replace(' ', ' --json ')])
+      if (line.includes('--json')) assert.deepEqual([read('help ' + line).values, read('help ' + line).json], [{ command }, true], line)
+  assert.deepEqual([read('help --json').values, read('help --json').json], [{}, true])
 })
 
 test('wrong words are refused with a code, a sentence and the nearest right word', () => {
@@ -68,6 +72,7 @@ test('wrong words are refused with a code, a sentence and the nearest right word
   refused('undo --project x --if-revision 1.5', 2, /whole number/)
   refused('project set --fps 31 --project x', 2, /one of these: .*30/)
   refused('help spilt', 2, /no command "spilt"/, /"split"/)
+  refused('help media remove more', 2, /only once/)
 })
 
 test('ids can be shortened while only one fits, and a track goes by its name', () => {
@@ -97,6 +102,7 @@ test('answers are one object, or a line with the ids and then the notes', async 
   const error = new CommandError(3, 'There is no item.', 'Read state.')
   assert.deepEqual(failure('split', error, false), { code: 3, text: 'Error: There is no item.\nRead state.' })
   assert.deepEqual(JSON.parse(failure('split', error, true).text), { ok: false, command: 'split', code: 3, message: 'There is no item.', hint: 'Read state.' })
+  for (const nothing of [null, undefined]) assert.deepEqual(failure('split', nothing, false), { code: 1, text: 'Error: ' + nothing })
   assert.deepEqual(failure('split', Error('Unlock this item first.'), false), { code: 1, text: 'Error: Unlock this item first.' })
 })
 

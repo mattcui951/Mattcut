@@ -44,8 +44,6 @@ function commandOf(words: string[]): { command: Command; rest: string[] } {
 /** Reads the words after the program name. */
 export function parse(words: string[]): Line {
   const { command, rest } = commandOf(words), alone = plain.includes(command)
-  // The help of a command with two words.
-  if (command === plain[0] && rest.length > 1 && !rest[1].startsWith('-')) rest.splice(0, 2, rest.slice(0, 2).join(' '))
   const known = [...command.parameters, ...options], raw = new Map<Parameter, unknown>()
   const see = `See ${program} help ${command.name}.`
   const give = (parameter: Parameter, value: unknown, extra: string) => {
@@ -58,7 +56,10 @@ export function parse(words: string[]): Line {
     if (ended || word === '-' || !word.startsWith('-')) {
       const parameter = command.parameters.find(({ positional }) => positional)
       if (!parameter) throw new CommandError(2, `${command.name} does not take "${word}".`, see)
-      give(parameter, word, 'Put quotes around a text with spaces.')
+      const first = command === plain[0] ? (raw.get(parameter) as string | undefined) : undefined
+      // The help of a command with two words.
+      if (first && !first.includes(' ')) raw.set(parameter, first + ' ' + word)
+      else give(parameter, word, 'Put quotes around a text with spaces.')
       continue
     }
     if (word === '--') {
@@ -100,7 +101,7 @@ export function answer({ command, project, revision, value, changed, ids, notes,
 }
 /** The answer to a command that failed, and the code the program ends with. */
 export function failure(command: string, error: unknown, json: boolean) {
-  const code = codeOf(error), message = error instanceof Error ? error.message : String(error), { hint } = error as { hint?: string }
+  const code = codeOf(error), message = error instanceof Error ? error.message : String(error), { hint } = (error ?? {}) as { hint?: string }
   return { code, text: json ? JSON.stringify({ ok: false, command, code, message, ...(hint && { hint }) }) : `Error: ${message}${hint ? '\n' + hint : ''}` }
 }
 

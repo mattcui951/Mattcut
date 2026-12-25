@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict'
 import { mock, test } from 'node:test'
-import { commands, find } from '../src/commands'
+import { commands, find, load } from '../src/commands'
 import { failure } from '../src/commands/cli'
-import { check, CommandError, nearest, readTime, type Values } from '../src/commands/command'
+import { check, CommandError, nearest, readTime, type Command, type Values } from '../src/commands/command'
 import { stateOf } from '../src/commands/state'
 import { blank, type Project } from '../src/project'
 import { allItems, updateItems } from '../src/selection'
@@ -232,6 +232,28 @@ test('an edit of the person while a command reads its files stays, as a step of 
   assert.deepEqual([session.project.background, session.project.segments.length], ['person', 3])
   await session.run('undo')
   assert.deepEqual([session.project.background, session.canUndo], [undefined, false])
+})
+
+test('a command that ends its reading after another project was opened changes nothing', async (t) => {
+  const ready = slowImport(t), { session, saved } = opened()
+  const importing = session.run('import', { files: [new File(['x'], 'new.mp4')] }, 'command')
+  session.open({ ...example(), id: 'project-2' }, 4)
+  await settled()
+  const { project } = session, records = saved.length
+  ready()
+  await assert.rejects(importing, refusal(4, 'Another project was opened meanwhile, so nothing was changed.'))
+  await settled()
+  assert.deepEqual([session.project === project, session.revision, session.canUndo, saved.length], [true, 4, false, records])
+})
+
+test('only the values of file parameters have to be files', async () => {
+  const entry: Command = {
+    name: 'title from', about: 'Reads a title.', examples: [], changes: true,
+    parameters: [{ name: 'title-file', type: 'file', about: 'The file.' }, { name: 'note', type: 'text', about: 'A note.' }],
+    load: ({ titleFile, note }) => Promise.resolve([titleFile.name, note]),
+  }
+  assert.deepEqual(await load(entry, { titleFile: new File([], 'a.txt'), note: 'text' }), ['a.txt', 'text'])
+  assert.throws(() => load(entry, { titleFile: 'a.txt', note: 'text' }), refusal(5, 'a.txt was not read.'))
 })
 
 test('import with --media-only puts nothing on the timeline, and refuses music and captions', async (t) => {
