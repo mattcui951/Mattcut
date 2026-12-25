@@ -40,6 +40,7 @@ export default function setup() {
   mkdirSync(join(results, 'controls'), { recursive: true })
   mkdirSync(fixtures, { recursive: true })
   // The last version before tracks, whose drafts and files the new version has to open unchanged.
+  // Both old versions import the Fontsource package of IBM Plex Mono, which web no longer has. They find it in e2e/node_modules.
   buildApp('8324854', oldApp)
   // The last version whose drafts have no revision.
   buildApp('d121b45', lastApp)
