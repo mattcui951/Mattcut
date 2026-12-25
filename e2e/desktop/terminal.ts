@@ -34,7 +34,7 @@ export class Terminal {
     this.env = {
       ...process.env, MATTCUT_PROFILE: profile, ELECTRON_RUN_AS_NODE: '1',
       // Reaches the client and the MattCut it starts, so that neither asks GitHub for updates.
-      NODE_OPTIONS: ['electron-mocks.cjs', 'command-watch.cjs'].map((name) => `--require "${join(root, 'e2e', name).replaceAll('\\', '/')}"`).join(' '),
+      NODE_OPTIONS: `--require "${join(root, 'e2e/command-preload.cjs').replaceAll('\\', '/')}"`,
     }
   }
   async run(words: string[], { shell = shells[0], input = '' } = {}): Promise<Result> {

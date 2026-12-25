@@ -1,4 +1,4 @@
-// Preloaded with NODE_OPTIONS into a MattCut that the command line starts. Keeps what the tests ask about in a file of the profile,
+// Loaded by command-preload.cjs into a MattCut that the command line starts. Keeps what the tests ask about in a file of the profile,
 // because Playwright cannot look into a program it did not start.
 if (process.versions.electron && process.type === 'browser' && process.argv.includes('--hidden')) {
   const { app, BrowserWindow, Menu } = require('electron')
