@@ -54,14 +54,18 @@ function profileFor({ packaged, chosen, appData, usual }) {
   return packaged ? usual : chosen ? path.resolve(chosen) : path.join(appData, 'MattCut Dev')
 }
 
-/** Standard input in base64, or nothing when it is too large. */
+/** Standard input in base64, or nothing when it is too large. Without any standard input it is empty. */
 async function readInput(stream, limit = inputLimit) {
   const chunks = []
   let size = 0
-  for await (const chunk of stream) {
-    size += chunk.length
-    if (size > limit) return undefined
-    chunks.push(chunk)
+  try {
+    for await (const chunk of stream) {
+      size += chunk.length
+      if (size > limit) return undefined
+      chunks.push(chunk)
+    }
+  } catch (error) {
+    if (size) throw error
   }
   return Buffer.concat(chunks).toString('base64')
 }
@@ -173,7 +177,8 @@ async function runClient(app) {
   const out = printer(process.stdout), errors = printer(process.stderr)
   let answer
   try {
-    const input = words.includes('-') ? await readInput(process.stdin) : ''
+    // On Windows Electron gives a process.stdin that has already ended.
+    const input = words.includes('-') ? await readInput(process.platform === 'win32' ? fs.createReadStream('', { fd: 0 }) : process.stdin) : ''
     answer = input === undefined ? failed(words, 2, 'The text on standard input is larger than 20 MB.') : await carryOut({
       words, folder: process.cwd(), input, profile, version: app.getVersion(),
       start: () => startHidden(profile, app), progress: errors.print,

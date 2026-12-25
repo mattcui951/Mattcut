@@ -65,6 +65,15 @@ test('standard input keeps every byte, and more than the limit is refused', asyn
   assert.equal(await readInput(Readable.from([])), '')
 })
 
+test('standard input that cannot be read is empty, and one that breaks off is an error', async () => {
+  const broken = (...chunks) => Readable.from((async function* () {
+    yield* chunks
+    throw Error('Made up.')
+  })())
+  assert.equal(await readInput(broken()), '')
+  await assert.rejects(readInput(broken(Buffer.from('x'))), /Made up/)
+})
+
 test('a command gets its progress and its answer from the running MattCut', async (t) => {
   const profile = folder(t), seen = []
   await mattcut(t, profile, { page(message, progress) {
