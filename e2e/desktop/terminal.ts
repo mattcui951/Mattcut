@@ -24,6 +24,13 @@ export const alive = (pid: number) => {
   }
 }
 
+/** Electron on Windows prints an empty line before any script runs. */
+function withoutFirstLine(stdout: string) {
+  if (process.platform !== 'win32') return stdout
+  expect(stdout, 'the empty first line of Electron').toMatch(/^\r?\n/)
+  return stdout.replace(/^\r?\n/, '')
+}
+
 /** The command line with a profile of its own. */
 export class Terminal {
   private seen = new Set<number>()
@@ -44,7 +51,7 @@ export class Terminal {
       this.seen.add(pid)
       expect(result.stdout + result.stderr, 'the key stays secret').not.toContain(key)
     }
-    return result
+    return { ...result, stdout: withoutFirstLine(result.stdout) }
   }
   /** The object that a command answers with --json. */
   async ask(...words: string[]) {
@@ -70,6 +77,7 @@ export const test = base.extend<{ terminal: Terminal }>({
     const terminal = new Terminal(realpathSync(mkdtempSync(join(tmpdir(), 'mattcut-cli-'))))
     await use(terminal)
     await terminal.end()
-    rmSync(terminal.profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })
+    // Its helper processes hold files a moment longer.
+    await expect(() => rmSync(terminal.profile, { recursive: true, force: true })).toPass({ timeout: 20_000 })
   },
 })

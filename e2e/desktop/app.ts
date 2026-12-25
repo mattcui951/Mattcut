@@ -52,7 +52,8 @@ export class DesktopStudio extends Studio {
       const item = Menu.getApplicationMenu()!.items.find((i) => plain(i.label) === top.toLowerCase())
         ?.submenu?.items.find((i) => plain(i.label) === entry.toLowerCase())
       if (!item) throw Error(`No menu entry ${top} > ${entry}`)
-      const window = BrowserWindow.getAllWindows()[0]
+      // The page for commands is a window too, but nobody sees it.
+      const windows = BrowserWindow.getAllWindows(), window = windows.find((one) => one.isVisible()) ?? windows[0]
       item.click({} as KeyboardEvent, window, window.webContents)
     }, path)
   }
