@@ -73,7 +73,8 @@ function randomEdit(r: Random, p: Project): Edit | undefined {
       if (!selected || selected.locked || !other || other.locked) return
       return { kind: 'swap', before: (q) => old.move(q, selected, up ? 1 : -1), command: 'move', values: { item: selected.id, swap: up ? 'next' : 'previous' } }
     },
-    () => ({ kind: 'nudge', before: (q) => old.nudge(q, several, by), command: 'move', values: { item: several, by } }),
+    // The keys stop at 0 themselves.
+    () => ({ kind: 'nudge', before: (q) => old.nudge(q, several, by), command: 'move', values: { item: several, by: Math.max(by, -Math.min(...items.filter(({ id }) => several.includes(id)).map(({ start }) => start))) } }),
     () => ({ kind: up ? 'up' : 'down', before: (q) => old.toTrack(q, several, up ? 1 : -1), command: 'move', values: { item: several, track: up ? 'up' : 'down' } }),
     () => ({ kind: 'delete', before: (q) => old.remove(q, several), command: 'delete', values: { item: several } }),
     () => ({ kind: 'add', before: (q) => old.insert(q, clipId), command: 'add', values: { media: clipId } }),
@@ -82,10 +83,19 @@ function randomEdit(r: Random, p: Project): Edit | undefined {
   ])()
 }
 
+/** True when a step to another track moved a shot to a cut, and stopped an item at 0 that should have gone as far. */
+function stoppedAtZero(before: Project, after: Project, ids: string[]) {
+  const from = allItems(before).filter(({ id }) => ids.includes(id)), to = new Map(allItems(after).map((item) => [item.id, item]))
+  const landed = from.filter(({ id }) => !to.get(id)!.track).sort((a, b) => a.start - b.start)[0]
+  if (!before.magnet || !landed) return false
+  const shift = to.get(landed.id)!.start - landed.start
+  return from.some(({ id, start }) => to.get(id)!.track && to.get(id)!.start === 0 && start + shift < -0.0001)
+}
+
 test('20,000 random edits give the same projects and the same refusals as before the commands', async (t) => {
   const r = generator(20261224), done = new Map<string, number>(), refused = new Map<string, number>(), seen = { magnet: 0, locked: 0, group: 0, inside: 0, linked: 0 }
   const session = new Session(() => Promise.resolve())
-  let project = blank(), left = 0
+  let project = blank(), left = 0, beforeZero = 0
   for (let count = 0; count < 20_000;) {
     if (!left--) {
       project = timeline(r)
@@ -105,7 +115,16 @@ test('20,000 random edits give the same projects and the same refusals as before
     }
     const { revision } = session
     const failed = await session.run(edit.command, edit.values).then(() => '', (error: Error) => error.message)
+    if (/^Item \S+ would start [\d.]+ s before the timeline, so nothing was moved\.$/.test(failed)) {
+      // The one intended difference. The spacing would have changed.
+      assert.ok(['up', 'down'].includes(edit.kind) && expected && stoppedAtZero(p, expected, edit.values.item), `${count}: ${edit.kind}: ${failed}`)
+      assert.ok(session.project === p && session.revision === revision)
+      beforeZero++
+      project = p
+      continue
+    }
     assert.equal(failed, message, `${count}: ${edit.kind}`)
+    if (expected && ['up', 'down'].includes(edit.kind)) assert.equal(stoppedAtZero(p, expected, edit.values.item), false, `${count}: ${edit.kind}`)
     const known = idsIn(p)
     const now = content(session.project, known), wanted = content(expected ?? p, known)
     if (now !== wanted) {
@@ -124,8 +143,21 @@ test('20,000 random edits give the same projects and the same refusals as before
     }
     project = session.project
   }
-  t.diagnostic(JSON.stringify({ done: Object.fromEntries(done), refused: Object.fromEntries(refused), seen }))
+  t.diagnostic(JSON.stringify({ done: Object.fromEntries(done), refused: Object.fromEntries(refused), beforeZero, seen }))
   for (const kind of ['split', 'split all', 'trim start', 'trim end', 'trim start ripple', 'trim end ripple', 'swap', 'nudge', 'up', 'down', 'delete', 'add', 'overlay'])
     assert.ok((done.get(kind) ?? 0) > 100, kind)
   assert.ok(Object.values(seen).every((times) => times > 500))
+})
+
+test('a step down that stopped an item at 0 is refused now', async () => {
+  const p = { ...blank(), clips, magnet: true, duration: 5, segments: [shot('m1', 0, 5, { clipId: 'other' })], tracks: [track('main', 'main'), track('o1', 'overlay'), track('o2', 'overlay')],
+    overlays: [shot('x', 1.9, 3, { track: 'o2' }), shot('y', 2.4, 4, { track: 'o1' })] }
+  const session = new Session(() => Promise.resolve())
+  session.open(p)
+  const before = session.project, after = old.toTrack(before, ['x', 'y'], -1)
+  // The shot moved by 2.4 seconds and the other one only by 1.9.
+  assert.deepEqual(['x', 'y'].map((id) => allItems(after).find((item) => item.id === id)!.start), [0, 0])
+  assert.ok(stoppedAtZero(before, after, ['x', 'y']))
+  await assert.rejects(session.run('move', { item: ['x', 'y'], track: 'down' }), { message: 'Item x would start 0.5 s before the timeline, so nothing was moved.' })
+  assert.ok(session.project === before)
 })

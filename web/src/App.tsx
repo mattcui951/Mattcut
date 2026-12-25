@@ -508,7 +508,9 @@ export default function App() {
     if (!targets.length) return
     // While the key is held, only the first step goes into the history.
     if (!e.repeat) session.startGesture()
-    void act('move', { item: targets, by: frames / fps }, () => setIds(targets))
+    // The command refuses to go before 0. With the keys the items stop there.
+    const by = Math.max(frames / fps, -Math.min(...targets.map((id) => items.get(id)!.start)))
+    void act('move', { item: targets, by }, () => setIds(targets))
   }
 
   function relink(id: string, file: File) {

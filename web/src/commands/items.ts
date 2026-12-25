@@ -1,9 +1,11 @@
 import { assertEditable } from '../editing'
 import { moveItems, nudgeItems, placeItems, sharedKind, splitItems, stepItems, swapShots, trimEdge, trimTo, underPlayhead } from '../items'
 import type { Project } from '../project'
-import { allItems, isShot, removeItems, type AnyItem } from '../selection'
+import { allItems, removeItems, type AnyItem } from '../selection'
+import { tolerance } from '../tracks'
 import { CommandError, exactlyOne, rounded, type Command, type Outcome, type Parameter } from './command'
 import { cutNote } from './media'
+import { short } from './state'
 
 const items: Parameter = { name: 'item', type: 'item', needed: true, repeated: true, about: 'The item. Repeat it for several, or separate the ids with commas.' }
 const byId = (p: Project, id: string) => allItems(p).find((item) => item.id === id)!
@@ -60,26 +62,34 @@ const trim: Command = {
   },
 }
 
+/** The chosen items from the earliest on. Their order on the command line makes no difference. */
+const byTime = (p: Project, ids: string[]) => allItems(p).filter(({ id }) => ids.includes(id)).sort((a, b) => a.start - b.start)
+/** Refuses a move by `dt` that would put one of these items, sorted by time, before 0. */
+function keepInside([first]: AnyItem[], dt: number) {
+  if (first && first.start + dt < -tolerance) throw Error(`Item ${short(first.id)} would start ${rounded(-first.start - dt)} s before the timeline, so nothing was moved.`)
+}
+/** With the magnet on, all items move by as much as the first shot that lands on the main track. */
+function keepWithShot(p: Project, moving: AnyItem[], project: Project) {
+  const landed = new Map(project.segments.map((shot) => [shot.id, shot])), lead = moving.find(({ id }) => landed.has(id))
+  if (p.magnet && lead) keepInside(moving.filter(({ id }) => !landed.has(id)), landed.get(lead.id)!.start - lead.start)
+}
+
 function moveTo(p: Project, ids: string[], to?: number, track?: string): Outcome {
-  const moving = ids.map((id) => byId(p, id)), [first] = moving
+  const moving = byTime(p, ids), [first] = moving
   const placement = track === undefined ? undefined : placeItems(p, ids, first.id, { track })
   if (track !== undefined && !placement) throw Error('These items cannot go to that track.')
-  const dt = to === undefined ? 0 : Math.max(to - first.start, -Math.min(...moving.map(({ start }) => start)))
-  const inMain = (item: AnyItem) => (placement?.to.get(item.id) ?? item.track ?? 'main') === 'main'
-  const shots = moving.filter((item) => isShot(item) && inMain(item))
-  const cut = inMain(first) ? first.start + dt : Math.min(...shots.map(({ start }) => start)) + dt
+  const dt = to === undefined ? 0 : to - first.start
+  const lead = moving.find((item) => (placement?.to.get(item.id) ?? item.track ?? 'main') === 'main'), cut = (lead?.start ?? 0) + dt
   const project = moveItems(p, ids, { dt, placement, cut })
-  // The magnet decides where shots of the main track go, and everything else moves along with them.
-  const lead = p.magnet && !inMain(first) ? (shots.sort((a, b) => a.start - b.start)[0] ?? first) : first
-  const { start } = byId(project, lead.id), asked = lead === first ? (to ?? first.start) : lead.start + dt
-  const limited = `The first item starts at ${rounded(start)} s, because another one reaches the start of the timeline.`
-  return { project, follow: { own: ids }, ids, notes: p.magnet && inMain(lead) ? cutNote(p, asked, start) : Math.abs(start - asked) > 0.0005 ? [limited] : [] }
+  keepWithShot(p, moving, project)
+  return { project, follow: { own: ids }, ids, notes: lead ? cutNote(p, cut, byId(project, lead.id).start) : [] }
 }
 const move: Command = {
   name: 'move',
   about: 'Moves items in time or to another track.',
   details: [
-    '--to moves the first item to a time, and the others by as much. An item that lands on another one gets a new track.',
+    '--to moves the earliest item to a time, and the others by as much, in whatever order they are listed. An item that lands on another one gets a new track.',
+    'A move that would put an item before 0 is refused, and nothing changes.',
     'While the main track magnet is on, shots on the main track go in at the nearest cut, and --by does not move them.',
     '--track up and --track down go to the next track. A track goes together with --to, or alone to keep the time.',
   ],
@@ -90,7 +100,7 @@ const move: Command = {
   changes: true,
   parameters: [
     items,
-    { name: 'to', type: 'time', unit: 's', about: 'Where the first item starts.' },
+    { name: 'to', type: 'time', unit: 's', about: 'Where the earliest of the items starts. The others keep their distance to it.' },
     { name: 'by', type: 'number', unit: 'seconds', about: 'How far to move. A negative number moves back. Items stop at their neighbours.' },
     { name: 'swap', type: 'choice', choices: ['next', 'previous'], about: 'Changes places with the next or previous shot of the main track.' },
     { name: 'track', type: 'track', choices: ['up', 'down'], about: 'Another track, by its id or its name, or up or down.' },
@@ -103,7 +113,9 @@ const move: Command = {
   },
   apply(p, { item: ids, to, by, swap, track }) {
     if (by !== undefined) {
-      const project = nudgeItems(p, ids, by), done = byId(project, ids[0]).start - byId(p, ids[0]).start
+      const project = nudgeItems(p, ids, by)
+      keepInside(byTime(p, ids), by)
+      const done = byId(project, ids[0]).start - byId(p, ids[0]).start
       return { project, follow: { own: ids }, ids, notes: Math.abs(done - by) > 0.0005 ? [`Moved by ${rounded(done)} s, because there is no more room.`] : [] }
     }
     if (swap) {
@@ -117,6 +129,7 @@ const move: Command = {
     }
     if (track === 'up' || track === 'down') {
       const project = stepItems(p, ids, track === 'up' ? 1 : -1)
+      keepWithShot(p, byTime(p, ids), project)
       const why = sharedKind(p, ids.map((id: string) => byId(p, id))) ? `There is no track further ${track}.` : 'These items are on different kinds of tracks, so they stay.'
       return { project, follow: { own: ids }, ids, notes: project === p ? [why] : [] }
     }

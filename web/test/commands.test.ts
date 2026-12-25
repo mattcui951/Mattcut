@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { mock, test } from 'node:test'
 import { commands, find } from '../src/commands'
+import { failure } from '../src/commands/cli'
 import { check, CommandError, nearest, readTime, type Values } from '../src/commands/command'
 import { stateOf } from '../src/commands/state'
 import { blank, type Project } from '../src/project'
@@ -89,7 +90,8 @@ test('trim stops where there is no more room and says so', async () => {
 
 test('move puts the first item at a time, at a cut, on another track or next to its neighbour', async () => {
   const overlay = await after('move', { item: ['y', 'low'], to: 4.5 })
-  assert.deepEqual([place(overlay.p, 'y'), place(overlay.p, 'low').slice(0, 2), overlay.result.notes], [[4.5, 6.5, 'o1'], [0.5, 2.5], []])
+  assert.deepEqual([place(overlay.p, 'y'), place(overlay.p, 'low').slice(0, 2), overlay.result.notes], [[8.5, 10.5, 'o1'], [4.5, 6.5], []])
+  assert.deepEqual(overlay.result.ids, ['y', 'low'])
   const magnet = await after('move', { item: 'm3', to: 1.7 })
   assert.deepEqual(magnet.p.segments.map(({ id }) => id), ['m1', 'm3', 'm2'])
   assert.match(magnet.result.notes[0], /nearest cut and starts at 2 s/)
@@ -102,6 +104,60 @@ test('move puts the first item at a time, at a cut, on another track or next to 
   assert.deepEqual((await after('move', { item: 'm1', swap: 'next' })).p.segments.map(({ id }) => id), ['m2', 'm1', 'm3'])
   await assert.rejects(after('move', { item: 'm1', swap: 'previous' }), /There is no previous shot/)
   await assert.rejects(after('move', { item: 'x', swap: 'next' }), /Only a shot on the main track/)
+})
+
+test('the order in which items are listed does not matter for a move', async () => {
+  const same = async (item: string[], values: Values, p = example()) => {
+    const [one, other] = await Promise.all([item, item.toReversed()].map((ids) => after('move', { item: ids, ...values }, structuredClone(p))))
+    // A new track has another id each time.
+    const plain = ({ tracks, ...rest }: Project) => JSON.stringify([tracks.map(({ kind }) => kind), rest]).replace(/[\da-f]{8}-[\da-f-]{27}/g, 'new')
+    assert.equal(plain(one.p), plain(other.p))
+    assert.deepEqual([one.result.ids, other.result.ids], [item, item.toReversed()])
+    return one.p
+  }
+  const starts = (p: Project, ...ids: string[]) => ids.map((id) => place(p, id)[0])
+  assert.deepEqual(starts(await same(['y', 'high'], { to: 6 }), 'y', 'high'), [6, 7])
+  assert.deepEqual(starts(await same(['y', 'high'], { to: 6 }, example(false)), 'y', 'high'), [6, 7])
+  // The magnet puts m2 at 0, and the title that begins 3 seconds later goes along.
+  assert.deepEqual(starts(await same(['m2', 'high'], { to: 0.4 }), 'm2', 'high'), [0, 3])
+  assert.deepEqual(starts(await same(['m3', 'high'], { to: 10 }, example(false)), 'm3', 'high'), [10, 10])
+  const track = await same(['x', 'y'], { track: 'o2', to: 6 })
+  assert.deepEqual([place(track, 'x'), place(track, 'y')], [[6, 8, 'o2'], [10, 12, 'o2']])
+  // The earliest item goes to the track, and the other one is as many tracks further.
+  const both = await same(['z', 'y'], { track: 'o1', to: 7 }, { ...example(), overlays: [shot('z', 1, 3, { track: 'o2' }), shot('y', 4, 6, { track: 'o2' })] })
+  assert.deepEqual([place(both, 'z'), place(both, 'y')], [[7, 9, 'o1'], [10, 12, 'o1']])
+})
+
+test('a move that would put an item before 0 is refused and changes nothing', async () => {
+  // Two overlays of which one goes into the main track, at a cut before it.
+  const steps = { ...example(), overlays: [shot('x', 1.9, 3, { track: 'o2' }), shot('y', 2.4, 4, { track: 'o1' })], follow: { text: false, audio: false, overlay: false } }
+  const down = { ...steps, segments: [shot('m1', 0, 5)], duration: 5 }
+  const refusals: [Project, Values, string][] = [
+    [example(), { item: ['y', 'low'], by: -1 }, 'Item low would start 1 s before the timeline, so nothing was moved.'],
+    [example(false), { item: ['s1', 's2'], by: -1.5 }, 'Item s1 would start 0.5 s before the timeline, so nothing was moved.'],
+    // A neighbour would have stopped it earlier.
+    [example(), { item: 'y', by: -4.5 }, 'Item y would start 0.5 s before the timeline, so nothing was moved.'],
+    // The magnet takes the shot to the cut at 0, which is 2 seconds, and the title begins at 1.5.
+    [{ ...example(), texts: [title('early', 1.5, 3, 't1')] }, { item: ['m2', 'early'], to: 0.4 }, 'Item early would start 0.5 s before the timeline, so nothing was moved.'],
+    [down, { item: ['x', 'y'], track: 'down' }, 'Item x would start 0.5 s before the timeline, so nothing was moved.'],
+  ]
+  for (const [p, values, message] of refusals) {
+    const { session, saved } = opened(p)
+    await session.run('project set', { fps: 25 })
+    await session.run('project set', { fps: 60 })
+    await session.run('undo')
+    await settled()
+    const { project, revision, canUndo, canRedo } = session, records = saved.length
+    const error = await session.run('move', values, 'command').then(() => undefined, (one: Error) => one)
+    assert.deepEqual([error?.message, failure('move', error, false).code], [message, 1])
+    await settled()
+    assert.ok(session.project === project)
+    assert.deepEqual([session.revision, session.canUndo, session.canRedo, saved.length], [revision, canUndo, canRedo, records])
+  }
+  await assert.rejects(after('move', { item: ['m2', 'y'], by: -5 }), /Turn off the main track magnet/)
+  // Exactly 0 is allowed.
+  assert.deepEqual(place((await after('move', { item: ['y', 'z'], by: -1 }, { ...example(), overlays: example().overlays!.slice(1) })).p, 'z'), [0, 4, 'o2'])
+  assert.deepEqual(place((await after('move', { item: ['m2', 'high'], to: 0 })).p, 'high').slice(0, 2), [3, 6])
 })
 
 test('add takes a part of a source to the end, to the nearest cut, to a free place or above', async () => {
