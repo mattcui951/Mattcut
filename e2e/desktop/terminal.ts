@@ -1,0 +1,75 @@
+import { spawn } from 'node:child_process'
+import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { runIn, shells } from '../../desktop/test/shells.cjs'
+import { root } from '../paths'
+import { expect } from '../studio'
+import { electronPath, test as base } from './app'
+
+export type Result = { code: number; stdout: string; stderr: string }
+// Commands answer with many different results.
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export type Answer = { code: number; ok: boolean; project: { id: string; name: string }; revision: number; result: any; notes: string[]; message: string; hint?: string }
+type State = { pid: number; fetches: number; menu: string[]; windows: { url: string; visible: boolean; focusable: boolean }[] }
+export const commandPage = 'mattcut://app/mattcut/?commands=1'
+export const hidden = { url: commandPage, visible: false, focusable: false }
+export const read = (...path: string[]) => JSON.parse(readFileSync(join(...path), 'utf8'))
+export const lines = (text: string) => text.replaceAll('\r\n', '\n')
+export const alive = (pid: number) => {
+  try {
+    return process.kill(pid, 0)
+  } catch {
+    return false
+  }
+}
+
+/** The command line with a profile of its own. */
+export class Terminal {
+  private seen = new Set<number>()
+  readonly file: string
+  readonly env: Record<string, string | undefined>
+  constructor(readonly profile: string) {
+    this.file = join(profile, 'command-channel.json')
+    this.env = {
+      ...process.env, MATTCUT_PROFILE: profile, ELECTRON_RUN_AS_NODE: '1',
+      // Reaches the client and the MattCut it starts, so that neither asks GitHub for updates.
+      NODE_OPTIONS: ['electron-mocks.cjs', 'command-watch.cjs'].map((name) => `--require "${join(root, 'e2e', name).replaceAll('\\', '/')}"`).join(' '),
+    }
+  }
+  async run(words: string[], { shell = shells[0], input = '' } = {}): Promise<Result> {
+    const result = await runIn(shell, join(root, 'desktop/bin/mattcut'), words, { env: this.env, input })
+    if (existsSync(this.file)) {
+      const { key, pid } = this.channel()
+      this.seen.add(pid)
+      expect(result.stdout + result.stderr, 'the key stays secret').not.toContain(key)
+    }
+    return result
+  }
+  /** The object that a command answers with --json. */
+  async ask(...words: string[]) {
+    const { code, stdout } = await this.run([...words, '--json'])
+    return { code, ...JSON.parse(stdout) } as Answer
+  }
+  channel(): { name: string; key: string; pid: number; version: string } { return read(this.file) }
+  state(): State { return read(this.profile, 'watch.json') }
+  /** Starts MattCut as an icon does. */
+  open(...flags: string[]) {
+    const { MATTCUT_PROFILE, ELECTRON_RUN_AS_NODE, ...env } = this.env
+    const child = spawn(electronPath, [join(root, 'desktop'), '--user-data-dir=' + this.profile, '--mute-audio', ...flags], { stdio: 'ignore', env })
+    return new Promise((exited) => child.once('exit', exited))
+  }
+  async end() {
+    if (existsSync(this.file)) this.seen.add(this.channel().pid)
+    for (const pid of this.seen) if (alive(pid)) process.kill(pid)
+    await expect.poll(() => [...this.seen].some(alive)).toBe(false)
+  }
+}
+export const test = base.extend<{ terminal: Terminal }>({
+  terminal: async ({}, use) => {
+    const terminal = new Terminal(realpathSync(mkdtempSync(join(tmpdir(), 'mattcut-cli-'))))
+    await use(terminal)
+    await terminal.end()
+    rmSync(terminal.profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })
+  },
+})

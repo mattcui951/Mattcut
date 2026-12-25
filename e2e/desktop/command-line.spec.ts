@@ -1,70 +1,11 @@
-import { execFileSync, spawn } from 'node:child_process'
-import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { execFileSync } from 'node:child_process'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { awkward, runIn, shells } from '../../desktop/test/shells.cjs'
+import { awkward, shells } from '../../desktop/test/shells.cjs'
 import { root } from '../paths'
 import { expect } from '../studio'
-import { electronPath, test as base } from './app'
+import { alive, commandPage as page, hidden, lines, read, Terminal, test } from './terminal'
 
-type Result = { code: number; stdout: string; stderr: string }
-type State = { pid: number; fetches: number; menu: string[]; windows: { url: string; visible: boolean; focusable: boolean }[] }
-const page = 'mattcut://app/mattcut/?commands=1'
-const hidden = { url: page, visible: false, focusable: false }
-const read = (...path: string[]) => JSON.parse(readFileSync(join(...path), 'utf8'))
-const lines = (text: string) => text.replaceAll('\r\n', '\n')
-const alive = (pid: number) => {
-  try {
-    return process.kill(pid, 0)
-  } catch {
-    return false
-  }
-}
-
-/** The command line with a profile of its own. */
-class Terminal {
-  private seen = new Set<number>()
-  readonly file: string
-  readonly env: Record<string, string | undefined>
-  constructor(readonly profile: string) {
-    this.file = join(profile, 'command-channel.json')
-    this.env = {
-      ...process.env, MATTCUT_PROFILE: profile, ELECTRON_RUN_AS_NODE: '1',
-      // Reaches the client and the MattCut it starts, so that neither asks GitHub for updates.
-      NODE_OPTIONS: ['electron-mocks.cjs', 'command-watch.cjs'].map((name) => `--require "${join(root, 'e2e', name).replaceAll('\\', '/')}"`).join(' '),
-    }
-  }
-  async run(words: string[], { shell = shells[0], input = '' } = {}): Promise<Result> {
-    const result = await runIn(shell, join(root, 'desktop/bin/mattcut'), words, { env: this.env, input })
-    if (existsSync(this.file)) {
-      const { key, pid } = this.channel()
-      this.seen.add(pid)
-      expect(result.stdout + result.stderr, 'the key stays secret').not.toContain(key)
-    }
-    return result
-  }
-  channel(): { name: string; key: string; pid: number; version: string } { return read(this.file) }
-  state(): State { return read(this.profile, 'watch.json') }
-  /** Starts MattCut as an icon does. */
-  open(...flags: string[]) {
-    const { MATTCUT_PROFILE, ELECTRON_RUN_AS_NODE, ...env } = this.env
-    const child = spawn(electronPath, [join(root, 'desktop'), '--user-data-dir=' + this.profile, '--mute-audio', ...flags], { stdio: 'ignore', env })
-    return new Promise((exited) => child.once('exit', exited))
-  }
-  async end() {
-    if (existsSync(this.file)) this.seen.add(this.channel().pid)
-    for (const pid of this.seen) if (alive(pid)) process.kill(pid)
-    await expect.poll(() => [...this.seen].some(alive)).toBe(false)
-  }
-}
-const test = base.extend<{ terminal: Terminal }>({
-  terminal: async ({}, use) => {
-    const terminal = new Terminal(realpathSync(mkdtempSync(join(tmpdir(), 'mattcut-cli-'))))
-    await use(terminal)
-    await terminal.end()
-    rmSync(terminal.profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })
-  },
-})
 test.setTimeout(120_000)
 
 const foreground = () => execFileSync('powershell', ['-NoProfile', '-Command',
@@ -91,9 +32,9 @@ for (const shell of shells) {
   test(`[CLI-03] the code and the text of an error arrive in ${shell}`, async ({ terminal: t }) => {
     const wrong = await t.run(['spilt'], { shell })
     expect([wrong.code, wrong.stdout, lines(wrong.stderr)]).toEqual([2, '', 'Error: There is no command "spilt".\nDid you mean "split"?\n'])
-    const later = await t.run(['state', '--project', 'x', '--json'], { shell })
+    const later = await t.run(['import', 'a.mp4', '--project', 'x', '--json'], { shell })
     expect([later.code, JSON.parse(later.stdout), lines(later.stderr)]).toEqual(
-      [6, { ok: false, command: 'state', code: 6, message: 'This command is not ready yet.' }, 'Error: This command is not ready yet.\n'])
+      [6, { ok: false, command: 'import', code: 6, message: 'This command is not ready yet.' }, 'Error: This command is not ready yet.\n'])
   })
 }
 
@@ -178,7 +119,7 @@ test('[CLI-10] a command runs beside the open window in a page without React, ri
     await navigator.mediaDevices.getDisplayMedia({ video: true }).then(() => 'allowed', () => 'denied'),
     await Notification.requestPermission(),
   ])()`)).toEqual([0, 'undefined', 'undefined', true, 'denied', 'denied', 'denied'])
-  expect(await s.page.evaluate(() => 'mattcutCommand' in window)).toBe(false)
+  expect(await s.page.evaluate(() => 'mattcutCommand' in window)).toBe(true)
   await s.app.evaluate(({ BrowserWindow }, url) => {
     BrowserWindow.getAllWindows().find((one) => one.webContents.getURL() === url)!.webContents.forcefullyCrashRenderer()
   }, page)
@@ -195,7 +136,7 @@ test('[CLI-11] standard input is read only for run, and up to 20 MB', async ({ t
   const words = ['run', '-', '--project', 'x']
   const large = await t.run(words, { input: 'x'.repeat(20e6 + 1) })
   expect([large.code, lines(large.stderr), existsSync(t.file)]).toEqual([2, 'Error: The text on standard input is larger than 20 MB.\n', false])
-  expect((await t.run(words, { input: 'x'.repeat(20e6) })).code).toBe(6)
+  expect((await t.run(words, { input: 'x'.repeat(20e6) })).code).toBe(2)
   const files = await t.run(['import', '-', '--project', 'x'], { input: 'x' })
   expect([files.code, lines(files.stderr)]).toEqual([2, 'Error: import takes files by path, not from standard input.\n'])
 })
