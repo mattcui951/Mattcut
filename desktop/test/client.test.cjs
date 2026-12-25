@@ -5,8 +5,9 @@ const os = require('node:os')
 const path = require('node:path')
 const { Readable, Writable } = require('node:stream')
 const test = require('node:test')
-const { carryOut, isClient, printer, profileFor, readInput, splitLine, wordsOf } = require('../client.cjs')
+const { carryOut, isClient, printer, profileFor, quoteWord, readInput, splitLine, wordsOf } = require('../client.cjs')
 const { channelFile, openChannel } = require('../commands.cjs')
+const { awkward } = require('./shells.cjs')
 
 const wait = { limit: 400, again: 100, look: 10 }
 function folder(t) {
@@ -41,6 +42,11 @@ test('a line is split as Windows programs do it', () => {
     ['', []], ['  a \t b ', ['a', 'b']], ['"" a', ['', 'a']], ['"a b"c d', ['a bc', 'd']], ['a\\b c:\\', ['a\\b', 'c:\\']], ['"a b\\\\" c', ['a b\\', 'c']],
     ['\\"a\\" b', ['"a"', 'b']], ['"a\\"b c"', ['a"b c']], ['a\\\\\\"b', ['a\\"b']], ['"a""b" c', ['a"b', 'c']], ['"a\nb" c', ['a\nb', 'c']], ['中文 "😀 é"', ['中文', '😀 é']],
   ]) assert.deepEqual(splitLine(line), words, line)
+})
+
+test('a quoted word is split into the same word', () => {
+  const words = ['', 'plain', ...awkward, 'a\\\\"b', '"', '\\', '--user-data-dir=C:\\Users\\中文 [1] "x"\\']
+  assert.deepEqual(splitLine(words.map(quoteWord).join(' ')), words)
 })
 
 test('a packaged app ignores MATTCUT_PROFILE, and the project folder never uses the usual profile', () => {

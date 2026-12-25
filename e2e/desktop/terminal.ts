@@ -37,8 +37,8 @@ export class Terminal {
       NODE_OPTIONS: `--require "${join(root, 'e2e/command-preload.cjs').replaceAll('\\', '/')}"`,
     }
   }
-  async run(words: string[], { shell = shells[0], input = '' } = {}): Promise<Result> {
-    const result = await runIn(shell, join(root, 'desktop/bin/mattcut'), words, { env: this.env, input })
+  async run(words: string[], { shell = shells[0], input = '', limit = 0 } = {}): Promise<Result> {
+    const result = await runIn(shell, join(root, 'desktop/bin/mattcut'), words, { env: this.env, input, limit })
     if (existsSync(this.file)) {
       const { key, pid } = this.channel()
       this.seen.add(pid)

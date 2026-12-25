@@ -40,6 +40,9 @@ function splitLine(line) {
   return word === undefined ? words : [...words, word]
 }
 
+/** One word for a Windows command line. */
+const quoteWord = (word) => `"${word.replace(/(\\*)"/g, '$1$1\\"').replace(/\\+$/, '$&$&')}"`
+
 /** The words of the command. mattcut.cmd hands over the line it was started with, up to the quote that closes it. */
 function wordsOf(argv, line) {
   if (line) return splitLine(line.slice(0, line.lastIndexOf('"')))
@@ -132,11 +135,17 @@ async function carryOut({ words, folder, input, profile, version, start, progres
 }
 
 function startHidden(profile, app) {
-  const env = { ...process.env, ELECTRON_NO_ATTACH_CONSOLE: '1' }
-  spawn(process.execPath, [...(app.isPackaged ? [] : [app.getAppPath()]), '--user-data-dir=' + profile, '--hidden'], {
-    // Without the console of the terminal, which would end it too, and without holding on to the working folder.
-    detached: true, stdio: 'ignore', env, cwd: path.dirname(process.execPath),
-  }).on('error', () => {}).unref()
+  const env = { ...process.env, ELECTRON_NO_ATTACH_CONSOLE: '1' }, words = [...(app.isPackaged ? [] : [app.getAppPath()]), '--user-data-dir=' + profile, '--hidden']
+  // Without holding on to the working folder.
+  const options = { stdio: 'ignore', env, cwd: path.dirname(process.execPath) }
+  const child = process.platform === 'win32'
+    // Electron leaves the pipes of the caller open for a child, so a program that reads the output would wait until MattCut ends.
+    ? spawn(path.join(process.env.SystemRoot, 'System32/WindowsPowerShell/v1.0/powershell.exe'),
+      ['-NoProfile', '-NonInteractive', '-Command', '[void][Diagnostics.Process]::Start($env:MATTCUT_START, $env:MATTCUT_START_WORDS)'],
+      { ...options, windowsHide: true, env: { ...env, MATTCUT_START: process.execPath, MATTCUT_START_WORDS: words.map(quoteWord).join(' ') } })
+    // Without the console of the terminal, which would end it too.
+    : spawn(process.execPath, words, { ...options, detached: true })
+  child.on('error', () => {}).unref()
 }
 
 /** Writes texts to a stream. `written` waits until all of them are out. */
@@ -178,4 +187,4 @@ async function runClient(app) {
   app.exit(answer.code)
 }
 
-module.exports = { isClient, splitLine, wordsOf, profileFor, readInput, printer, carryOut, runClient }
+module.exports = { isClient, splitLine, quoteWord, wordsOf, profileFor, readInput, printer, carryOut, runClient }

@@ -36,6 +36,10 @@ for (const shell of shells) {
     expect([later.code, JSON.parse(later.stdout), lines(later.stderr)]).toEqual(
       [6, { ok: false, command: 'import', code: 6, message: 'This command is not ready yet.' }, 'Error: This command is not ready yet.\n'])
   })
+  test(`[CLI-30] the output ends with the command while MattCut goes on, from ${shell}`, async ({ terminal: t }) => {
+    expect((await t.run(['help'], { shell, limit: 5000 })).code).toBe(0)
+    expect(alive(t.channel().pid)).toBe(true)
+  })
 }
 
 test('[CLI-04] a hidden start shows no window, asks for no update and leaves the focus alone', async ({ terminal: t }) => {

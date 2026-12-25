@@ -31,8 +31,9 @@ const shells = {
   }),
 }
 
-/** Gives the code and both outputs of the launcher. The words go through a script file, so that only the launcher itself is tested. */
-async function runIn(shell, launcher, words, { env = process.env, input = '', cwd = os.tmpdir() } = {}) {
+/** Gives the code and both outputs of the launcher. The words go through a script file, so that only the launcher itself is tested.
+ *  With `limit` it fails when an output is still open that many milliseconds after the shell has ended. */
+async function runIn(shell, launcher, words, { env = process.env, input = '', cwd = os.tmpdir(), limit = 0 } = {}) {
   const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'mattcut-shell-')), file = path.join(folder, 'say.' + shell)
   try {
     fs.writeFileSync(file, shells[shell].script(launcher, words))
@@ -41,7 +42,14 @@ async function runIn(shell, launcher, words, { env = process.env, input = '', cw
     child.stdout.setEncoding('utf8').on('data', (text) => { stdout += text })
     child.stderr.setEncoding('utf8').on('data', (text) => { stderr += text })
     child.stdin.on('error', () => {}).end(input)
-    const code = await new Promise((done, failed) => child.once('error', failed).once('close', done))
+    const code = await new Promise((done, failed) => {
+      child.once('error', failed).once('close', done)
+      if (limit) child.once('exit', () => setTimeout(() => {
+        failed(Error('The output stayed open.'))
+        child.stdout.destroy()
+        child.stderr.destroy()
+      }, limit).unref())
+    })
     return { code, stdout, stderr }
   } finally {
     fs.rmSync(folder, { recursive: true, force: true, maxRetries: 5 })
