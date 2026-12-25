@@ -1,17 +1,20 @@
 import { useRef, useState } from 'react'
 import { Check, ChevronRight, Copy, FolderOpen, Trash2, Undo2 } from 'lucide-react'
-import { deleteProject, duplicateProject, removeForGood, undelete, type Draft } from './project'
+import { deleteProject, duplicateProject, undelete, type Draft } from './project'
 
 const nameOf = (draft: Draft) => draft.name || 'Untitled edit'
 const when = new Intl.DateTimeFormat('en', { dateStyle: 'medium', timeStyle: 'short' })
 
 /** The saved projects with what can be done to them, and those that were deleted. */
-export function ProjectList({ drafts, current, inFolder, open, leave, refresh }: {
+export function ProjectList({ drafts, current, inFolder, open, own, removeForGood, leave, refresh }: {
   drafts: Draft[]
   current: string
   /** A drafts folder is connected. */
   inFolder: boolean
   open: (id: string) => void
+  /** Works on a project while no command can. */
+  own: (id: string, work: () => Promise<void>) => Promise<void>
+  removeForGood: (ids: string[]) => Promise<void>
   /** Opens another project in place of the deleted one. */
   leave: () => Promise<void>
   refresh: () => Promise<void>
@@ -39,10 +42,10 @@ export function ProjectList({ drafts, current, inFolder, open, leave, refresh }:
     // The button that was pressed may be gone.
     root.current?.focus()
   }
-  const remove = async (id: string) => {
+  const remove = (id: string) => own(id, async () => {
     await deleteProject(id)
     if (id === current) await leave()
-  }
+  })
   const question = (ids: string[]) => (
     <p className="ask" role="alert">
       This cannot be undone.
@@ -101,7 +104,7 @@ export function ProjectList({ drafts, current, inFolder, open, leave, refresh }:
               </span>
               {asking === draft.id ? question([draft.id]) : (
                 <>
-                  <button className="soft" aria-label={`Restore ${nameOf(draft)}`} disabled={busy} onClick={() => void act(() => undelete(draft.id))}>
+                  <button className="soft" aria-label={`Restore ${nameOf(draft)}`} disabled={busy} onClick={() => void act(() => own(draft.id, () => undelete(draft.id)))}>
                     <Undo2 />
                     Restore
                   </button>

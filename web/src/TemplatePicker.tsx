@@ -10,7 +10,7 @@ import './templates.css'
 
 type Props = { p: Project; report: (message: string) => void }
 
-export function Templates({ p, project, report }: Props & { project: (p: Project) => void }) {
+export function Templates({ p, project, report }: Props & { project: (p: Project) => Promise<void> | undefined }) {
   const heading = useId()
   const picker = useRef<HTMLElement>(null)
   const [selected, select] = useState(templates[0])
@@ -25,7 +25,7 @@ export function Templates({ p, project, report }: Props & { project: (p: Project
     try {
       const source = footage === 'project' ? { clips: p.clips } : await demo()
       if (!picker.current) return
-      project(createTemplate(selected, source))
+      await project(createTemplate(selected, source))
       report(`${selected.name} opened. Replace footage in Media → Template slots.`)
     } catch (error) {
       if (picker.current) setError(error instanceof Error ? error.message : 'Could not open the template.')

@@ -253,7 +253,7 @@ type Saved = Omit<Project, 'song' | 'otherSequences'> & {
   /** How often the project changed. Older records have none. */
   revision?: number
 }
-type DraftInfo = Pick<Saved, 'id' | 'name' | 'updated' | 'upgradedFrom'>
+type DraftInfo = Pick<Saved, 'id' | 'name' | 'updated' | 'upgradedFrom'> & { revision?: number; formatVersion?: number }
 function saveSong(song: Song | null): SavedSong | null {
   return song && { file: song.file, name: song.name, analysis: song.analysis }
 }
@@ -302,7 +302,7 @@ export async function saveProject(p: Project, revision = 0): Promise<void> {
   saves.set(p.id, job)
   return job
 }
-type BinaryDraft = DraftInfo & Pick<Saved, 'formatVersion' | 'revision'> & { packed: ArrayBuffer }
+type BinaryDraft = DraftInfo & { packed: ArrayBuffer }
 async function writeProject(open: Project, revision: number) {
   const p = outside(open)
   const base = await db()
@@ -352,8 +352,8 @@ export async function projects() {
     req.onsuccess = () => {
       const c = req.result
       if (!c) return ok(items)
-      const { id, name, updated, upgradedFrom } = c.value
-      items.push({ id, name, updated, upgradedFrom })
+      const { id, name, updated, upgradedFrom, revision, formatVersion } = c.value
+      items.push({ id, name, updated, upgradedFrom, revision, formatVersion })
       c.continue()
     }
     req.onerror = () => bad(req.error)
@@ -400,16 +400,16 @@ export async function removeForGood(ids: string[]) {
     await takeBack(id)
   }
 }
-export async function removeExpired() {
+export async function removeExpired(remove = removeForGood) {
   const old = [...(await deletedAt())].filter(([, at]) => Date.now() - at > keptFor)
-  await removeForGood(old.map(([id]) => id))
+  await remove(old.map(([id]) => id))
 }
-/** Saves a copy without opening it. An old draft becomes an upgraded copy. The project `current` stays the last one saved, which opens next time. */
+/** Saves a copy without opening it. An old draft becomes an upgraded copy. The project `current` stays the last one saved, which opens next time. Returns the copy. */
 export async function duplicateProject(id: string, current: string) {
   await saves.get(id)
-  const { project: p } = await restore(id)
+  const { project: p } = await restore(id), copy = { ...p, id: uid(), upgradedFrom: undefined, name: p.name + ' copy' }
   try {
-    await saveProject({ ...p, id: uid(), upgradedFrom: undefined, name: p.name + ' copy' })
+    await saveProject(copy)
   } finally {
     for (const { url } of p.clips) if (url.startsWith('blob:')) URL.revokeObjectURL(url)
   }
@@ -423,6 +423,7 @@ export async function duplicateProject(id: string, current: string) {
     tx.oncomplete = () => ok()
     tx.onabort = () => bad(tx.error)
   })
+  return { id: copy.id, name: copy.name }
 }
 /** A draft from before the update opens as an upgraded copy. Its own record is never written again. */
 export async function restore(id: string): Promise<{ project: Project; revision: number }> {

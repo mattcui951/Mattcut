@@ -63,6 +63,8 @@ export class Session {
   /** A project was opened, so it is saved from now on. */
   ready = false
   status = 'Local project'
+  /** What a person reads after a save that failed. */
+  problem = unsavedStatus
   view: View = { cursor: () => ({ time: 0, ids: [] }) }
   private past: Project[] = []
   private future: Project[] = []
@@ -134,10 +136,11 @@ export class Session {
       (error) => {
         if (save === this.saves) this.say(unsavedStatus)
         const full = error instanceof DOMException && error.name === 'QuotaExceededError'
-        if (full && upgradedFrom && !this.stored.has(id))
-          this.view.report?.(
-            'There is not enough free space to keep the original of this project. Your changes are not saved. Free some space, or save the project as a file.',
-          )
+        this.problem = unsavedStatus
+        if (full && upgradedFrom && !this.stored.has(id)) {
+          this.problem = 'There is not enough free space to keep the original of this project. Your changes are not saved. Free some space, or save the project as a file.'
+          this.view.report?.(this.problem)
+        }
       },
     )
   }
@@ -147,13 +150,13 @@ export class Session {
     job.then(() => { if (this.last === job) this.failed = false }, () => { if (this.last === job) this.failed = true })
     return job
   }
-  /** Waits until the project is stored as it is now, and tries again after a save that failed. Throws the error of the save. */
-  async saved(): Promise<void> {
+  /** Waits until the project is stored as it is now, and tries again after a save that failed. With `always` an unchanged project is stored too. Throws the error of the save. */
+  async saved(always = false): Promise<void> {
     do {
       // Lets a change that was just made begin its save.
       await undefined
-      if (this.failed && !this.unsaved) {
-        this.failed = false
+      if ((always || this.failed) && !this.unsaved) {
+        always = this.failed = false
         this.save()
       }
       const { last } = this

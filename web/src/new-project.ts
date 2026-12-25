@@ -56,18 +56,17 @@ export function readDefaults(saved: string | null): Defaults {
 
 const storageKey = 'mattcut-new-project'
 let current: Defaults | undefined
-export function newProjectDefaults(): Defaults {
-  if (!current) {
-    let saved = null
-    try {
-      saved = localStorage.getItem(storageKey)
-    } catch {
-      // Storage can be blocked. The choice then lasts until the page closes.
-    }
-    current = readDefaults(saved)
+/** The defaults as they are stored now, also when another page changed them. */
+export function storedDefaults(): Defaults {
+  let saved = null
+  try {
+    saved = localStorage.getItem(storageKey)
+  } catch {
+    // Storage can be blocked. The choice then lasts until the page closes.
   }
-  return current
+  return readDefaults(saved)
 }
+export const newProjectDefaults = (): Defaults => (current ??= storedDefaults())
 export function saveDefaults(next: Defaults) {
   current = next
   try {
@@ -77,4 +76,4 @@ export function saveDefaults(next: Defaults) {
   }
 }
 /** An empty project with the settings chosen for new projects. */
-export const newProject = (): Project => ({ ...blank(), ...structuredClone(newProjectDefaults()) })
+export const newProject = (defaults = newProjectDefaults()): Project => ({ ...blank(), ...structuredClone(defaults) })
