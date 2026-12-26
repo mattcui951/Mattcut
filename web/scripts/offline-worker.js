@@ -17,42 +17,143 @@ const files = new Set(manifest.files)
 // headers when installing these entry points, while reusing cached model data.
 const workerScripts = new Set(['speech/recognize.js', 'speakers/identify.js', 'translation/translate.js'])
 const pathOf = (path) => new URL(path, root).href
-const requestAsset = async (path) => {
-  const res = await fetch(pathOf(path), {
+const ask = (path, signal) =>
+  fetch(pathOf(path), {
     cache: workerScripts.has(path) ? 'reload' : 'no-cache',
     credentials: 'same-origin',
     referrerPolicy: 'no-referrer',
+    signal,
   })
-  if (res.status !== 200) throw Error('Static asset unavailable: ' + path)
+// Chromium runs three downloads of an installing worker at once. An answer that
+// nobody reads keeps its place among them, and the next ones never begin.
+const letGo = (res) => void res.body?.cancel().catch(() => {})
+const requestAsset = async (path) => {
+  const res = await ask(path)
+  if (res.status !== 200) {
+    letGo(res)
+    throw Error('Static asset unavailable: ' + path)
+  }
   return res
 }
-self.addEventListener('install', (event) =>
-  event.waitUntil(
-    (async () => {
-      const cache = await caches.open(version)
-      const queue = manifest.files.slice()
+
+// Every sign-out stores a new random number here, and a private copy opens only
+// while it carries the present one. No number yet counts as the empty text.
+const sessions = 'mattcut-session'
+const signOutKey = root + 'sign-out'
+const stored = (url, cacheName) => caches.match(url, { cacheName })
+const signOutNumber = async () => (await (await stored(signOutKey, sessions))?.text()) ?? ''
+const changeNumber = async () =>
+  (await caches.open(sessions)).put(signOutKey, new Response(crypto.randomUUID()))
+// The site refused this browser. The number closes the copy even if a deletion
+// fails, and the deletion closes it even if there is no room for the number.
+async function closeCopies() {
+  const changed = await changeNumber().then(() => true, () => false)
+  try {
+    const names = (await caches.keys()).filter((name) => name.startsWith(prefix))
+    await Promise.allSettled(names.map((name) => caches.delete(name)))
+  } finally {
+    if (!changed) await changeNumber()
+  }
+}
+
+// The site sets the end of a session by its own clock. Its difference to the
+// clock of this computer is kept with the copy.
+const clockOf = (response) => {
+  const now = Date.parse(response.headers.get('Date'))
+  return Number.isFinite(now) ? now - Date.now() : 0
+}
+const validSession = (response, clock) =>
+  Number(response.headers.get('X-MattCut-Session-Until')) > Date.now() + clock
+
+/** The editor page of this release, if its copy is complete and may be opened. */
+async function usableCopy() {
+  const page = await stored(root, version)
+  if (!page) return
+  if (manifest.privateSite) {
+    if ((page.headers.get('X-MattCut-Sign-Out') ?? '') !== (await signOutNumber())) return
+    if (!validSession(page, Number(page.headers.get('X-MattCut-Clock')) || 0)) return
+  }
+  return (await hasEveryFile()) ? page : undefined
+}
+const hasEveryFile = async () =>
+  (
+    await Promise.all(manifest.files.map((path) => stored(path === 'index.html' ? root : pathOf(path), version)))
+  ).every(Boolean)
+
+// A sign-out waits for this request, so that it meets either no session or a
+// number that is no longer the present one. It must not wait for long.
+const requestPrivateEditor = () =>
+  navigator.locks.request(sessions, { mode: 'shared' }, async () => {
+    const number = await signOutNumber()
+    const limit = new AbortController()
+    const timer = setTimeout(() => limit.abort(), 10_000)
+    try {
+      return { number, page: await ask('', limit.signal) }
+    } finally {
+      clearTimeout(timer)
+    }
+  })
+
+/** Stores this release. After any failure nothing of it stays, unless its copy was usable before. */
+const fillCopy = (options) =>
+  navigator.locks.request('mattcut-copy', options, async (lock) => {
+    if (!lock) return
+    // Opened before the number is read. A sign-out from here on takes the name
+    // from this cache, and nothing below can bring it back.
+    const cache = await caches.open(version)
+    const usable = await usableCopy()
+    try {
+      let page, number
+      if (manifest.privateSite) {
+        ;({ page, number } = await requestPrivateEditor())
+        letGo(page)
+        if (page.status === 401) await closeCopies()
+        if (page.status !== 200 || !validSession(page, clockOf(page)))
+          throw Error('Sign in to cache the private editor.')
+      }
+      const clock = page && clockOf(page)
+      const queue = manifest.files.filter((path) => path !== 'index.html')
+      let failure
       await Promise.all(
         Array.from({ length: 4 }, async () => {
-          while (queue.length) {
+          while (queue.length && !failure) {
             const path = queue.shift()
-            const url = path === 'index.html' ? root : pathOf(path)
-            const res = await requestAsset(path === 'index.html' ? '' : path)
-            if (path === 'index.html') {
-              if (manifest.privateSite && !validSession(res))
-                throw Error('Sign in to cache the private editor.')
-              // Preserve the host's security policy but always reference this release's bundles.
-              const headers = new Headers(res.headers)
-              for (const name of ['content-encoding', 'content-length', 'etag', 'last-modified', 'vary'])
-                headers.delete(name)
-              headers.set('Content-Type', 'text/html; charset=utf-8')
-              await cache.put(url, new Response(manifest.html, { headers }))
-            } else await cache.put(url, res)
+            try {
+              await cache.put(pathOf(path), await requestAsset(path))
+            } catch (error) {
+              failure ??= error
+            }
           }
         }),
       )
-      await self.skipWaiting()
-    })(),
-  ),
+      if (failure) throw failure
+      if (!page) {
+        page = await requestAsset('')
+        letGo(page)
+      }
+      // Preserve the host's security policy but always reference this release's bundles.
+      const headers = new Headers(page.headers)
+      for (const name of ['content-encoding', 'content-length', 'etag', 'last-modified', 'vary'])
+        headers.delete(name)
+      headers.set('Content-Type', 'text/html; charset=utf-8')
+      if (manifest.privateSite) {
+        headers.set('X-MattCut-Sign-Out', number)
+        headers.set('X-MattCut-Clock', String(clock))
+      }
+      await cache.put(root, new Response(manifest.html, { headers }))
+      if (
+        !(await hasEveryFile()) ||
+        (await cache.keys()).length !== manifest.files.length ||
+        (manifest.privateSite && (await signOutNumber()) !== number)
+      )
+        throw Error('The offline copy is not complete.')
+    } catch (error) {
+      if (!usable) await caches.delete(version)
+      throw error
+    }
+  })
+self.addEventListener('install', (event) =>
+  event.waitUntil(fillCopy({}).then(() => self.skipWaiting())),
 )
 self.addEventListener('activate', (event) =>
   event.waitUntil(
@@ -67,20 +168,25 @@ self.addEventListener('activate', (event) =>
 )
 async function cachedAsset(request, path) {
   const url = pathOf(path)
-  const cache = await caches.open(
-    isModel(path)
-      ? localModels
-      : path.startsWith('speech/') && path !== 'speech/recognize.js'
-        ? speech
-        : version,
-  )
-  let response = await cache.match(url)
-  if (!response) {
-    response = await requestAsset(path)
-    try {
-      await cache.put(url, response.clone())
-    } catch {
-      /* Storage full. Serve the online response. */
+  const name = isModel(path)
+    ? localModels
+    : path.startsWith('speech/') && path !== 'speech/recognize.js'
+      ? speech
+      : version
+  let response
+  if (manifest.privateSite && name === version) {
+    // Another tab may have signed out. A single file must not bring the copy back.
+    response = (await stored(url, version)) ?? (await requestAsset(path))
+  } else {
+    const cache = await caches.open(name)
+    response = await cache.match(url)
+    if (!response) {
+      response = await requestAsset(path)
+      try {
+        await cache.put(url, response.clone())
+      } catch {
+        /* Storage full. Serve the online response. */
+      }
     }
   }
   const range = /^bytes=(\d+)-(\d*)$/.exec(request.headers.get('Range') || '')
@@ -100,22 +206,41 @@ async function cachedAsset(request, path) {
     },
   })
 }
-// The private site authenticates every online navigation. Only an authenticated
-// install may reopen offline, and only until its server-issued expiry time.
-const validSession = (response) =>
-  Number(response?.headers.get('X-MattCut-Session-Until')) > Date.now()
+const unavailable = () =>
+  new Response('Connect to the internet and reopen MattCut to sign in.', {
+    status: 503, headers: { 'Content-Type': 'text/plain', 'Cache-Control': 'no-store' },
+  })
 async function openEditor(req) {
   try {
     const live = await fetch(req)
-    if (manifest.privateSite || live.ok) return live
+    if (live.ok) return live
   } catch {
-    // No network. A denial from the site must never fall back to cache.
+    // No network.
   }
-  const cached = await (await caches.open(version)).match(root)
-  if (cached && (!manifest.privateSite || validSession(cached))) return cached
-  return new Response('Connect to the internet and reopen MattCut to sign in.', {
-    status: 503, headers: { 'Content-Type': 'text/plain', 'Cache-Control': 'no-store' },
-  })
+  return (await (await caches.open(version)).match(root)) ?? unavailable()
+}
+// The private site authenticates every online navigation. Its answer always
+// counts, also a denial. The copy stands in only for a site that cannot be
+// reached or stays silent, until the session's server-issued expiry time.
+async function openPrivateEditor(event) {
+  const live = fetch(event.request)
+  event.waitUntil(live.then(followAnswer).catch(() => {}))
+  let timer
+  const silence = new Promise((resolve) => (timer = setTimeout(resolve, 4000)))
+  try {
+    const answer = await Promise.race([live, silence])
+    if (answer) return answer
+  } catch {
+    // No network.
+  } finally {
+    clearTimeout(timer)
+  }
+  return (await usableCopy().catch(() => {})) ?? live.catch(unavailable)
+}
+async function followAnswer(live) {
+  if (live.status === 401) await closeCopies()
+  else if (live.status === 200 && validSession(live, clockOf(live)) && !(await usableCopy()))
+    await fillCopy({ ifAvailable: true })
 }
 
 self.addEventListener('fetch', (event) => {
@@ -123,7 +248,7 @@ self.addEventListener('fetch', (event) => {
   if (req.method !== 'GET' || !req.url.startsWith(root)) return
   const path = req.url.slice(root.length).split('?')[0]
   if (!path && req.mode === 'navigate') {
-    event.respondWith(openEditor(req))
+    event.respondWith(manifest.privateSite ? openPrivateEditor(event) : openEditor(req))
     return
   }
   // Opening a file URL directly must go through the site's session check.
