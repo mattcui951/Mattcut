@@ -281,6 +281,43 @@ for (const privateSite of [true, false])
     assert.equal(world.text(cacheOf(1)), older)
   })
 
+test('a sign-out in the middle of an installation does not keep the next one from ending', async () => {
+  for (let seed = 1; seed <= 20; seed++) {
+    const world = new World(true, seed, false)
+    world.signIn()
+    world.open()
+    while (!world.programFiles().length) assert.ok(await world.tick())
+    // The downloads on their way reach the server only after the sign-out.
+    world.hold = (label) => label.startsWith('ask ') && filesOf(1).includes(label.slice(4))
+    const result = world.signOut()
+    await world.drain()
+    world.hold = () => false
+    await world.rest()
+    assert.equal(await ended(result), 'signed out')
+    assert.equal(world.updating, undefined, 'the installation hangs')
+    world.signIn()
+    world.open()
+    await world.rest()
+    assert.equal(world.programFiles().length, filesOf(1).length)
+    assert.equal(await world.offline(), 'editor')
+  }
+})
+
+test('several refused files at once do not keep the next installation from ending, without a password', async () => {
+  const world = new World(false)
+  const refused = filesOf(1).filter((file) => file !== 'index.html')
+  for (const file of refused) world.answers[file] = 404
+  world.open()
+  await world.rest()
+  assert.equal(world.updating, undefined, 'the installation hangs')
+  assert.deepEqual(world.programFiles(), [])
+  world.answers = {}
+  world.open()
+  await world.rest()
+  assert.equal(world.programFiles().length, filesOf(1).length)
+  assert.equal(await world.offline(), 'editor')
+})
+
 test('a browser that ended in an installation does not open signed out, and the form removes the rest', async () => {
   for (let ticks = 20; ticks < 80; ticks += 3) {
     const world = new World(true, ticks)

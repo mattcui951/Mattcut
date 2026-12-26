@@ -19,7 +19,9 @@ export class Reply {
   status: number
   headers: Headers
   content: string
-  body = null
+  /** Gives back the place of its download, if that has one. */
+  letGo = () => {}
+  body = { cancel: async () => this.letGo() }
   constructor(content: string | ArrayBuffer | null = '', init: { status?: number; headers?: HeadersInit } = {}) {
     this.content = content instanceof ArrayBuffer ? Buffer.from(content).toString() : (content ?? '')
     this.status = init.status ?? 200
@@ -27,8 +29,8 @@ export class Reply {
   }
   get ok() { return this.status >= 200 && this.status < 300 }
   clone() { return new Reply(this.content, this) }
-  async text() { return this.content }
-  async arrayBuffer() { return new Uint8Array(Buffer.from(this.content)).buffer }
+  async text() { this.letGo(); return this.content }
+  async arrayBuffer() { this.letGo(); return new Uint8Array(Buffer.from(this.content)).buffer }
 }
 
 const parameters = [
@@ -48,6 +50,8 @@ type Store = Map<string, Reply>
 type Task = { label: string; run: () => void }
 type Tab = { shows: string; release?: number }
 type Worker = { release: number; send: (type: string, extra?: object) => { answer?: Promise<Reply>; done: Promise<void> } }
+/** Chromium lets an installing worker have three downloads whose answers are not read, cancelled or stored. */
+type Places = { free: number; waiting: (() => void)[] }
 type Lock = { mode: string; run: () => void }
 
 /** Everything that survives the end of the browser. */
@@ -155,7 +159,7 @@ export class World {
 
   // --- what a page and a worker see ------------------------------------------
 
-  scope() {
+  scope(places?: Places) {
     const world = this
     const generation = this.generation
     const turn = <T>(label: string, act: () => T) => world.turn(label, act, generation)
@@ -171,7 +175,7 @@ export class World {
       keys: () => store('cache keys', () => [...entries.keys()].map((url) => ({ url }))),
       put: (url: string, reply: Reply) => {
         const saved = reply.clone()
-        return store('cache put ' + address(url).slice(root.length), () => { entries.set(address(url), saved) })
+        return store('cache put ' + address(url).slice(root.length), () => { entries.set(address(url), saved) }).finally(reply.letGo)
       },
       delete: (url: string) => store('cache remove', () => entries.delete(address(url))),
     })
@@ -226,17 +230,34 @@ export class World {
       const signal: AbortSignal | undefined = init.signal
       const cookie = world.cookie
       if (signal?.aborted) return fail(signal.reason)
-      signal?.addEventListener('abort', () => fail(signal.reason))
-      void turn('ask ' + path, () => world.serve(path, cookie)).then(
-        (reply) => turn('answer ' + path, () => {
-          if (path === '' && reply.status === 401) {
-            world.closings++
-            for (const opening of world.openings) world.closing.add(opening)
-          }
-          return reply
-        }).then(ok),
-        (e) => turn('answer ' + path, () => {}).then(() => fail(e)),
-      )
+      let has = false
+      const letGo = () => {
+        if (!has || !places) return
+        has = false
+        places.free++
+        places.waiting.shift()?.()
+      }
+      const ask = () => {
+        if (places) { has = true; places.free-- }
+        void turn('ask ' + path, () => world.serve(path, cookie)).then(
+          (reply) => turn('answer ' + path, () => {
+            reply.letGo = letGo
+            if (path === '' && reply.status === 401) {
+              world.closings++
+              for (const opening of world.openings) world.closing.add(opening)
+            }
+            return reply
+          }).then(ok),
+          (e) => turn('answer ' + path, letGo).then(() => fail(e)),
+        )
+      }
+      signal?.addEventListener('abort', () => {
+        if (places) places.waiting = places.waiting.filter((one) => one !== ask)
+        letGo()
+        fail(signal.reason)
+      })
+      if (places && !places.free) places.waiting.push(ask)
+      else ask()
     })
     const setTimeout = (run: () => void, ms = 0) => {
       const timer = { at: world.now + ms, run }
@@ -285,8 +306,8 @@ export class World {
 
   // --- the browser -------------------------------------------------------------
 
-  start(release: number): Worker {
-    const { caches, locks, fetch, setTimeout, clearTimeout, date } = this.scope()
+  start(release: number, places?: Places): Worker {
+    const { caches, locks, fetch, setTimeout, clearTimeout, date } = this.scope(places)
     const listeners: Record<string, (event: any) => void> = {}
     const self = {
       registration: { scope: root },
@@ -349,9 +370,12 @@ export class World {
         .filter((name) => name.startsWith(prefix) && name !== cacheOf(release) && this.counts(name))
         .map((name) => [name, this.text(name)])
       const closings = this.closing.size ? -1 : this.closings
-      const worker = this.start(release)
+      const places: Places = { free: 3, waiting: [] }
+      const worker = this.start(release, places)
       try {
         await worker.send('install').done
+        // The limit ends with the installation.
+        places.free = Infinity
       } catch {
         if (closings === this.closings)
           for (const [name, text] of older)
