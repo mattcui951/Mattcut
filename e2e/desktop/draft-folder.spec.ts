@@ -616,4 +616,12 @@ test('[DRAFT-20] a linked file that is moved away while MattCut is open is named
   await expect.poll(() => names(folder)).toEqual(['Back'])
   await expect(word(s)).toHaveText('Connected')
   await expect(status(s)).toHaveText('Draft saved to folder.')
+
+  // Without folder saves no copy can tell that the file is back, so it does not count as missing.
+  renameSync(file, moved)
+  await rename(s, 'Stopped')
+  await expect(status(s)).toHaveText(failure('Stopped'))
+  await expect(missing()).toHaveText('1 missing')
+  await s.click('Stop folder saves')
+  await expect(missing()).toHaveCount(0)
 })

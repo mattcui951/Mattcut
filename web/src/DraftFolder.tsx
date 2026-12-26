@@ -117,7 +117,8 @@ export function useDraftFolder(
     }
   }, [supported])
 
-  useLayoutEffect(() => setUnreadable(none), [p.id])
+  // Without the folder no copy would tell that the files are back.
+  useLayoutEffect(() => setUnreadable(none), [p.id, connected])
 
   // Before the browser paints, so that the word is never one from before the project was queued.
   useLayoutEffect(() => {
