@@ -45,7 +45,11 @@ export async function made<T>(store: () => Promise<T>): Promise<T> {
 }
 export const notMade = (reason: string) => new CommandError(5, 'The project was not made. ' + reason)
 /** Carries out a command on the open project. */
-export function runIn(session: Session, { command, values, files, ifRevision }: Line, port?: Port, input = '', rest?: () => Promise<void>): Promise<Result> {
+export async function runIn(session: Session, { command, values, files, ifRevision }: Line, port?: Port, input = '', rest?: () => Promise<void>): Promise<Result> {
+  if (command === 'project restore') {
+    const made = await session.restore(values.version, 'command', { rest, expected: ifRevision, signal: port?.signal })
+    return { command, changed: true, ids: [], notes: [`The state before this is kept as version ${made}.`], problems: [], removed: 0, project: session.project, revision: session.revision }
+  }
   const typed = files.filter((name) => values[name] === '-'), given = typed.length ? { ...values, ...Object.fromEntries(typed.map((name) => [name, inputFile(input)])) } : values
   return session.run(command, given, 'command', undefined, { rest, expected: ifRevision, read: port?.read, signal: port?.signal })
 }

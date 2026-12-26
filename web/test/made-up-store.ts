@@ -8,9 +8,9 @@ export function madeUpStore() {
   let now = 1e12
   /** Saves of one page. Those of one project happen one after another. */
   const saver = () => {
-    const last = new Map<string, Promise<void>>()
+    const last = new Map<string, Promise<undefined>>()
     return (project: Project, revision = 0) => {
-      const job = (last.get(project.id) ?? Promise.resolve()).catch(() => {}).then(async () => {
+      const job = (last.get(project.id) ?? Promise.resolve()).catch(() => {}).then(async (): Promise<undefined> => {
         await new Promise((done) => setImmediate(done))
         await store.wait()
         if (store.full) throw Error('No space.')
@@ -22,6 +22,7 @@ export function madeUpStore() {
     }
   }
   const store = {
+    versions: undefined,
     records, saver, saveProject: saver(), full: false, saves: 0,
     /** Comes before everything that is read or saved. */
     wait: async () => {},

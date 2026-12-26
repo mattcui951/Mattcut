@@ -8,7 +8,7 @@ import { answered, busy as busyInWindow, done, made, notMade, runIn, save, type 
 import { ascii, helpFor, type Line } from './cli'
 import { CommandError, reasonOf } from './command'
 import { fileOf } from '.'
-import { copyOf, findProject, isOld, projectLines, type Listed } from './library'
+import { copyOf, findProject, isOld, listedVersions, projectLines, type Listed } from './library'
 import { outputNamed } from './output'
 import type { Port } from './port'
 import { Sessions } from './sessions'
@@ -26,7 +26,13 @@ export type Step = Ask | { inWindow: string | null } | { show: string; notes: st
 
 const openInWindow = () => new CommandError(1, 'This project is open in the window. Open another one there first.')
 let own: Sessions | undefined
-const mine = () => (own ??= new Sessions(saved, (asked) => new Owner(asked, new BroadcastChannel('mattcut-projects'), navigator.locks), folderConnected))
+function mine() {
+  if (!own) {
+    own = new Sessions(saved, (asked) => new Owner(asked, new BroadcastChannel('mattcut-projects'), navigator.locks), folderConnected)
+    void saved.startVersions().catch(() => {})
+  }
+  return own
+}
 
 /** Carries out a command in the hidden page. */
 export const carryOut = (message: Message, port?: Port, sessions?: Sessions): Promise<Answer | Step> =>
@@ -94,11 +100,17 @@ async function work(line: Line, message: Message, sessions: Sessions, port?: Por
   let id: string
   if (wanted === 'current' && !deleted) {
     if (!window) throw new CommandError(3, 'No project is open in a window.', 'Use mattcut projects to find one.')
-    if (!inLibrary && !output && command !== 'project open') return { inWindow: null }
+    if (!inLibrary && !output && command !== 'project open' && command !== 'project versions') return { inWindow: null }
     if (!open.id) throw busyInWindow()
     id = open.id
   } else id = wanted === open.id && !deleted ? wanted : findProject(wanted, await store.projects(), deleted).id
 
+  if (command === 'project versions') {
+    const drafts = await store.projects(), draft = findProject(id, drafts), copy = copyOf(draft, drafts), { name, revision = 0 } = draft
+    if (copy) throw isCopyOf(copy.id)
+    checkRevision(ifRevision, revision)
+    return done({ command, project: { id, name }, revision, value: listedVersions(await store.versions?.list(id) ?? []) }, line)
+  }
   if (id === open.id) {
     if (command === 'project delete') throw openInWindow()
     if (command === 'project open') return { show: id, notes: [] }
@@ -152,13 +164,18 @@ async function work(line: Line, message: Message, sessions: Sessions, port?: Por
           await made(() => session.saved(true))
           return { show: project.id, notes }
         }
+        // Otherwise a MattCut that starts now would remove its versions, because it is not stored yet.
+        if (!reads) await sessions.lock(project.id)
         const result = await runIn(session, line, port, message.input)
         if (reads) return done(result, line)
         await sessions.adopt(session)
         kept = true
         return await answer({ ...result, notes: [...result.notes, ...notes] })
       } finally {
-        if (!kept) session.close()
+        if (!kept) {
+          session.close()
+          sessions.owner.letGo(project.id)
+        }
       }
     }
     async function change(id: string): Promise<Answer> {

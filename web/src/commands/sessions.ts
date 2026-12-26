@@ -6,7 +6,7 @@ import { busy, made } from './answering'
 import { CommandError } from './command'
 
 /** Opening and saving, as project.ts does it. */
-export type Store = Pick<typeof import('../project'), 'projects' | 'restore' | 'saveProject' | 'deleteProject' | 'undelete' | 'removeForGood' | 'duplicateProject'>
+export type Store = Pick<typeof import('../project'), 'projects' | 'restore' | 'saveProject' | 'deleteProject' | 'undelete' | 'removeForGood' | 'duplicateProject' | 'versions'>
 
 const keep = 3
 const patience = 5000
@@ -66,7 +66,7 @@ export class Sessions {
     }
   }
   make(project: Project, revision: number): Session {
-    const session = new Session(this.store.saveProject)
+    const session = new Session(this.store.saveProject, this.store.versions)
     // Nobody moves the playhead here, so it stays where the project has it.
     session.view = { cursor: () => ({ time: currentSequence(session.project).playhead, ids: [] }) }
     session.open(project, revision, false)

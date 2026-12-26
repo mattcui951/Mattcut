@@ -571,6 +571,40 @@
         ]
       },
       {
+        "name": "project versions",
+        "about": "Lists the saved versions of a project.",
+        "details": [
+          "MattCut saves a version before commands change a project: the newest 3, for up to 30 days."
+        ],
+        "usage": "mattcut project versions --project <project>",
+        "examples": [
+          "mattcut project versions --project \"Summer trip\""
+        ],
+        "changes": false,
+        "parameters": []
+      },
+      {
+        "name": "project restore",
+        "about": "Puts a saved version back.",
+        "details": [
+          "MattCut saves a version before commands change a project: the newest 3, for up to 30 days."
+        ],
+        "usage": "mattcut project restore --version <version> --project <project>",
+        "examples": [
+          "mattcut project restore --project \"Summer trip\" --version a1b2c3d4"
+        ],
+        "changes": true,
+        "parameters": [
+          {
+            "name": "version",
+            "type": "text",
+            "needed": true,
+            "min": 1,
+            "about": "The version: its id, or the first characters of the id."
+          }
+        ]
+      },
+      {
         "name": "project undelete",
         "about": "Takes the project out of Recently deleted.",
         "details": [],

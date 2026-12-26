@@ -1,4 +1,5 @@
 import type { Draft } from '../project'
+import type { Version } from '../versions'
 import { CommandError, findId, type Command } from './command'
 import { projectSave } from './output'
 import { nameLimit, settings } from './project'
@@ -17,6 +18,12 @@ export const projectLines = (projects: Listed[], deleted: boolean) => projects.l
   ? projects.map(({ id, name, updated, open, original }) =>
     [short(id), name.replace(/\s/g, ' ') || 'Untitled edit', localTime(updated), ...(open ? ['open in the window'] : []), ...(original ? ['original'] : [])].join('  ')).join('\n')
   : `There are no ${deleted ? 'deleted ' : ''}projects.`
+/** The saved versions as `project versions` answers with them. */
+export const listedVersions = (versions: Version[]) => ({ versions: versions.map(({ id, time, why, length }) => ({ id, time: new Date(time).toISOString(), why, length })) })
+const versionLines = ({ versions }: ReturnType<typeof listedVersions>) => versions.length
+  ? versions.map(({ id, time, why, length }) => [short(id), localTime(time), why === 'command' ? 'before changes by command' : 'before a restore', `${Number(length.toFixed(2))} s`].join('  ')).join('\n')
+  : 'There are no saved versions.'
+const aboutVersions = ['MattCut saves a version before commands change a project: the newest 3, for up to 30 days.']
 const preset = Object.values(settings).map((one) => ({ ...one, about: one.about + ' Without it: the setting for new projects.' }))
 
 export const libraryCommands: LibraryCommand[] = [
@@ -47,6 +54,14 @@ export const libraryCommands: LibraryCommand[] = [
     valid({ forGood, yes }) {
       if (forGood && !yes) throw new CommandError(2, 'Deleting for good cannot be undone. Add --yes to do it.')
     },
+  },
+  {
+    name: 'project versions', about: 'Lists the saved versions of a project.', details: aboutVersions, examples: ['mattcut project versions --project "Summer trip"'], changes: false, parameters: [],
+    text: versionLines,
+  },
+  {
+    name: 'project restore', about: 'Puts a saved version back.', details: aboutVersions, examples: ['mattcut project restore --project "Summer trip" --version a1b2c3d4'], changes: true,
+    parameters: [{ name: 'version', type: 'text', needed: true, min: 1, about: 'The version: its id, or the first characters of the id.' }],
   },
   { name: 'project undelete', about: 'Takes the project out of Recently deleted.', examples: ['mattcut project undelete --project "Summer trip"'], changes: true, parameters: [] },
 ]

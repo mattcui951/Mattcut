@@ -29,6 +29,8 @@ Commands
   project save       Saves the project as a file.
   project load       Makes a project from a .mattcut file, always as a new project.
   project delete     Moves the project to Recently deleted.
+  project versions   Lists the saved versions of a project.
+  project restore    Puts a saved version back.
   project undelete   Takes the project out of Recently deleted.
   frame              Saves a picture of the project at a time.
   export             Saves the project as a video or sound file.
