@@ -89,7 +89,7 @@ test('a relative folder also counts from the folder of the command', () => {
 test('reads the real folders', () => {
   const found = testFiles()
   assert.deepEqual(Object.keys(found), ['browser', 'desktop', 'timing'])
-  assert.deepEqual(found.desktop, [join(root, 'e2e/desktop/desktop.spec.ts')])
+  assert.ok(found.desktop.includes(join(root, 'e2e/desktop/desktop.spec.ts')) && found.desktop.length > 1)
   assert.ok(found.browser.includes(join(root, 'e2e/browser/blade.spec.ts')) && found.browser.length > 1)
   assert.ok(found.timing.includes(join(root, 'e2e/timing/drag.spec.ts')))
   assert.ok(Object.values(found).flat().every((file) => /\.spec\.ts$/.test(file as string)))
