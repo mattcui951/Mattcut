@@ -396,7 +396,7 @@ test.describe('Drafts folder', () => {
     })
     await s.click('Projects')
     await s.click('Choose drafts folder')
-    await expect(page.locator('.draft-folder')).toContainText('Folder save failed. Disk is full.')
+    await expect(page.locator('.draft-folder')).toContainText('Folder save failed for “Untitled edit”. Disk is full.')
     await s.click('Retry save')
     await expect(page.locator('.draft-folder')).toContainText('Draft saved to folder.')
   })

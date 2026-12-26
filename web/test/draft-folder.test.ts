@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { test, type TestContext } from 'node:test'
-import { DraftQueue, saveDraftFolder, saveProblem, writeDraft, type DraftFolder } from '../src/draft-folder'
+import { DraftQueue, missingCopies, saveDraftFolder, saveProblem, writeDraft, type DraftFolder } from '../src/draft-folder'
 import { packageProject } from '../src/portable'
 import { blank, type Project } from '../src/project'
 import { dice } from './version-orders'
@@ -11,6 +11,7 @@ const settings = new Map<string, unknown>()
 let lose = ''
 const later = (act: () => void) => void setImmediate(act)
 Object.assign(globalThis, {
+  IDBKeyRange: { bound: (from: string, to: string) => ({ from, to }) },
   indexedDB: {
     open() {
       const transaction = () => {
@@ -33,6 +34,14 @@ Object.assign(globalThis, {
             const request: { result?: unknown; onsuccess?: () => void } = {}
             later(() => {
               request.result = settings.get(key)
+              request.onsuccess?.()
+            })
+            return request
+          },
+          getAll({ from, to }: { from: string; to: string }) {
+            const request: { result?: unknown; onsuccess?: () => void } = {}
+            later(() => {
+              request.result = [...settings].filter(([key]) => key >= from && key <= to).map(([, value]) => value)
               request.onsuccess?.()
             })
             return request
@@ -394,24 +403,53 @@ test('a second window writes the same project to the same file', async () => {
   assert.equal(made.names.length, 1)
 })
 
-/** A queue with a made-up clock. `fails` names the error of the next writes of a project. */
-function queued(t: TestContext) {
-  t.mock.timers.enable({ apis: ['setTimeout'] })
+type Marks = NonNullable<ConstructorParameters<typeof DraftQueue>[4]>
+type Mark = Parameters<Marks['put']>[0]
+/** The marks in memory, which a MattCut that was started again finds. `broken` ones cannot be stored. */
+function madeUpMarks() {
+  const kept = new Map<string, Mark>(), broken = { on: false }
+  const change = async (act: () => void) => {
+    if (broken.on) throw Error('No space.')
+    act()
+  }
+  const marks: Marks = {
+    all: async () => [...kept.values()],
+    put: (mark) => change(() => kept.set(mark.id, mark)),
+    remove: (id) => change(() => kept.delete(id)),
+  }
+  return { kept, broken, marks }
+}
+
+/**
+ * A queue with a made-up clock. `fails` names the error of the next writes of a project, and `states` has the names
+ * of the projects as they are stored. With `earlier` it is a MattCut that was started again after that one.
+ */
+function queued(t: TestContext, earlier?: { store: ReturnType<typeof madeUpMarks>; states: Map<string, string> }) {
+  if (!earlier) t.mock.timers.enable({ apis: ['setTimeout'] })
   const log: string[] = []
   const fails = new Map<string, string>()
+  const store = earlier?.store ?? madeUpMarks(), states = earlier?.states ?? new Map<string, string>()
+  const during = { write: () => {} }
   const queue = new DraftQueue(
     () => log.push('saved'),
     (error) => log.push('failed ' + (error as Error).name),
     async (_folder, { id, name }) => {
       log.push(`${id} ${name}`)
+      during.write()
       if (fails.has(id)) throw new DOMException('From the browser.', fails.get(id))
       return undefined
     },
+    async (id) => (states.has(id) ? { ...blank(), id, name: states.get(id)! } : undefined),
+    store.marks,
   )
   queue.start({ id: 'folder' } as DraftFolder)
   return {
     queue,
     fails,
+    store,
+    states,
+    during,
+    missing: () => queue.missing.map(({ id, name }) => `${id} ${name}`),
     add: (id: string, name: string, now = false) => queue.add({ ...blank(), id, name }, now),
     /** What happens in this time. */
     async pass(time: number) {
@@ -509,4 +547,203 @@ test('stopping ends the waiting, and other errors are reported at once', async (
   add('a', 'One', true)
   assert.deepEqual(await pass(0), ['a One', 'failed NotFoundError'])
   assert.deepEqual(await pass(60_000), [])
+})
+
+test('names the projects whose copies are missing, with the reason of the latest failure', () => {
+  const text = (...names: string[]) => missingCopies(names.map((name, i) => ({ name, last: i, error: new DOMException('', i === names.length - 1 ? 'NotFoundError' : 'QuotaExceededError') })))
+  const reason = 'The folder is missing. Bring it back or choose another one.'
+  assert.equal(text('Harbor Walk'), `Folder save failed for “Harbor Walk”. ${reason}`)
+  assert.equal(text('Harbor Walk', 'Teton Sunrise'), `Folder save failed for “Harbor Walk” and “Teton Sunrise”. ${reason}`)
+  assert.equal(text('A', 'B', 'C'), `Folder save failed for “A”, “B” and “C”. ${reason}`)
+  assert.equal(text('A', 'B', 'C', 'D'), `Folder save failed for “A”, “B” and 2 more projects. ${reason}`)
+  assert.equal(text('A', 'B', 'C', 'D', 'E'), `Folder save failed for “A”, “B” and 3 more projects. ${reason}`)
+  assert.equal(text(''), `Folder save failed for “Untitled edit”. ${reason}`)
+  assert.equal(missingCopies([{ name: 'A', last: 2, error: { name: 'QuotaExceededError' } }, { name: 'B', last: 1, error: undefined }]), 'Folder save failed for “A” and “B”. There is not enough free space.')
+  assert.equal(missingCopies([{ name: 'A', last: 1, error: undefined }]), 'Folder save failed for “A”.')
+})
+
+test('a copy is missing until that project is saved, whatever else is saved', async (t) => {
+  const { add, fails, missing, pass, store } = queued(t)
+  fails.set('a', 'InvalidStateError')
+  add('a', 'One', true)
+  await pass(0)
+  // Not shown during the tries, but already stored.
+  assert.deepEqual([missing(), [...store.kept.keys()]], [[], ['a']])
+  await pass(2000)
+  assert.deepEqual(missing(), [])
+  await pass(10_000)
+  assert.deepEqual(missing(), ['a One'])
+  add('b', 'Other', true)
+  assert.deepEqual(await pass(0), ['b Other', 'saved'])
+  assert.deepEqual(missing(), ['a One'])
+  fails.clear()
+  add('a', 'Two', true)
+  assert.deepEqual(await pass(0), ['a Two', 'saved'])
+  assert.deepEqual([missing(), store.kept.size], [[], 0])
+})
+
+test('keeps the order of the first failures, and the name and error of the last one', async (t) => {
+  const { add, fails, missing, pass, queue, store } = queued(t)
+  fails.set('a', 'NotFoundError').set('b', 'QuotaExceededError')
+  add('a', 'One', true)
+  add('b', 'Other', true)
+  await pass(0)
+  assert.deepEqual(missing(), ['a One', 'b Other'])
+  assert.match(missingCopies(queue.missing), /for “One” and “Other”. There is not enough free space.$/)
+  fails.set('a', 'NoModificationAllowedError')
+  add('a', 'Renamed', true)
+  // It is missing already, so another reason is told at once, also while it is tried again.
+  assert.deepEqual(await pass(0), ['a Renamed', 'failed NoModificationAllowedError'])
+  assert.deepEqual(missing(), ['a Renamed', 'b Other'])
+  assert.match(missingCopies(queue.missing), /for “Renamed” and “Other”. MattCut cannot write there./)
+  assert.deepEqual([...store.kept.values()], queue.missing)
+})
+
+test('Retry save writes the open project and every one whose copy is missing, as it is stored now', async (t) => {
+  const { add, fails, missing, pass, queue, states } = queued(t)
+  fails.set('a', 'NotFoundError').set('b', 'NotFoundError').set('gone', 'NotFoundError')
+  add('a', 'One', true)
+  add('gone', 'Gone', true)
+  add('b', 'Other', true)
+  await pass(0)
+  states.set('a', 'One by command')
+  fails.clear()
+  fails.set('b', 'QuotaExceededError')
+  const open = { ...blank(), id: 'c', name: 'Open' }
+  queue.retry(open)
+  // The one that is not stored any more is not written, and nothing is missing of it.
+  assert.deepEqual(await pass(0), ['a One by command', 'saved', 'saved', 'saved', 'c Open', 'saved'])
+  assert.deepEqual(missing(), [])
+
+  add('b', 'Other', true)
+  await pass(0)
+  assert.deepEqual(missing(), ['b Other'])
+  queue.retry({ ...open, id: 'b', name: 'Other again' })
+  assert.deepEqual(await pass(0), ['b Other again', 'failed QuotaExceededError'])
+  assert.deepEqual(missing(), ['b Other again'])
+  assert.deepEqual(await pass(60_000), [])
+})
+
+test('a restart between the failure and Retry save forgets nothing, with the project not open', async (t) => {
+  const before = queued(t)
+  before.fails.set('a', 'NotFoundError').set('b', 'QuotaExceededError')
+  before.add('a', 'One', true)
+  before.add('b', 'Other', true)
+  await before.pass(0)
+  const text = missingCopies(before.queue.missing)
+  before.queue.stop()
+
+  const { add, missing, pass, queue, states, store } = queued(t, before)
+  states.set('a', 'One').set('b', 'Other')
+  await queue.load()
+  assert.deepEqual(missing(), ['a One', 'b Other'])
+  assert.equal(missingCopies(queue.missing), text)
+  // The open project is written as always, and nothing else by itself.
+  add('b', 'Other', true)
+  assert.deepEqual(await pass(60_000), ['b Other', 'saved'])
+  assert.deepEqual(missing(), ['a One'])
+  queue.retry({ ...blank(), id: 'b', name: 'Other' })
+  assert.deepEqual((await pass(0)).sort(), ['a One', 'b Other', 'saved', 'saved'])
+  assert.deepEqual([missing(), store.kept.size], [[], 0])
+})
+
+test('a restart during the tries does not lose the failure', async (t) => {
+  const before = queued(t)
+  before.fails.set('a', 'InvalidStateError')
+  before.add('a', 'One', true)
+  assert.deepEqual(await before.pass(0), ['a One'])
+  before.queue.stop()
+  const { missing, pass, queue } = queued(t, before)
+  await queue.load()
+  assert.deepEqual(missing(), ['a One'])
+  assert.deepEqual(await pass(60_000), [])
+})
+
+test('another folder gets the missing copies by itself, and stopping keeps them', async (t) => {
+  const { add, fails, missing, pass, queue, states, store } = queued(t)
+  fails.set('a', 'NotFoundError')
+  add('a', 'One', true)
+  await pass(0)
+  states.set('a', 'One')
+  queue.stop()
+  assert.deepEqual([missing(), store.kept.size], [['a One'], 1])
+  fails.clear()
+  queue.justChosen = true
+  queue.start({ id: 'other' } as DraftFolder)
+  add('b', 'Open')
+  assert.deepEqual(missing(), ['a One'])
+  assert.deepEqual(await pass(650), ['a One', 'saved', 'b Open', 'saved'])
+  assert.deepEqual([missing(), store.kept.size], [[], 0])
+})
+
+test('no copy is missing of a deleted project, also when a write of it still runs', async (t) => {
+  const { add, during, fails, missing, pass, queue, store } = queued(t)
+  fails.set('a', 'NotFoundError').set('b', 'InvalidStateError')
+  add('a', 'One', true)
+  await pass(0)
+  queue.forget('a')
+  assert.deepEqual([missing(), store.kept.size], [[], 0])
+  // One that waits for its next try is not tried again.
+  add('b', 'Other', true)
+  await pass(0)
+  queue.forget('b')
+  assert.deepEqual([await pass(60_000), store.kept.size], [[], 0])
+  during.write = () => queue.forget('a')
+  add('a', 'One', true)
+  assert.deepEqual(await pass(60_000), ['a One'])
+  assert.deepEqual([missing(), store.kept.size], [[], 0])
+  // After Restore it counts again.
+  during.write = () => {}
+  add('a', 'One', true)
+  assert.deepEqual(await pass(0), ['a One', 'failed NotFoundError'])
+  assert.deepEqual(missing(), ['a One'])
+})
+
+test('when marks cannot be stored, this session is still right', async (t) => {
+  const { add, fails, missing, pass, store } = queued(t)
+  store.broken.on = true
+  fails.set('a', 'NotFoundError')
+  add('a', 'One', true)
+  assert.deepEqual(await pass(0), ['a One', 'failed NotFoundError'])
+  assert.deepEqual(missing(), ['a One'])
+  fails.clear()
+  add('a', 'One', true)
+  await pass(0)
+  assert.deepEqual(missing(), [])
+})
+
+test('when the access to the folder ends, no missing copy is forgotten', async (t) => {
+  const { add, fails, missing, pass, queue } = queued(t)
+  const folder = { id: 'folder', directory: { queryPermission: async () => 'prompt' } } as unknown as DraftFolder
+  queue.start(folder)
+  fails.set('a', 'InvalidStateError').set('b', 'NotAllowedError')
+  add('a', 'One', true)
+  assert.deepEqual(await pass(0), ['a One'])
+  add('b', 'Other', true)
+  add('c', 'Waits', true)
+  assert.deepEqual(await pass(0), ['b Other', 'failed NotAllowedError'])
+  assert.deepEqual(missing(), ['a One', 'b Other', 'c Waits'])
+  assert.deepEqual(await pass(60_000), [])
+})
+
+test('the marks are stored beside the folder, one for each project', async (t) => {
+  settings.clear()
+  lose = ''
+  await saveDraftFolder({ id: 'folder' } as DraftFolder)
+  settings.set('folder/a/moved', 'changed')
+  const make = () => new DraftQueue(() => {}, () => {}, async () => { throw new DOMException('Full.', 'QuotaExceededError') }, async () => undefined)
+  const queue = make(), rest = () => new Promise((done) => setTimeout(done, 20))
+  queue.start({ id: 'folder' } as DraftFolder)
+  queue.add({ ...blank(), id: 'a', name: 'One' }, true)
+  queue.add({ ...blank(), id: 'b', name: 'Other' }, true)
+  await rest()
+  const next = make()
+  await next.load()
+  assert.deepEqual(next.missing, queue.missing)
+  assert.deepEqual(next.missing.map(({ id, name, error }) => [id, name, error]), [
+    ['a', 'One', { name: 'QuotaExceededError', message: 'Full.' }], ['b', 'Other', { name: 'QuotaExceededError', message: 'Full.' }],
+  ])
+  next.forget('a')
+  await rest()
+  assert.deepEqual([...settings.keys()], ['folder', 'folder/a/moved', 'failed/b'])
 })

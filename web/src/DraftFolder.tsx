@@ -1,14 +1,14 @@
 import { FolderOpen } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
-import type { Project } from './project'
+import type { Draft, Project } from './project'
 import {
   chooseDraftFolder,
   DraftQueue,
   folderPermission,
+  missingCopies,
   readDraftFolder,
   reconnectFolder,
   saveDraftFolder,
-  saveProblem,
   supportsDraftFolder,
   type DraftFolder,
   type Moved,
@@ -21,20 +21,23 @@ const movedStatus: Record<Moved, string> = {
     'MattCut cannot tell whether the file in the folder was changed elsewhere, so it kept it and now saves to a new file.',
 }
 
+const copySaved = 'Draft saved to folder.'
+const isMoved = (status: string) => Object.values(movedStatus).includes(status)
 const noCopies = 'No copies reach your drafts folder. Click the project name to see why.'
 
-/** While the panel is `shown`, it tells about trouble itself, so the notice does not. */
+/** While the panel is `shown`, it tells about trouble itself, so the notice does not. `drafts` are the projects as the dialog lists them. */
 export function useDraftFolder(
   p: Project,
   ready: boolean,
   shown: boolean,
+  drafts: Draft[],
   say: (change: (notice: string) => string) => void,
 ) {
   const [folder, setFolder] = useState<DraftFolder | null>(null)
   /** MattCut has access to the folder. */
   const [connected, setConnected] = useState(false)
-  /** The last write failed although MattCut has access. */
-  const [failed, setFailed] = useState(false)
+  /** The projects whose newest copy is missing. */
+  const [missing, setMissing] = useState<DraftQueue['missing']>([])
   /** No copies arrive since the last one that was saved. */
   const [trouble, setTrouble] = useState(false)
   /** The notice about the present trouble was shown. */
@@ -43,26 +46,24 @@ export function useDraftFolder(
   const [busy, setBusy] = useState(false)
   const [status, setStatus] = useState('')
   const supported = supportsDraftFolder()
-  const [queue] = useState(
+  const [queue] = useState<DraftQueue>(
     () =>
       new DraftQueue(
         (moved) => {
-          setFailed(false)
-          setTrouble(false)
-          setStatus((shown) =>
-            moved ? movedStatus[moved] : Object.values(movedStatus).includes(shown) ? shown : 'Draft saved to folder.',
-          )
+          showMissing(true)
+          setStatus((shown) => (moved ? movedStatus[moved] : isMoved(shown) ? shown : copySaved))
         },
-        (error, denied) => {
+        (_error, denied) => {
+          showMissing(!denied)
           if (denied) setConnected(false)
-          setFailed(!denied)
-          setTrouble(true)
-          setStatus(
-            denied ? 'Folder access expired. Reconnect to resume.' : `Folder save failed. ${saveProblem(error)}`.trim(),
-          )
+          setStatus((shown) => (denied ? 'Folder access expired. Reconnect to resume.' : isMoved(shown) ? shown : ''))
         },
       ),
   )
+  function showMissing(granted: boolean) {
+    setMissing(queue.missing)
+    setTrouble(!granted || queue.missing.length > 0)
+  }
   const previousId = useRef(p.id)
   const updates = useRef<BroadcastChannel | null>(null)
 
@@ -80,13 +81,14 @@ export function useDraftFolder(
     }
     void (async () => {
       try {
+        await queue.load().catch(() => {})
         const saved = await readDraftFolder()
         if (!saved || !mounted) return
         setFolder(saved)
         const permission = await folderPermission(saved)
         if (!mounted) return
         setConnected(permission === 'granted')
-        setTrouble(permission !== 'granted')
+        showMissing(permission === 'granted')
       } catch {
         if (mounted) setStatus('Could not load the saved folder. Choose a folder to try again.')
       } finally {
@@ -107,6 +109,12 @@ export function useDraftFolder(
     queue.add(p, previousId.current !== p.id)
     previousId.current = p.id
   }, [p, ready, connected, folder])
+
+  useEffect(() => {
+    // The open project is no deleted one, also when the list is older.
+    for (const { id, deleted } of drafts) if (deleted && id !== p.id) queue.forget(id)
+    if (connected) showMissing(true)
+  }, [drafts])
 
   useEffect(() => {
     if (shown) say((notice) => notice.replace(noCopies, '').trim())
@@ -130,8 +138,7 @@ export function useDraftFolder(
       queue.justChosen = true
       setFolder(next)
       setConnected(granted)
-      setFailed(false)
-      setTrouble(!granted)
+      showMissing(granted)
       setStatus(granted ? '' : 'Folder access was not granted.')
     } catch (error) {
       if (!(error instanceof DOMException) || error.name !== 'AbortError') {
@@ -148,7 +155,7 @@ export function useDraftFolder(
     try {
       const permission = await reconnectFolder(folder)
       setConnected(permission === 'granted')
-      setTrouble(permission !== 'granted')
+      showMissing(permission === 'granted')
       setStatus(permission === 'granted' ? '' : 'Folder access was not granted.')
     } catch {
       setStatus('Could not reconnect. Choose the drafts folder again.')
@@ -174,6 +181,9 @@ export function useDraftFolder(
     }
   }
 
+  const failed = connected && missing.length > 0
+  const named = missing.map((one) => ({ ...one, name: one.id === p.id ? p.name : (drafts.find(({ id }) => id === one.id)?.name ?? one.name) }))
+  const text = failed ? [missingCopies(named), status !== copySaved && status].filter(Boolean).join(' ') : status
   const panel = (
     <section className="draft-folder" aria-label="Drafts folder">
       <h3>Drafts folder</h3>
@@ -211,16 +221,16 @@ export function useDraftFolder(
               Stop folder saves
             </button>
           )}
-          {connected && failed && (
-            <button type="button" disabled={busy} onClick={() => queue.add(p, true)}>
+          {failed && (
+            <button type="button" disabled={busy} onClick={() => queue.retry(p)}>
               Retry save
             </button>
           )}
         </div>
       )}
-      {status && (
+      {text && (
         <p className="draft-folder-status" role="status">
-          {status}
+          {text}
         </p>
       )}
     </section>

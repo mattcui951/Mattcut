@@ -141,8 +141,8 @@ export default function App() {
   const [busy, wait] = useState('Opening your studio…'),
     [msg, say] = useState('')
   const [modal, open] = useState<'export' | 'files' | 'help' | 'settings' | ''>('')
-  const draftFolder = useDraftFolder(p, ready, modal === 'files', say)
   const [recent, list] = useState<Awaited<ReturnType<typeof projects>>>([])
+  const draftFolder = useDraftFolder(p, ready, modal === 'files', recent, say)
   const [drag, dragging] = useState(false),
     [mobile, tab] = useState('preview')
   const abort = useRef<AbortController | null>(null)

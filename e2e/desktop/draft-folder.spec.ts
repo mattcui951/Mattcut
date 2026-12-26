@@ -1,8 +1,8 @@
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { appendFileSync, copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { appendFileSync, chmodSync, copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { results } from '../paths'
 import { expect, fixture, probe } from '../studio'
 import { test as base, type DesktopStudio } from './app'
@@ -119,7 +119,7 @@ test('[DRAFT-07] a missing folder is reported once, and saving goes on when it i
   const asked = () => s.page.evaluate(() => (window as unknown as { asked: number }).asked)
   rmSync(folder, { recursive: true })
   await rename(s, 'Missing')
-  await expect(status(s)).toHaveText('Folder save failed. The folder is missing. Bring it back or choose another one.')
+  await expect(status(s)).toHaveText('Folder save failed for “Missing”. The folder is missing. Bring it back or choose another one.')
   await notSaving(s)
   await closeProjects(s)
   await expect(s.notice).toHaveText(noCopies)
@@ -150,7 +150,7 @@ test('[DRAFT-08] a folder that may not be written to is reported', async ({ app:
   execFileSync('icacls', [folder, '/deny', '*S-1-1-0:(OI)(CI)(WD,AD)'])
   try {
     await choose(s, folder)
-    await expect(status(s)).toHaveText('Folder save failed. MattCut cannot write there. The folder may be read-only, or another program may be using the file.', { timeout: 5000 })
+    await expect(status(s)).toHaveText('Folder save failed for “Untitled edit”. MattCut cannot write there. The folder may be read-only, or another program may be using the file.', { timeout: 5000 })
     await notSaving(s)
     await closeProjects(s)
     await expect(s.notice).toHaveText(noCopies)
@@ -194,7 +194,7 @@ test('[DRAFT-10] a full disk is reported, and the last copy stays', async ({ app
     }
   })
   await rename(s, 'Too large')
-  await expect(status(s)).toHaveText('Folder save failed. There is not enough free space.')
+  await expect(status(s)).toHaveText('Folder save failed for “Too large”. There is not enough free space.')
   await notSaving(s)
   await closeProjects(s)
   await expect(s.notice).toHaveText(noCopies)
@@ -364,7 +364,7 @@ test('[DRAFT-14] a file that stays in use is reported after three tries', async 
   await expect(word(s)).toHaveText('Connected')
   await expect(status(s)).toHaveText('Draft saved to folder.')
   await notSaving(s, 15_000)
-  await expect(status(s)).toHaveText('Folder save failed. MattCut cannot write there. The folder may be read-only, or another program may be using the file.')
+  await expect(status(s)).toHaveText('Folder save failed for “In use”. MattCut cannot write there. The folder may be read-only, or another program may be using the file.')
   expect(await closed(s)).toBe(3)
   expect(names(folder)).toEqual(['Untitled edit'])
 })
@@ -480,4 +480,63 @@ test('[DRAFT-17] a change by command to another project reaches the folder when 
     await t.end()
     await expect(() => rmSync(s.profile, { recursive: true, force: true })).toPass({ timeout: 20_000 })
   }
+})
+
+/** Two projects, and MattCut was started again: the file of the first one is read-only and has no new copy, and the second one has its copy. Returns the file. */
+async function oneMissing(launch: (profile?: string) => Promise<DesktopStudio>, folder: string) {
+  let s = await launch()
+  const failure = 'Folder save failed for “Harbor Walk”. MattCut cannot write there. The folder may be read-only, or another program may be using the file.'
+  await start(s)
+  await choose(s, folder)
+  await expect(status(s)).toHaveText('Draft saved to folder.')
+  const file = join(folder, Object.keys(copies(folder))[0])
+  chmodSync(file, 0o444)
+  await rename(s, 'Harbor Walk')
+  await notSaving(s, 20_000)
+  await expect(status(s)).toHaveText(failure)
+  await s.click('New project')
+  await expect(s.shots).toHaveCount(0)
+  await s.click('Projects')
+  await rename(s, 'Teton Sunrise')
+  await expect.poll(() => names(folder)).toEqual(['Teton Sunrise', 'Untitled edit'])
+  await expect(status(s)).toHaveText(failure)
+  await notSaving(s)
+  await closeProjects(s)
+  await s.saved()
+
+  await s.app.close()
+  s = await launch(s.profile)
+  await expect(s.notice).toHaveText(noCopies)
+  await s.click('Projects')
+  await notSaving(s)
+  await expect(status(s)).toHaveText(failure)
+  expect(names(folder)).toEqual(['Teton Sunrise', 'Untitled edit'])
+  return { s, file }
+}
+
+test('[DRAFT-18] a missing copy of a project that is not open is remembered, and Retry save writes it', async ({ launch, folder }) => {
+  test.skip(process.platform !== 'win32', 'Elsewhere a read-only file can be replaced.')
+  test.setTimeout(120_000)
+  const { s, file } = await oneMissing(launch, folder), before = await s.draft('Harbor Walk')
+  chmodSync(file, 0o666)
+  await s.click('Retry save')
+  await expect(word(s)).toHaveText('Connected')
+  await expect(status(s)).toHaveText('Draft saved to folder.')
+  expect(names(folder)).toEqual(['Harbor Walk', 'Teton Sunrise'])
+  expect(copies(folder)[basename(file)]).toBe('Harbor Walk')
+  const after = await s.draft('Harbor Walk')
+  expect([after.updated, after.revision]).toEqual([before.updated, before.revision])
+})
+
+test('[DRAFT-19] no copy is missing any more when the project is deleted', async ({ launch, folder }) => {
+  test.skip(process.platform !== 'win32', 'Elsewhere a read-only file can be replaced.')
+  test.setTimeout(120_000)
+  const { s, file } = await oneMissing(launch, folder)
+  await s.click('Delete Harbor Walk')
+  await expect(word(s)).toHaveText('Connected')
+  await expect(status(s)).toHaveText('Draft saved to folder.')
+  await closeProjects(s)
+  await expect(s.notice).toHaveCount(0)
+  expect(names(folder)).toEqual(['Teton Sunrise', 'Untitled edit'])
+  chmodSync(file, 0o666)
 })

@@ -1,5 +1,5 @@
 import { headLimit, packageProject } from './portable'
-import type { Project } from './project'
+import { storedProject, type Project } from './project'
 
 const writable = { mode: 'readwrite' } as const
 type Directory = FileSystemDirectoryHandle & {
@@ -16,8 +16,8 @@ export const reconnectFolder = (folder: DraftFolder) => folder.directory.request
 
 /** Why a copy could not be written, for a folder that MattCut has access to. */
 export function saveProblem(error: unknown) {
-  if (!(error instanceof Error)) return ''
-  switch (error.name) {
+  const { name, message = '' } = (error ?? {}) as Partial<Error>
+  switch (name) {
     case 'NotFoundError':
       return 'The folder is missing. Bring it back or choose another one.'
     case 'InvalidStateError':
@@ -27,8 +27,16 @@ export function saveProblem(error: unknown) {
     case 'QuotaExceededError':
       return 'There is not enough free space.'
     default:
-      return error.message
+      return message
   }
+}
+
+/** Names the projects whose copies are missing, with the reason of the latest failure. */
+export function missingCopies(projects: { name: string; error: unknown; last: number }[]) {
+  const names = projects.map(({ name }) => `“${name || 'Untitled edit'}”`)
+  if (names.length > 3) names.splice(2, Infinity, `${names.length - 2} more projects`)
+  const end = names.pop(), latest = projects.reduce((a, b) => (b.last > a.last ? b : a))
+  return `Folder save failed for ${names.length ? names.join(', ') + ' and ' : ''}${end}. ${saveProblem(latest.error)}`.trim()
 }
 
 let opening: Promise<IDBDatabase> | undefined
@@ -43,14 +51,15 @@ function database() {
   return opening
 }
 
-async function setting<T>(key: string): Promise<T | undefined> {
+async function request<T>(ask: (settings: IDBObjectStore) => IDBRequest<T>): Promise<T> {
   const db = await database()
   return new Promise((resolve, reject) => {
-    const request = db.transaction('settings').objectStore('settings').get(key)
+    const request = ask(db.transaction('settings').objectStore('settings'))
     request.onsuccess = () => resolve(request.result)
     request.onerror = () => reject(request.error)
   })
 }
+const setting = <T>(key: string) => request<T | undefined>((settings) => settings.get(key))
 
 /** Stores all these values, or none of them. */
 async function store(values: Record<string, unknown>) {
@@ -197,15 +206,43 @@ export async function writeDraft(folder: DraftFolder, project: Project, signal: 
   })
 }
 
+/** A project whose newest copy is not in the folder. Stored, so that a restart does not hide it. */
+type Mark = {
+  id: string
+  name: string
+  error: { name: string; message: string }
+  /** When a copy failed for the first and for the last time. */
+  first: number
+  last: number
+}
+const markKey = (id: string) => 'failed/' + id
+const storedMarks = {
+  all: () => request<Mark[]>((settings) => settings.getAll(IDBKeyRange.bound(markKey(''), markKey('\uffff')))),
+  put: (mark: Mark) => store({ [markKey(mark.id)]: mark }),
+  remove: (id: string) => store({ [markKey(id)]: null }),
+}
+
 /** What a write fails with while another program uses the file. */
 const inUse = ['InvalidStateError', 'NoModificationAllowedError']
 const pauses = [2000, 10_000]
 
+type Failure = {
+  mark: Mark
+  /** How often it was tried again since its last copy, and the timer of its next try. */
+  count: number
+  timer?: ReturnType<typeof setTimeout>
+  /** Not while it is still tried again for the first time. */
+  shown: boolean
+}
+
 /** Writes the newest state of each project to the folder, one after the other. */
 export class DraftQueue {
-  private queue = new Map<string, Project>()
-  /** For each project, how often it was tried again since its last copy, and the timer of its next try. */
-  private tries = new Map<string, { count: number; timer?: ReturnType<typeof setTimeout> }>()
+  /** Without a state the project is written as it is stored. */
+  private queue = new Map<string, Project | undefined>()
+  private failures = new Map<string, Failure>()
+  /** Deleted projects. A write that still runs for one marks nothing. */
+  private deleted = new Set<string>()
+  private lastFailure = 0
   private timer?: ReturnType<typeof setTimeout>
   private active: { folder: DraftFolder; controller: AbortController } | null = null
   private writing = false
@@ -216,18 +253,39 @@ export class DraftQueue {
     private saved: (moved?: Moved) => void,
     private failed: (error: unknown, denied: boolean) => void,
     private write = writeDraft,
+    private stored = storedProject,
+    private marks = storedMarks,
   ) {}
+
+  /** The projects whose newest copy is missing, in the order in which they failed. */
+  get missing() {
+    return [...this.failures.values()].filter(({ shown }) => shown).map(({ mark }) => mark)
+  }
+
+  /** Takes over what failed before MattCut was started. */
+  async load() {
+    const marks = await this.marks.all()
+    for (const mark of marks.sort((a, b) => a.first - b.first)) {
+      this.failures.set(mark.id, { mark, count: 0, shown: true })
+      this.lastFailure = Math.max(this.lastFailure, mark.last)
+    }
+  }
 
   start(folder: DraftFolder) {
     if (this.active?.folder === folder) return
     this.stop()
     this.active = { folder, controller: new AbortController() }
+    if (this.justChosen) this.queueMissing()
   }
 
+  /** Ends all writing. What failed is still known. */
   stop() {
     clearTimeout(this.timer)
-    this.tries.forEach(({ timer }) => clearTimeout(timer))
-    this.tries.clear()
+    this.failures.forEach((failure) => {
+      clearTimeout(failure.timer)
+      failure.count = 0
+      failure.shown = true
+    })
     this.active?.controller.abort()
     this.active = null
     this.queue.clear()
@@ -235,21 +293,64 @@ export class DraftQueue {
 
   add(project: Project, now: boolean) {
     clearTimeout(this.timer)
-    clearTimeout(this.tries.get(project.id)?.timer)
+    clearTimeout(this.failures.get(project.id)?.timer)
+    this.deleted.delete(project.id)
     this.queue.set(project.id, project)
     if (now) void this.flush()
     else this.timer = setTimeout(() => void this.flush(), 650)
   }
 
-  /** Plans the next try, unless the error is another one or all tries are used up. */
-  private tryAgain(project: Project, error: unknown) {
-    const { id } = project
-    const count = this.tries.get(id)?.count ?? 0
-    if (!(error instanceof DOMException) || !inUse.includes(error.name) || count >= pauses.length) return false
+  /** Writes the open project and every one whose copy is missing. */
+  retry(open: Project) {
+    this.queueMissing()
+    this.add(open, true)
+  }
+
+  private queueMissing() {
+    this.failures.forEach(({ timer }, id) => {
+      clearTimeout(timer)
+      if (!this.queue.has(id)) this.queue.set(id, undefined)
+    })
+  }
+
+  /** For a deleted project no copy is missing. */
+  forget(id: string) {
+    this.deleted.add(id)
+    this.settle(id)
+  }
+
+  private settle(id: string) {
+    const failure = this.failures.get(id)
+    if (!failure) return
+    clearTimeout(failure.timer)
+    this.failures.delete(id)
+    void this.marks.remove(id).catch(() => {})
+  }
+
+  /** Marks a failed copy and plans the next try, unless the error is another one or all tries are used up. */
+  private fail(id: string, project: Project | undefined, error: unknown, name = project?.name) {
+    if (this.deleted.has(id)) return false
+    const before = this.failures.get(id), count = before?.count ?? 0
+    const again = error instanceof DOMException && inUse.includes(error.name) && count < pauses.length
+    // Also in order within the same millisecond.
+    const last = (this.lastFailure = Math.max(Date.now(), this.lastFailure + 1))
+    const mark: Mark = {
+      id,
+      name: name ?? before?.mark.name ?? '',
+      error: error instanceof Error ? { name: error.name, message: error.message } : { name: '', message: '' },
+      first: before?.mark.first ?? last,
+      last,
+    }
+    const failure: Failure = { mark, count: count + Number(again), shown: !again || this.justChosen || !!before?.shown }
     // A newer state that came in meanwhile is the next try.
-    const timer = this.queue.has(id) ? undefined : setTimeout(() => this.add(project, true), pauses[count])
-    this.tries.set(id, { count: count + 1, timer })
-    return true
+    if (again && !this.queue.has(id))
+      failure.timer = setTimeout(() => {
+        this.queue.set(id, project)
+        void this.flush()
+      }, pauses[count])
+    this.failures.set(id, failure)
+    void this.marks.put(mark).catch(() => {})
+    return failure.shown
   }
 
   private async flush() {
@@ -258,21 +359,30 @@ export class DraftQueue {
     try {
       while (this.active && this.queue.size) {
         const target = this.active
-        const [id, project] = this.queue.entries().next().value!
+        const [id, queued] = this.queue.entries().next().value!
         this.queue.delete(id)
+        let project = queued
         try {
-          const moved = await this.write(target.folder, project, target.controller.signal)
+          project ??= await this.stored(id)
           if (this.active !== target) continue
-          this.tries.delete(id)
-          this.justChosen = false
+          const moved = project && (await this.write(target.folder, project, target.controller.signal))
+          if (this.active !== target) continue
+          this.settle(id)
+          if (project) this.justChosen = false
           this.saved(moved)
         } catch (error) {
           const denied =
             error instanceof DOMException &&
             error.name === 'NotAllowedError' &&
             (await folderPermission(target.folder).catch(() => 'denied')) !== 'granted'
-          if (this.active !== target || (this.tryAgain(project, error) && !this.justChosen)) continue
-          if (denied) this.stop()
+          if (this.active !== target) continue
+          const shown = this.fail(id, queued, error, project?.name)
+          if (!shown && !denied) continue
+          if (denied) {
+            // The others that wait get no copy either.
+            this.queue.forEach((one, other) => this.fail(other, one, error))
+            this.stop()
+          }
           this.failed(error, denied)
         }
       }
