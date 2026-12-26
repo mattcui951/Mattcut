@@ -50,9 +50,9 @@ Serve the contents of `web/dist` at `/mattcut/` over HTTPS or localhost. Use the
 
 ## Edit from the command line
 
-People and AI agents can edit with commands, on projects that MattCut has saved on this computer. MattCut may be open or closed. Without a window it runs hidden, and ends by itself 10 minutes after the last command or at once with `quit`.
+People and AI agents can edit projects with commands. No window needs to be open. Without one MattCut runs hidden, and ends by itself 10 minutes after the last command or at once with `quit`.
 
-For now the command runs from the project folder. The installers do not set it up yet. The macOS part has not been tried on a Mac yet. After `npm --prefix web ci` run
+For now the command runs from the project folder, where it has projects of its own and does not see those of the installed app. The installers do not set it up yet. The macOS part has not been tried on a Mac yet. After `npm --prefix web ci` run
 
 ```sh
 npm --prefix desktop ci
