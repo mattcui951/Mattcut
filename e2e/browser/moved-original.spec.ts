@@ -80,7 +80,6 @@ test('[ORIG-06] undo of a deleted clip brings back its picture after the origina
     await s.page.keyboard.press('Delete')
     await s.page.getByTitle('Remove holiday.mp4').click()
   }, 0)
-  s.allow(/ERR_FILE_NOT_FOUND/)
   changes.renamed(original)
   await s.page.getByTitle('Undo (Ctrl+Z)').click()
   await s.page.getByTitle('Undo (Ctrl+Z)').click()
@@ -92,20 +91,28 @@ test('[ORIG-06] undo of a deleted clip brings back its picture after the origina
 })
 
 test('[ORIG-07] the preview comes back by itself when it cannot load the original', async ({ studio: s, original }) => {
-  await s.start('quad.png')
+  await s.start()
   await s.page.getByLabel('Import footage and music').setInputFiles(original)
   await s.idle()
+  await s.import('quad.png')
   await expect(s.shots).toHaveCount(2)
-  const [, { start }] = (await s.draft()).segments
-  await s.seek(start + 1)
-  const wanted = await s.picture()
-  // Under the picture the video is closed, and nothing is edited or saved from here on.
-  await s.seek(1)
   await s.saved()
-  s.allow(/ERR_FILE_NOT_FOUND/)
+  await s.seek(1.5)
+  const wanted = await s.picture()
+  // At the picture behind it the video is closed. The browser keeps what it has read until memory gets short.
+  await s.seek(6)
+  expect(await s.picture()).not.toBe(wanted)
+  const { revision } = await s.draft()
   changes.renamed(original)
-  await s.seek(start + 1)
+  const tools = await s.page.context().newCDPSession(s.page)
+  await tools.send('Memory.simulatePressureNotification', { level: 'critical' })
+  const failed = s.page.waitForEvent('console', (message) => message.text().includes('ERR_FILE_NOT_FOUND'))
+  s.allow(/ERR_FILE_NOT_FOUND/)
+  await s.seek(1.5)
+  await failed
   await expect.poll(() => s.picture()).toBe(wanted)
+  // Nothing was edited, so no save has brought it back.
+  expect((await s.draft()).revision).toBe(revision)
 })
 
 for (const [name, open] of [
@@ -156,7 +163,6 @@ test('[ORIG-09] an original that goes before it was stored is named until it is 
   await expect(s.page.locator('.saved')).toHaveText('Not saved')
   await expect(s.notice.filter({ hasText: 'MattCut keeps trying' }).getByRole('button')).toHaveText(['Try again', 'Save as file'])
   await mend(s)
-  s.allow(/ERR_FILE_NOT_FOUND/)
   const away = original.replace('holiday', 'renamed')
   renameSync(original, away)
   await oneEdit(s)

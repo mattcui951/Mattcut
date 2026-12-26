@@ -26,8 +26,6 @@ export async function importAndMove(s: Studio, file: string, change: (file: stri
   await s.saved()
   const readable = () => s.page.evaluate(() => (window as unknown as { imported: File }).imported.slice(0, 1).arrayBuffer().then(() => true, () => false))
   expect(await readable()).toBe(true)
-  // The preview still asks for the original. These tests are about what is saved.
-  s.allow(/ERR_FILE_NOT_FOUND/)
   change(file)
   // The page has the file on the disk, and no copy of it.
   expect(await readable()).toBe(false)
@@ -48,7 +46,6 @@ export async function openAndMove(s: Studio, video: string, change: (file: strin
   await s.saved()
   const readable = () => s.page.evaluate(() => (window as unknown as { part: File }).part.slice(0, 1).arrayBuffer().then(() => true, () => false))
   expect(await readable()).toBe(true)
-  s.allow(/ERR_FILE_NOT_FOUND/)
   change(file)
   expect(await readable()).toBe(false)
 }
