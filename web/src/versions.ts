@@ -19,8 +19,8 @@ type VersionRecord = {
   duration: number
   record: { packed: ArrayBuffer } | Files<Ref>
 }
-/** Says which projects have lost a file that their versions still need. `stamp` changes when a project is about to lose it, and begins with that project and the time and revision of its record. */
-type Note = { key: string; projects: string[]; contentId: string; stamp: string }
+/** Says which projects have lost a file that their versions still need. `stamps` has one for each project, by its id. It changes when that project is about to lose the file, and begins with the project and the time and revision of its record. */
+type Note = { key: string; projects: string[]; contentId: string; stamps: Record<string, string> }
 /** The note together with the contents, which have a store of their own because every put would write them again. */
 type Kept = Note & { content: Blob }
 export type Version = Pick<VersionRecord, 'id' | 'time' | 'why'> & { length: number }
@@ -101,8 +101,21 @@ async function transact<T>(mode: IDBTransactionMode, work: (stores: Stores) => P
 }
 const versionsIn = async ({ versions }: Stores, project: string) =>
   ((await ask(versions.index('project').getAll(project))) as VersionRecord[]).sort((a, b) => b.time - a.time)
+/** An older note has one stamp for all projects. It belongs to the one whose id it begins with, and the others have none. */
+function current(note: Note | (Omit<Note, 'stamps'> & { stamp: string })): Note {
+  if (!('stamp' in note)) return note
+  const { stamp, ...more } = note, owner = note.projects.find((id) => stamp.startsWith(id + ' '))
+  return { ...more, stamps: owner ? { [owner]: stamp } : {} }
+}
+async function noteOf(kept: IDBObjectStore, key: string) {
+  const note = await ask(kept.get(key))
+  return note && current(note)
+}
+const notesIn = async (kept: IDBObjectStore) => (await ask(kept.getAll())).map(current)
+/** What a project knows of a kept file. While it stays the same, a plan for the project holds. */
+const claimOf = (note: Note | undefined, project: string) => note && [note.contentId, note.projects.includes(project), note.stamps[project]].join()
 async function read({ kept, files }: Stores, key: string): Promise<Kept | undefined> {
-  const note = (await ask(kept.get(key))) as Note | undefined, file = (await ask(files.get(key))) as Pick<Kept, 'content'> | undefined
+  const note = await noteOf(kept, key), file = (await ask(files.get(key))) as Pick<Kept, 'content'> | undefined
   return note && file && { ...note, content: file.content }
 }
 const keptIn = (kept: Map<string, Kept>, project: string, key: string) => {
@@ -112,11 +125,11 @@ const keptIn = (kept: Map<string, Kept>, project: string, key: string) => {
 /** Lets go of the files that no version of a project needs any more. */
 async function prune(stores: Stores, project: string, versions: VersionRecord[]) {
   const needed = keysOf(versions)
-  for (const one of (await ask(stores.kept.getAll())) as Note[]) if (one.projects.includes(project) && !needed.has(one.key)) release(stores, one, project)
+  for (const one of await notesIn(stores.kept)) if (one.projects.includes(project) && !needed.has(one.key)) release(stores, one, project)
 }
 function release({ kept, files }: Stores, one: Note, project: string) {
-  const projects = one.projects.filter((id) => id !== project)
-  if (projects.length) return void kept.put({ ...one, projects })
+  const projects = one.projects.filter((id) => id !== project), { [project]: _, ...stamps } = one.stamps
+  if (projects.length) return void kept.put({ ...one, projects, stamps })
   kept.delete(one.key)
   files.delete(one.key)
 }
@@ -143,7 +156,7 @@ type Change = {
   unread: Map<string, unknown>
   /** How the stamps begin: with the record that the project has now. */
   leaving: string
-  /** What was found under the keys above. */
+  /** What the project knew of the files under the keys above. */
   seen: Map<string, string | undefined>
 }
 export type Request = {
@@ -307,24 +320,24 @@ export class Versions {
         const at = number ? numbered(base, number) : one.key
         if (at !== one.key && refs.has(at)) continue
         const { kept: found } = await this.look(id, [at]), other = found.get(at)
-        change.seen.set(at, other?.stamp)
+        change.seen.set(at, claimOf(other, id))
         if (other && !(await isSame(one.content, other.content))) continue
         one.at = at
         refs.add(at)
         break
       }
     }
-    for (const key of change.rely) change.seen.set(key, kept.get(key)!.stamp)
+    for (const key of change.rely) change.seen.set(key, claimOf(kept.get(key), id))
     return change
   }
   /** Says no when something else was stored meanwhile. */
   private apply(id: string, { made, keep, rely, seen, leaving }: Change) {
-    const stamp = () => leaving + uid()
+    const stamped = (one?: Note) => ({ ...one?.stamps, [id]: leaving + uid() })
     return pace.save(keep.reduce((sum, { content }) => sum + content.size, 0), () => transact('readwrite', async (stores) => {
       const found = new Map<string, Note>()
-      for (const [key, stamp] of seen) {
+      for (const [key, claim] of seen) {
         const one = await read(stores, key)
-        if (one?.stamp !== stamp) return false
+        if (claimOf(one, id) !== claim) return false
         if (!one) continue
         const { content: _, ...note } = one
         found.set(key, note)
@@ -337,9 +350,9 @@ export class Versions {
       for (const { at, content } of keep) {
         const one = found.get(at)
         if (!one) stores.files.put({ key: at, content })
-        stores.kept.put({ key: at, projects: [...new Set([...(one?.projects ?? []), id])], contentId: one?.contentId ?? uid(), stamp: stamp() } satisfies Note)
+        stores.kept.put({ key: at, projects: [...new Set([...(one?.projects ?? []), id])], contentId: one?.contentId ?? uid(), stamps: stamped(one) } satisfies Note)
       }
-      for (const key of rely) stores.kept.put({ ...found.get(key), stamp: stamp() })
+      for (const key of rely) stores.kept.put({ ...found.get(key), stamps: stamped(found.get(key)) })
       return true
     }))
   }
@@ -432,7 +445,7 @@ export class Versions {
         // The kept files took the space that the project needs. Until it is saved it still has them.
         await transact('readwrite', async (stores) => {
           for (const key of kept) {
-            const one = (await ask(stores.kept.get(key))) as Note | undefined
+            const one = await noteOf(stores.kept, key)
             if (one) release(stores, one, id)
           }
         })
@@ -484,9 +497,9 @@ export class Versions {
       const [first, ...others] = await this.different(stored)
       if (others.length || !(await isSame(first, one.content, { signal, again: true })) || signal.aborted) continue
       await transact('readwrite', async (stores) => {
-        const found = (await ask(stores.kept.get(key))) as Note | undefined
-        // A save without the file changes the stamp before it begins.
-        if (found?.stamp === one.stamp && !found.stamp.startsWith(going) && found.projects.includes(id)) release(stores, found, id)
+        const found = await noteOf(stores.kept, key), stamp = found?.stamps[id]
+        // A save without the file changes the stamp before it begins. Without a stamp nobody knows whether one has begun.
+        if (found && stamp && !stamp.startsWith(going) && claimOf(found, id) === claimOf(one, id)) release(stores, found, id)
       })
     }
   }
@@ -538,7 +551,7 @@ export class Versions {
   /** Comes when MattCut starts. `alone` does something with a project, unless a page has it open. */
   async start(alone: (id: string, work: () => Promise<void>) => Promise<unknown>) {
     const ids = await transact('readonly', async ({ versions, kept }) => {
-      const all = (await ask(versions.getAll())) as VersionRecord[], notes = (await ask(kept.getAll())) as Note[]
+      const all = (await ask(versions.getAll())) as VersionRecord[], notes = await notesIn(kept)
       return new Set([...all.map(({ project }) => project), ...notes.flatMap(({ projects }) => projects)])
     })
     for (const id of ids) {
@@ -553,7 +566,7 @@ export class Versions {
         await alone(id, async () => {
           if (!(await this.read(id))) return this.forget(id)
           await transact('readwrite', async ({ kept }) => {
-            for (const one of (await ask(kept.getAll())) as Note[]) if (one.stamp.startsWith(id + ' ')) kept.put({ ...one, stamp: uid() })
+            for (const one of await notesIn(kept)) if (one.projects.includes(id) && (one.stamps[id] ?? id + ' ').startsWith(id + ' ')) kept.put({ ...one, stamps: { ...one.stamps, [id]: uid() } })
           })
         })
         await this.check(id)
