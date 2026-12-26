@@ -29,10 +29,14 @@ function needsEnding(out: string | undefined, ...endings: string[]) {
 }
 const missingSources = (names: string[]) =>
   new CommandError(5, `These sources are missing: ${names.join(', ')}.`, 'Open the project in MattCut and relink them in Media.')
+const details = [
+  'The file gets its name only when it is complete. Until then its name is 22 characters longer, so a path close to 260 characters can fail on Windows.',
+  'On a disk without hard links, such as exFAT, do not let another program write the same file at the same time. It could be replaced.',
+]
 const saved = ({ path }: { path: string }) => `Saved ${path}`
 
 export const projectSave: OutputCommand = {
-  name: 'project save', about: 'Saves the project as a file.', examples: ['mattcut project save --project current --out trip.mattcut'], changes: false,
+  name: 'project save', about: 'Saves the project as a file.', details, examples: ['mattcut project save --project current --out trip.mattcut'], changes: false,
   parameters: [{ name: 'out', type: 'text', needed: true, about: 'The .mattcut file to write.' }, overwrite],
   valid: ({ out }) => needsEnding(out, 'mattcut'),
   async write(project, values, path, port) {
@@ -57,8 +61,8 @@ const sizeOf = (p: Project): Resolution => p.resolution ?? 720
 const resolution: Parameter = { ...settings.resolution, default: 'that of the project' }
 
 const frame: OutputCommand = {
-  name: 'frame', about: 'Saves a picture of the project at a time.', examples: ['mattcut frame --project current --at 3.5 --out look.png'], changes: false,
-  guide: { look: 'Look at the edit with frame, which saves a picture of any moment.' },
+  name: 'frame', about: 'Saves a picture of the project at a time.', details, examples: ['mattcut frame --project current --at 3.5 --out look.png'], changes: false,
+  guide: { look: 'look at the edit with frame, which saves a picture of any moment.' },
   parameters: [
     { name: 'at', type: 'time', unit: 's', needed: true, about: 'The time of the picture on the timeline.' },
     { name: 'out', type: 'text', needed: true, about: 'The .png or .jpg file to write.' }, resolution, overwrite,
@@ -90,7 +94,8 @@ function tenths(say: (text: string) => void) {
 let cleaned = false
 
 const exportFile: OutputCommand = {
-  name: 'export', about: 'Saves the project as a video or sound file.', changes: false,
+  name: 'export', about: 'Saves the project as a video or sound file.', details, changes: false,
+  guide: { save: 'Save the finished video or sound with export.' },
   examples: [
     'mattcut export --project current --out trip.mp4', 'mattcut export --project current --out trip.mp4 --resolution 1080 --quality high',
     'mattcut export --project current --out trip.wav',

@@ -13,10 +13,11 @@ const options: Parameter[] = [
   { name: 'json', type: 'switch', about: 'Answers with one JSON object.' },
   { name: 'if-revision', type: 'number', whole: true, min: 0, max: Number.MAX_SAFE_INTEGER, about: 'Goes on only while the project still has this revision.' },
 ]
+const firstLine = 'On Windows the output begins with one empty line, which JSON readers accept.'
 /** Commands that need no project and no window. */
 const plain: Command[] = [
   { name: 'help', about: 'Shows how to work, or everything about one command.', examples: ['mattcut help', 'mattcut help move'], parameters: [{ name: 'command', type: 'text', positional: true, about: 'The command.' }], changes: false },
-  { name: 'commands', about: 'Lists all commands. With --json it has all their parameters.', examples: ['mattcut commands --json'], parameters: [], changes: false },
+  { name: 'commands', about: 'Lists all commands. With --json it has all their parameters.', details: [firstLine], examples: ['mattcut commands --json'], parameters: [], changes: false },
   { name: 'quit', about: 'Closes MattCut when it runs without a window.', examples: ['mattcut quit'], parameters: [], changes: false },
 ]
 const listed: (Command & { alone?: true })[] = [...commands, ...libraryCommands, ...outputCommands, ...plain]
@@ -132,16 +133,17 @@ function parameterLine(parameter: Parameter) {
 const list = () => columns(listed.map(({ name, about }) => [name, about]))
 
 function overview(): string {
-  const guides = (step: 'find' | 'read' | 'look') => listed.flatMap(({ guide }) => guide?.[step] ?? [])
+  const guides = (step: keyof NonNullable<Command['guide']>) => listed.flatMap(({ guide }) => guide?.[step] ?? [])
   const steps = [
-    'Name the project with --project: its id, its exact name, or current for the one open in the window.', ...guides('find'), ...guides('read'),
-    'Change it with the commands below. Each one is a step that undo takes back. Many steps go together with run.', ...guides('look'),
+    ...guides('find'), 'Name it with --project: its id, its exact name, or current for the one open in the window.', ...guides('read'), ...guides('fill'),
+    'Change it with the commands below. Each one is a step that undo takes back. Many steps go together with run.', guides('look').join(', and '), ...guides('save'),
   ]
   return [
     'MattCut edits videos from the command line.', '', 'How to work', ...steps.map((step, i) => `  ${i + 1}. ${step}`), '',
     'Commands', ...list(), '', `See ${program} help <command> for its parameters and examples.`, '',
     'For every command that works on a project', ...columns(options.map(parameterLine)), '',
     'Times are seconds, such as 12.5, or minutes and seconds, such as 1:02.5. Ids can be shortened to 4 or more characters.', '',
+    firstLine, '',
     'Exit codes', ...columns(Object.entries(codes)),
   ].join('\n')
 }

@@ -115,7 +115,7 @@ export const state: Command = {
   changes: false,
   guide: {
     read: 'Read the project with state. The ids of items, media and tracks come from there. Their first 8 characters are enough.',
-    look: 'Read state again to see the result.',
+    look: 'Read state again to see the result',
   },
   read: stateOf,
   text: stateText,

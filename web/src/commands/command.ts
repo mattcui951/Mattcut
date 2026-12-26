@@ -64,8 +64,8 @@ export type Command = {
   parameters: Parameter[]
   /** Edits the project. */
   changes: boolean
-  /** Sentences for the start of the help: how to find a project, read it, and look at the result. */
-  guide?: { find?: string; read?: string; look?: string }
+  /** Sentences for the start of the help: how to find a project, read it, bring in sources, look at the result and save it. Those of `look` become one. */
+  guide?: { find?: string; read?: string; fill?: string; look?: string; save?: string }
   /** Refuses values that do not go together. */
   valid?: (values: Values) => void
   /** Reads files. It does not see the project, which can change until they are read. */

@@ -506,7 +506,10 @@
       {
         "name": "project save",
         "about": "Saves the project as a file.",
-        "details": [],
+        "details": [
+          "The file gets its name only when it is complete. Until then its name is 22 characters longer, so a path close to 260 characters can fail on Windows.",
+          "On a disk without hard links, such as exFAT, do not let another program write the same file at the same time. It could be replaced."
+        ],
         "usage": "mattcut project save --out <out> [--overwrite] --project <project>",
         "examples": [
           "mattcut project save --project current --out trip.mattcut"
@@ -618,7 +621,10 @@
       {
         "name": "frame",
         "about": "Saves a picture of the project at a time.",
-        "details": [],
+        "details": [
+          "The file gets its name only when it is complete. Until then its name is 22 characters longer, so a path close to 260 characters can fail on Windows.",
+          "On a disk without hard links, such as exFAT, do not let another program write the same file at the same time. It could be replaced."
+        ],
         "usage": "mattcut frame --at <time> --out <out> [--resolution <480|720|1080|1440|2160>] [--overwrite] --project <project>",
         "examples": [
           "mattcut frame --project current --at 3.5 --out look.png"
@@ -662,7 +668,10 @@
       {
         "name": "export",
         "about": "Saves the project as a video or sound file.",
-        "details": [],
+        "details": [
+          "The file gets its name only when it is complete. Until then its name is 22 characters longer, so a path close to 260 characters can fail on Windows.",
+          "On a disk without hard links, such as exFAT, do not let another program write the same file at the same time. It could be replaced."
+        ],
         "usage": "mattcut export --out <out> [--resolution <480|720|1080|1440|2160>] [--quality <auto|small|high>] [--bitrate <number>] [--encoder <automatic|graphics-card|processor>] [--overwrite] --project <project>",
         "examples": [
           "mattcut export --project current --out trip.mp4",
@@ -751,7 +760,9 @@
       {
         "name": "commands",
         "about": "Lists all commands. With --json it has all their parameters.",
-        "details": [],
+        "details": [
+          "On Windows the output begins with one empty line, which JSON readers accept."
+        ],
         "usage": "mattcut commands",
         "examples": [
           "mattcut commands --json"

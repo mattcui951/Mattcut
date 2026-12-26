@@ -1,12 +1,13 @@
 MattCut edits videos from the command line.
 
 How to work
-  1. Name the project with --project: its id, its exact name, or current for the one open in the window.
-  2. Find a project with projects, or make one with project new.
+  1. Find a project with projects, or make one with project new.
+  2. Name it with --project: its id, its exact name, or current for the one open in the window.
   3. Read the project with state. The ids of items, media and tracks come from there. Their first 8 characters are enough.
-  4. Change it with the commands below. Each one is a step that undo takes back. Many steps go together with run.
-  5. Read state again to see the result.
-  6. Look at the edit with frame, which saves a picture of any moment.
+  4. Bring in sources with import, and put them on the timeline with add.
+  5. Change it with the commands below. Each one is a step that undo takes back. Many steps go together with run.
+  6. Read state again to see the result, and look at the edit with frame, which saves a picture of any moment.
+  7. Save the finished video or sound with export.
 
 Commands
   state              Shows the project with its tracks, items, media and markers.
@@ -46,6 +47,8 @@ For every command that works on a project
   --if-revision <number>  Goes on only while the project still has this revision.
 
 Times are seconds, such as 12.5, or minutes and seconds, such as 1:02.5. Ids can be shortened to 4 or more characters.
+
+On Windows the output begins with one empty line, which JSON readers accept.
 
 Exit codes
   0  done
