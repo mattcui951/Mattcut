@@ -8,7 +8,7 @@ export type Answer = { code: number; output: string; error: string; quit?: true;
 
 export const busy = () => new CommandError(4, 'MattCut is busy in the window. Try again in a moment.')
 export const done = ({ project: { id, name }, ...result }: Pick<Result, 'command' | 'project' | 'revision'> & Partial<Result>, { json }: Line): Answer =>
-  ({ code: 0, output: answer({ changed: true, ids: [], notes: [], problems: [], removed: 0, project: { id, name }, ...result }, json), error: '' })
+  ({ code: 0, output: answer({ changed: true, ids: [], notes: [], problems: [], removed: 0, moved: [], project: { id, name }, ...result }, json), error: '' })
 
 /** Reads the words and carries them out. Every error becomes an answer, so that a wrong command never ends another one. */
 export async function answered<T>(words: string[], work: (line: Line) => Promise<T> | T): Promise<T | Answer> {
@@ -48,7 +48,7 @@ export const notMade = (reason: string) => new CommandError(5, 'The project was 
 export async function runIn(session: Session, { command, values, files, ifRevision }: Line, port?: Port, input = '', rest?: () => Promise<void>): Promise<Result> {
   if (command === 'project restore') {
     const made = await session.restore(values.version, 'command', { rest, expected: ifRevision, signal: port?.signal })
-    return { command, changed: true, ids: [], notes: [`The state before this is kept as version ${made}.`], problems: [], removed: 0, project: session.project, revision: session.revision }
+    return { command, changed: true, ids: [], notes: [`The state before this is kept as version ${made}.`], problems: [], removed: 0, moved: [], project: session.project, revision: session.revision }
   }
   const typed = files.filter((name) => values[name] === '-'), given = typed.length ? { ...values, ...Object.fromEntries(typed.map((name) => [name, inputFile(input)])) } : values
   return session.run(command, given, 'command', undefined, { rest, expected: ifRevision, read: port?.read, signal: port?.signal })

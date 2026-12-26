@@ -32,7 +32,7 @@ test('notes, reasons and problems are said in the words of the command line too'
   const problem = 'song.mp4 has no video. Add it as sound in Audio.', here = 'song.mp4 has no video. Import its sound as a WAV or MP3 file.'
   const failed = JSON.parse(failure('import', new CommandError(5, problem, undefined, [problem], problem), true).text)
   assert.deepEqual([failed.message, failed.problems, failed.cause], [here, [here], here])
-  const text = (note: string) => answer({ command: 'import', project: { id: 'a', name: 'A' }, revision: 1, changed: true, ids: [], notes: [note], problems: [], removed: 0 }, false)
+  const text = (note: string) => answer({ command: 'import', project: { id: 'a', name: 'A' }, revision: 1, changed: true, ids: [], notes: [note], problems: [], removed: 0, moved: [] }, false)
   assert.equal(text('No beats found. Use M to mark beats.'), 'Done: import\nNo beats found.')
   assert.equal(text('No beats found.'), 'Done: import\nNo beats found.')
   assert.equal(text('Step 1 (import): Choose Cut to beat to sync footage.'), 'Done: import\nStep 1 (import): Beats were found in the music.')

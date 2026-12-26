@@ -1,5 +1,5 @@
 import { find, load, perform } from './commands'
-import { check, CommandError, type Reading, type Values } from './commands/command'
+import { check, CommandError, type Moved, type Reading, type Values } from './commands/command'
 import { followCompound, opened } from './compounds'
 import { timed } from './editing'
 import { blank, openVersion, recordOf, saveProject, versions, type Project } from './project'
@@ -30,6 +30,8 @@ export type Result = {
   problems: string[]
   /** Linked items that went with their shot. */
   removed: number
+  /** Linked items that moved with their shot, by start. */
+  moved: Moved[]
   /** Where the playhead and the selection were, after undo and redo. */
   cursor?: Cursor
   /** The answer of a command that only reads. */
@@ -248,7 +250,7 @@ export class Session {
   async run(name: string, values: Values = {}, origin: Origin = 'person', done?: (result: Result) => void, { rest, expected, ...reading }: { rest?: () => Promise<void>; expected?: number } & Reading = {}): Promise<Result> {
     const command = find(name), checked = check(command, values), { id: asked } = this.project, loading = load(command, checked, reading)
     const loaded = loading && (await loading)
-    const result: Result = { command: name, changed: false, ids: [], notes: [], problems: [], removed: 0, project: this.project, revision: this.revision }
+    const result: Result = { command: name, changed: false, ids: [], notes: [], problems: [], removed: 0, moved: [], project: this.project, revision: this.revision }
     await this.guarded({ origin, rest, expected, asked, signal: reading.signal }, () => {
       if (command.history) {
         const undo = command.history === 'undo', next = (undo ? this.past : this.future).at(-1)

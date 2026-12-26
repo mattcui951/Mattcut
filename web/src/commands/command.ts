@@ -52,7 +52,11 @@ export type Outcome = {
   problems?: string[]
   /** Set when the project has passed the rules already. The number of linked items that were removed. */
   removed?: number
+  /** Set together with `removed`. */
+  moved?: Moved[]
 }
+/** A linked item that went along with its shot, and its new start. */
+export type Moved = { id: string; start: number }
 /** How a command from the command line gets its files. The interface hands over the files themselves. */
 export type Reading = Partial<Pick<Port, 'read' | 'signal'>>
 export type Command = {
