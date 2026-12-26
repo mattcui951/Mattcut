@@ -54,6 +54,8 @@ export class MadeUpDisk {
   readonly databases = new Map<string, Database>()
   /** The bytes of files that it takes. */
   room = Infinity
+  /** Comes before each transaction, which begins when this is done. Those of other pages go on. */
+  between?: (page: MadeUpPage) => Promise<void> | undefined
   /** Every put and delete that was stored, as `put files <key>`. */
   readonly writes: string[] = []
   get used() {
@@ -86,6 +88,8 @@ export class MadeUpPage {
   /** Fails a transaction of this database that writes, with this error. */
   failing?: { database: string; error: DOMException }
   constructor(readonly disk: MadeUpDisk) {}
+  /** For each database the last transaction that waits for its turn. */
+  readonly turns = new Map<string, Promise<void>>()
   get dead() { return this.count >= this.killedAt }
   open(name: string, version: number) {
     const request: Event & { onupgradeneeded?: () => void } = {}
@@ -119,7 +123,10 @@ class Transaction {
   private readonly rows = new Map<string, Map<IDBValidKey, Row>>()
   private readonly done: string[] = []
   constructor(private readonly page: MadeUpPage, private readonly name: string, private readonly base: Database, private readonly names: string[], private readonly writes: boolean) {
-    base.tail = base.tail.then(() => this.run())
+    const begin = () => { base.tail = base.tail.then(() => this.run()) }
+    // The transactions of one page keep their order.
+    if (page.disk.between) page.turns.set(name, (page.turns.get(name) ?? Promise.resolve()).then(() => page.disk.between?.(page)).then(begin))
+    else begin()
   }
   private async run() {
     await tick()
