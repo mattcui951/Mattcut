@@ -241,7 +241,7 @@ test('[DSK-51] a page that has crashed closes at once', async ({ app: s }) => {
   await end
 })
 
-test('[DSK-52] the end of the Windows session waits only for a save that goes on', async ({ app: s, launch }) => {
+test('[DSK-52] the end of the Windows session waits while something is not saved', async ({ app: s, launch }) => {
   /** Never the real one: only what the window hears of it. */
   const held = () => s.app.evaluate(({ BrowserWindow }) => {
     let kept = false
@@ -254,11 +254,13 @@ test('[DSK-52] the end of the Windows session waits only for a save that goes on
   await failSaves(s.page, 'QuotaExceededError')
   await flip(s).click()
   await expect(s.page.locator('.saved')).toHaveText('Not saved')
-  await expect.poll(held).toBe(false)
-  await expect(failed(s)).toHaveCount(0)
+  expect(await held()).toBe(true)
+  await expect(failed(s)).toBeVisible()
+  await failed(s).getByRole('button', { name: 'Keep editing' }).click()
   await release(s.page)
   await s.notice.getByRole('button', { name: 'Try again' }).click()
   await s.saved()
+  await expect.poll(held).toBe(false)
   await holdSaves(s.page)
   await s.page.getByLabel('Flip vertically').click()
   await expect(s.page.locator('.saved')).toHaveText('Saving…')

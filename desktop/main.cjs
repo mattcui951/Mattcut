@@ -165,9 +165,9 @@ function createWindow(project) {
     event.preventDefault()
     void leave()
   })
-  // Windows signs out or shuts down. Only a save that waits or runs holds that back.
+  // Windows signs out or shuts down. Only changes that are not saved hold that back.
   mainWindow.on('query-session-end', (event) => {
-    if (saveState !== 'saving') return
+    if (!saveState || saveState === 'saved') return
     event.preventDefault()
     quitting = true
     void leave()
