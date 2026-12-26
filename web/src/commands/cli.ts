@@ -1,8 +1,9 @@
 import type { Result } from '../session'
 import { commands } from '.'
-import { check, codeOf, CommandError, keyFor, nearest, shown, type Command, type Parameter, type Values } from './command'
+import { check, codeOf, CommandError, keyFor, nearest, reasonOf, shown, type Command, type Parameter, type Values } from './command'
 import { libraryCommands } from './library'
 import { outputCommands } from './output'
+import { hintFor, inCommands } from './sentences'
 import { short } from './state'
 
 const program = 'mattcut'
@@ -100,15 +101,15 @@ export function parse(words: string[]): Line {
 export const ascii = (value: unknown) => JSON.stringify(value).replace(/[^\0-\x7f]/g, (letter) => '\\u' + letter.charCodeAt(0).toString(16).padStart(4, '0'))
 /** The answer to a command that was carried out. */
 export function answer({ command, project, revision, value, changed, ids, notes, problems, removed }: Result, json: boolean): string {
-  const all = [...problems, ...notes, ...(removed ? [`Removed ${removed} linked ${removed === 1 ? 'item' : 'items'}.`] : [])]
+  const all = [...[...problems, ...notes].map(inCommands), ...(removed ? [`Removed ${removed} linked ${removed === 1 ? 'item' : 'items'}.`] : [])]
   if (json) return ascii({ ok: true, command, project, revision, result: value ?? { changed, ids }, notes: all })
   const done = value !== undefined ? listed.find(({ name }) => name === command)!.text!(value) : command === 'project open' ? 'The project is open in the window.' : !changed ? 'Nothing changed.' : `Done: ${command}${ids.length ? '  ' + ids.map(short).join(', ') : ''}`
   return [done, ...all].join('\n')
 }
 /** The answer to a command that failed, and the code the program ends with. */
 export function failure(command: string | undefined, error: unknown, json: boolean) {
-  const code = codeOf(error), message = error instanceof Error ? error.message : String(error), { hint, problems, cause } = (error ?? {}) as Partial<CommandError>
-  const why = typeof cause === 'string' ? cause : undefined
+  const code = codeOf(error), said = reasonOf(error), message = inCommands(said), { hint = hintFor(said), cause, ...more } = (error ?? {}) as Partial<CommandError>
+  const why = typeof cause === 'string' ? inCommands(cause) : undefined, problems = more.problems?.map(inCommands)
   return { code, text: json ? ascii({ ok: false, command, code, message, ...(why && { cause: why }), ...(hint && { hint }), ...(problems && { problems }) }) : ['Error: ' + message, why, hint].filter(Boolean).join('\n') }
 }
 
