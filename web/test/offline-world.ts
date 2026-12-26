@@ -454,6 +454,7 @@ export class World {
     const give = (name: string, value: unknown) => Object.defineProperty(globalThis, name, { value, configurable: true, writable: true })
     give('caches', caches)
     give('fetch', fetch)
+    give('Response', Reply)
     give('navigator', { locks, platform: 'Win32' })
     give('localStorage', { setItem: (key: string, value: string) => { this.local.set(key, value) } })
     give('location', { href: root, replace: () => { this.reloads++ } })
