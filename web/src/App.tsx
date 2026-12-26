@@ -149,7 +149,12 @@ export default function App() {
   const [hovering, setHovering] = useStoredChoice<'on' | 'off'>('mattcut-hover-preview', { on: '', off: '' }, 'off')
   const [quality, setQuality] = useStoredChoice<PreviewQuality>('mattcut-preview-quality', previewQualities, 'auto')
   const [scrubSound, setScrubSound] = useStoredChoice<'on' | 'off'>('mattcut-scrub-sound', { on: '', off: '' }, 'off')
-  const output = useOutputDevice((message) => say(message))
+  /** What the output device says before the first project is open, because opening one clears the notice. */
+  const early = useRef<string | undefined>('')
+  const output = useOutputDevice((message) => {
+    if (early.current === undefined) say(message)
+    else early.current = message
+  })
   const copies = useCopies(p, say)
   const [angleView, setAngleView] = useStoredChoice<'on' | 'off'>('mattcut-angles', { on: '', off: '' }, 'off')
   /** Switches of the angle during playback. They become cuts when it stops. */
@@ -353,6 +358,10 @@ export default function App() {
             : 'Could not load the last edit. Import media or reopen a saved project.',
         )
       }
+    }).then(() => {
+      const message = early.current
+      early.current = undefined
+      if (message) say((shown) => (shown ? shown + ' ' + message : message))
     })
     void removeExpired(removeAll).catch(() => {})
   }, [])

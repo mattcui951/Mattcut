@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import type { Page } from '@playwright/test'
 import { test, expect, type Studio } from '../studio'
 
@@ -162,9 +163,30 @@ test('[SND-02] the chosen output device is used at once, kept, and replaced by t
   await page.evaluate(() => localStorage.setItem('mattcut-output-device', '{"id":"id Old","name":"Old"}'))
   await page.reload()
   await expect(s.notice).toHaveText('"Old" is not connected. Sound plays on the system default.')
+  // Opening the project does not clear it.
+  await s.idle()
+  await page.waitForTimeout(1000)
+  await expect(s.notice).toHaveText('"Old" is not connected. Sound plays on the system default.')
   await s.click('Settings')
   await select(s).selectOption('System default')
   expect(await page.evaluate(() => localStorage.getItem('mattcut-output-device'))).toBe(null)
+})
+
+test('[SND-02] a missing output device and missing media are both told when the project opens', async ({ studio: s, page }) => {
+  await devices(page, outputs('Speakers'))
+  await s.start('clip.mp4')
+  await s.click('Projects')
+  const { path } = await s.download(() => s.click('Save file'))
+  // Damage the video, as if this browser could not play it.
+  const bytes = readFileSync(path), video = bytes.indexOf('ftyp')
+  bytes.fill(0, video - 4, video + 30_000)
+  await page.getByLabel('Open MattCut project').setInputFiles({ name: 'offline.mattcut', mimeType: 'application/octet-stream', buffer: bytes })
+  await expect(page.getByText('Still preview · relink video')).toBeVisible()
+  await s.idle()
+  await s.saved()
+  await page.evaluate(() => localStorage.setItem('mattcut-output-device', '{"id":"id Old","name":"Old"}'))
+  await page.reload()
+  await expect(s.notice).toHaveText('Video unavailable here. Relink it in Media or try Chrome. Only a still preview is shown. "Old" is not connected. Sound plays on the system default.')
 })
 
 test('[SND-03] hidden device names appear after the microphone is allowed', async ({ studio: s, page }) => {
