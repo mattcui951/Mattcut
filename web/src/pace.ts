@@ -1,8 +1,9 @@
 /**
  * Every save writes the media of a project anew, and Chromium removes the old copies about 2 seconds after the last save, or about every 5 seconds.
  * So that commands without a pause cannot fill the disk, a change waits for a pause of `quiet` milliseconds once more than `most` bytes were written without one.
+ * It waits `longest` milliseconds at most, because Chromium also removes old copies about every 5 seconds while saves go on, as when a person keeps editing.
  */
-const most = 1_000_000_000, quiet = 2500
+const most = 1_000_000_000, quiet = 2500, longest = 6000
 
 /** Counts what is written, for all projects together, because they share the disk. */
 export class Pace {
@@ -29,14 +30,15 @@ export class Pace {
   }
   /** Comes before a change by a command. Says whether it had to wait. Throws when `signal` stops the command. */
   async wait(signal?: AbortSignal): Promise<boolean> {
+    const end = this.now() + longest
     let waited = false
-    for (; this.sum > most && this.left > 0; waited = true)
+    for (; this.sum > most && this.left > 0 && this.now() < end; waited = true)
       await new Promise<void>((done, failed) => {
         signal?.throwIfAborted()
         signal?.addEventListener('abort', () => failed(signal.reason), { once: true })
-        this.later(done, this.left)
+        this.later(done, Math.min(this.left, end - this.now()))
       })
-    if (this.left <= 0) this.sum = 0
+    if (this.left <= 0 || this.now() >= end) this.sum = 0
     return waited
   }
   /** Says once whether something was saved. */

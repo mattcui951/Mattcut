@@ -96,6 +96,28 @@ test('a stop ends the wait of its own command only', async () => {
   assert.equal(((await change(stop.signal)).state as Error).message, 'left')
 })
 
+test('while saves go on without a pause a change waits 6 seconds at most, and a new sum counts from there', async () => {
+  const { pace, go, change } = made(), stop = new AbortController()
+  await pace.save(2000 * MB, write)
+  const held = await change(), stopped = await change(stop.signal)
+  for (let second = 1; second < 6; second++) {
+    await go(1000)
+    await pace.save(100 * MB, write)
+    if (second === 3) stop.abort(Error('left'))
+  }
+  await go(999)
+  assert.deepEqual([held.state, (stopped.state as Error).message], ['waiting', 'left'])
+  await go(1)
+  assert.equal(held.state, true)
+  await pace.save(1000 * MB, write)
+  assert.equal((await change()).state, false)
+  await pace.save(1, write)
+  const next = await change()
+  assert.equal(next.state, 'waiting')
+  await go(2500)
+  assert.equal(next.state, true)
+})
+
 test('it says once that something was saved', async () => {
   const { pace } = made()
   assert.equal(pace.take(), false)
