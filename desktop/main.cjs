@@ -32,6 +32,10 @@ function configureSession(ses) {
     allowsCheck(mainWindow?.webContents, contents, permission, origin, isMainFrame))
   ses.setPermissionRequestHandler((contents, permission, callback, details) =>
     callback(allowsRequest(mainWindow?.webContents, contents, permission, details.requestingUrl, details.isMainFrame)))
+  // Without an answer the choice of the page never ends.
+  ses.on('file-system-access-restricted', (_event, details, callback) => {
+    explainRestricted(details).then(callback, () => callback('deny'))
+  })
 
   ses.setDisplayMediaRequestHandler((request, callback) => {
     const window = mainWindow
@@ -42,6 +46,24 @@ function configureSession(ses) {
     }
     chooseDisplay(window, request).then(callback, () => callback(null))
   }, { useSystemPicker: mac })
+}
+
+/** Chromium gives no page this file or folder. */
+async function explainRestricted({ webContents, origin, isDirectory, path: chosen }) {
+  const window = mainWindow
+  if (!window || webContents !== window.webContents || !matchesAppOrigin(origin)) return 'deny'
+  const { response } = await dialog.showMessageBox(window, {
+    type: 'warning',
+    message: `MattCut cannot use this ${isDirectory ? 'folder' : 'file'}.`,
+    detail: `${chosen}\n\n${isDirectory
+      ? 'System and program folders, whole drives, and the home and Downloads folders themselves are protected. A new folder inside Documents works.'
+      : 'System and program folders are protected. Choose a file in another folder.'}`,
+    buttons: ['Choose another', 'Cancel'],
+    defaultId: 0,
+    cancelId: 1,
+    noLink: true,
+  })
+  return response === 0 ? 'tryAgain' : 'deny'
 }
 
 async function chooseDisplay(window, request) {

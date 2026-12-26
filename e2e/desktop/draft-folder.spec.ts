@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process'
 import { appendFileSync, copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { results } from '../paths'
 import { expect, fixture, probe } from '../studio'
@@ -43,6 +44,8 @@ async function pick(s: DesktopStudio, path: string) {
           done((event.dataTransfer!.items[0] as unknown as { getAsFileSystemHandle(): Promise<unknown> }).getAsFileSystemHandle())
         }, { capture: true, signal: stop.signal })
     })
+    // A refused folder may be refused before the page asks for it.
+    picked.catch(() => {})
     Object.assign(window, { showDirectoryPicker: () => picked, showSaveFilePicker: () => picked, showOpenFilePicker: async () => [await picked] })
   })
   const tools = await s.page.context().newCDPSession(s.page)
@@ -251,4 +254,56 @@ test('[DRAFT-12] a linked file is there after a restart without a question, and 
   await expect(missing(s)).toHaveText('1 missing')
   await s.click('Restore access to linked.mp4')
   await expect(s.page.locator('.linked-status')).toHaveText('linked.mp4 is missing or has changed. Choose the folder containing the original.')
+})
+
+test('[DRAFT-13] a folder that Chromium blocks is explained, and another one can be chosen', async ({ app: s, folder }) => {
+  type Restricted = { origin: string; isDirectory: boolean; path: string; webContents: unknown }
+  const boxes = async () => (await s.native()).messageBoxes
+  /** What the main process answers when Chromium blocks a file or folder. */
+  const answers = (change: Partial<Restricted>, fail = false) => s.app.evaluate(async ({ BrowserWindow, dialog, session }, [change, fail]) => {
+    const show = dialog.showMessageBox, given: string[] = []
+    if (fail) dialog.showMessageBox = async () => { throw Error('No window.') }
+    const details = { origin: 'mattcut://app', isDirectory: true, path: 'Blocked', webContents: BrowserWindow.getAllWindows()[0].webContents, ...change }
+    session.defaultSession.emit('file-system-access-restricted', {}, details, (answer: string) => given.push(answer))
+    await new Promise((done) => setImmediate(done))
+    dialog.showMessageBox = show
+    return given
+  }, [change, fail] as const)
+  const before = (await boxes()).length
+  const blocked = realpathSync(mkdtempSync(join(tmpdir(), 'mattcut-e2e-blocked-')))
+  try {
+    await s.start('quad.png')
+    await choose(s, blocked)
+    await expect.poll(async () => (await boxes()).length).toBe(before + 1)
+    expect((await boxes())[before]).toMatchObject({
+      type: 'warning',
+      message: 'MattCut cannot use this folder.',
+      detail: `${blocked}\n\nSystem and program folders, whole drives, and the home and Downloads folders themselves are protected. A new folder inside Documents works.`,
+      buttons: ['Choose another', 'Cancel'], defaultId: 0, cancelId: 1,
+    })
+    await expect(s.button('Choose drafts folder')).toBeEnabled()
+    await expect(status(s)).toHaveCount(0)
+    await expect(word(s)).toHaveCount(0)
+    expect(readdirSync(blocked)).toEqual([])
+  } finally {
+    rmSync(blocked, { recursive: true, force: true })
+  }
+
+  await pick(s, folder)
+  await s.click('Choose drafts folder')
+  await expect(status(s)).toHaveText('Draft saved to folder.')
+  expect(names(folder)).toEqual(['Untitled edit'])
+
+  expect(await answers({ isDirectory: false })).toEqual(['deny'])
+  expect((await boxes())[before + 1]).toMatchObject({
+    message: 'MattCut cannot use this file.',
+    detail: 'Blocked\n\nSystem and program folders are protected. Choose a file in another folder.',
+  })
+  await s.reply({ box: 0 })
+  expect(await answers({})).toEqual(['tryAgain'])
+  expect(await answers({}, true)).toEqual(['deny'])
+  const shown = (await boxes()).length
+  expect(await answers({ webContents: null })).toEqual(['deny'])
+  expect(await answers({ origin: 'https://example.com' })).toEqual(['deny'])
+  expect((await boxes()).length).toBe(shown)
 })
