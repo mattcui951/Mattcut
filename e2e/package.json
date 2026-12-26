@@ -6,6 +6,7 @@
     "e2e": "playwright test"
   },
   "devDependencies": {
+    "@fontsource/ibm-plex-mono": "5.3.2",
     "@playwright/test": "1.66.0"
   }
 }

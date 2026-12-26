@@ -122,6 +122,7 @@ for (const [id, name, file, text] of [
   ['HELP-07', 'Speech model credits', 'speech/notices.txt', /whisper/i],
   ['HELP-08', 'Speaker model credits', 'speakers/NOTICE.txt', /silero|speaker/i],
   ['HELP-09', 'Translation credits', 'translation/credits.txt', /opus/i],
+  ['HELP-10', 'Licences', 'THIRD-PARTY-NOTICES.txt', /mediabunny/],
 ] as const)
   test(`[${id}] ${name} opens`, async ({ studio: s, page }) => {
     await s.open()

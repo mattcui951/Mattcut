@@ -1,5 +1,7 @@
+import {fileURLToPath} from 'node:url'
 import {defineConfig, type Plugin} from 'vite'
 import react from '@vitejs/plugin-react'
+import {notices} from './scripts/notices.mjs'
 
 type Chunk={type:string, moduleIds?:string[], imports?:string[], viteMetadata?:{importedCss:Set<string>}}
 /** The editor's own file, those it imports statically, and the style sheets of all of them. */
@@ -31,4 +33,5 @@ export function preloadEditor():Plugin {
     }},
   }
 }
-export default defineConfig({base:'/mattcut/',plugins:[react(),preloadEditor()], server:{host:'127.0.0.1',port:5173,strictPort:true}})
+const {page,worker}=notices(fileURLToPath(new URL('.',import.meta.url)))
+export default defineConfig({base:'/mattcut/',plugins:[react(),preloadEditor(),page],worker:{plugins:()=>[worker]},server:{host:'127.0.0.1',port:5173,strictPort:true}})
