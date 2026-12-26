@@ -171,6 +171,7 @@ async function order(seed: number, disk: MadeUpDisk, pages: Page[], done: { rest
       count = Infinity
       await new Promise((done) => setImmediate(done))
     } while (paused.size)
+    count = Infinity
     if (roll(3) === 0) await check()
   }
   const rest = async () => {
