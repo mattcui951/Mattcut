@@ -24,4 +24,6 @@ export const closing = {
   /** Waits for another state than `known`. */
   next: async (known: SaveState | null) => (await host.promise).session.until((state) => state !== known),
   mayClose: async () => !editor || editor.mayClose(),
+  /** Whether the person sees the question before the window closes. */
+  asks: () => !!document.querySelector('dialog[open][data-leaving="close"]'),
 }

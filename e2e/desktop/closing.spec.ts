@@ -15,6 +15,18 @@ const quit = (s: DesktopStudio) => s.app.evaluate(({ app }) => app.quit()).catch
 const ended = (s: DesktopStudio) => s.app.waitForEvent('close', { timeout: 30_000 })
 const windows = (s: DesktopStudio) => s.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length)
 const boxes = async (s: DesktopStudio) => (await s.native()).messageBoxes
+/** Clicks on the cross again and again, until the page has said that its question is open. */
+async function insist(s: DesktopStudio) {
+  await s.page.evaluate(() => {
+    const page = (window as unknown as { mattcutClosing: { asks: () => boolean } }).mattcutClosing, { asks } = page
+    page.asks = () => { const open = asks(); Object.assign(window, { asked: open }); return open }
+  })
+  await expect.poll(async () => {
+    await cross(s)
+    return s.page.evaluate(() => (window as unknown as { asked?: boolean }).asked)
+  }, { intervals: [50] }).toBe(true)
+  expect(await boxes(s)).toEqual([])
+}
 /** One picture, saved, and then one edit. */
 async function editWith(s: DesktopStudio, stop: (page: DesktopStudio['page']) => Promise<unknown>) {
   await s.start('quad.png')
@@ -50,7 +62,8 @@ test('[DSK-42] closing with everything saved asks nothing', async ({ app: s, lau
 test('[DSK-43] a long save shows a dialog, and MattCut closes by itself after it', async ({ app: s, launch }) => {
   await editWith(s, holdSaves)
   await s.click('Projects')
-  await cross(s)
+  // The question comes a little after the first click.
+  await insist(s)
   // On top of the open panel.
   await expect(saving(s)).toBeVisible()
   await expect(saving(s).locator('p')).toHaveText('MattCut closes by itself when everything is saved.')
@@ -123,7 +136,7 @@ test('[DSK-46] a save that fails is told with its reason and every way on', asyn
 
 test('[DSK-54] MattCut closes by itself when a later try of a failed save works', async ({ app: s, launch }) => {
   await editWith(s, failSaves)
-  await cross(s)
+  await insist(s)
   await expect(failed(s)).toBeVisible()
   await release(s.page)
   await ended(s)
@@ -226,6 +239,25 @@ test('[DSK-50] Close anyway closes a page that hangs', async ({ app: s }) => {
   await s.reply({ box: 1 })
   await s.page.evaluate(() => { setTimeout(() => { for (;;); }) })
   const end = ended(s)
+  await cross(s)
+  await end
+})
+
+test('[DSK-55] a page without its interface can be closed while the save fails', async ({ app: s }) => {
+  await editWith(s, failSaves)
+  await expect(s.page.locator('.saved')).toHaveText('Not saved')
+  await s.reply({ box: 0 })
+  s.expected.push(/not in a Document/, /not a child of this node/)
+  await s.page.evaluate(() => document.getElementById('root')!.replaceChildren())
+  await expect.poll(async () => {
+    await cross(s)
+    return (await boxes(s)).length
+  }, { timeout: 15_000, intervals: [200] }).toBe(1)
+  expect((await boxes(s))[0]).toMatchObject({ message: 'MattCut is not answering.', buttons: ['Wait', 'Close anyway'] })
+  expect(await windows(s)).toBe(1)
+  // Wait changes nothing, and a later close asks again.
+  const end = ended(s)
+  await s.reply({ box: 1 })
   await cross(s)
   await end
 })

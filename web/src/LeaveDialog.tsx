@@ -40,7 +40,7 @@ export function LeaveDialog({ way, name, session, saveFile, done }: { way: Leavi
   }
   const title = way !== 'close' ? <p id={text}>{losesChanges(name, ways[way].act)}</p> : <h2 id={text}>{failed ? closing.failed : closing.saving}</h2>
   return (
-    <dialog className="modal batch" ref={dialog} aria-labelledby={text} aria-describedby={why} onKeyDown={(e) => e.stopPropagation()} onClose={() => done()}>
+    <dialog className="modal batch" data-leaving={way} ref={dialog} aria-labelledby={text} aria-describedby={why} onKeyDown={(e) => e.stopPropagation()} onClose={() => done()}>
       {title}
       {!failed && <p id={why}>{closing.byItself}</p>}
       {/* With another key it is a new element, which a screen reader reads out. */}

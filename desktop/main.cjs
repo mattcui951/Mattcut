@@ -175,6 +175,8 @@ function createWindow(project) {
   contents.on('did-finish-load', () => void followSaves(contents))
   mainWindow.on('closed', () => {
     mainWindow = saveState = undefined
+    // Its message box may never answer now.
+    asking = false
     if (!mac) channel?.windowClosed()
   })
   const loaded = mainWindow.loadURL(appURL + (project ? '?project=' + encodeURIComponent(project) : ''))
@@ -190,8 +192,23 @@ async function followSaves(contents) {
   }
 }
 
-/** What the page says about its saves, or nothing when it is silent. */
-const askPage = (run) => Promise.race([run('mattcutClosing.state()'), delay(answerTime, undefined, { ref: false })])
+/** What the page answers, or nothing when it is silent. */
+const askPage = (run, script) => Promise.race([run(script), delay(answerTime, undefined, { ref: false })])
+/** Whether the person has no question of the page to answer. */
+const isStuck = async (run) => waiting && !(await askPage(run, 'mattcutClosing.asks()').catch(() => false)) && waiting
+/** Says whether the person closes a page that does not answer. */
+async function givesUp(window) {
+  const { response } = await dialog.showMessageBox(window, {
+    type: 'warning',
+    message: 'MattCut is not answering.',
+    detail: 'If you close it now, your last changes may be lost.',
+    buttons: ['Wait', 'Close anyway'],
+    defaultId: 0,
+    cancelId: 0,
+    noLink: true,
+  })
+  return response === 1
+}
 
 /** Closes the window, or quits when that was asked, once the page has saved everything. The page asks the person when that takes long or fails. */
 async function leave() {
@@ -200,25 +217,21 @@ async function leave() {
   const window = mainWindow, run = runInWindow
   let state
   try {
-    while (!(state = await askPage(run))) {
-      const { response } = await dialog.showMessageBox(window, {
-        type: 'warning',
-        message: 'MattCut is not answering.',
-        detail: 'If you close it now, your last changes may be lost.',
-        buttons: ['Wait', 'Close anyway'],
-        defaultId: 0,
-        cancelId: 0,
-        noLink: true,
-      })
-      if (response === 1) break
-    }
+    while (!(state = await askPage(run, 'mattcutClosing.state()')) && !(await givesUp(window)));
   } catch {
     // The page is gone, and its changes with it.
   }
+  if (state && state !== 'saved' && waiting) {
+    // The page should have its question already, or get it soon. It never comes when an error has removed the interface.
+    const stuck = (await isStuck(run)) && (await delay(1000), await isStuck(run))
+    if (!stuck || !(await givesUp(window))) {
+      asking = false
+      return
+    }
+    state = undefined
+  }
   asking = false
   if (state && state !== 'saved') {
-    // The page has its question already. That it answers now was all there was to learn.
-    if (waiting) return
     waiting = true
     const may = await run('mattcutClosing.mayClose()').catch(() => true)
     waiting = false
