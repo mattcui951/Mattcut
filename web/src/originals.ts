@@ -1,7 +1,7 @@
 // The browser reads an imported file from where it lies, so it is lost once somebody moves or changes it. The saved project has a copy.
 import { notFound, sameFile } from './not-saved'
 import { storedFiles, type Project } from './project'
-import { link } from './same-file'
+import { distinct, isKnownCopy, isLinked, link } from './same-file'
 import { filesOf, replaceFiles } from './versions'
 
 /** The files of a project except linked ones, which stay where they are. */
@@ -12,18 +12,23 @@ async function unreadable(files: File[]) {
   const read = await Promise.all(files.map((file) => file.slice(0, 1).arrayBuffer().then(() => true, () => false)))
   return files.filter((_, i) => !read[i])
 }
+/** The stored copies of a file. `storedFiles` has linked those that it knows by their place. Another one counts only when nothing else is like it, neither stored nor among the files that are `open`. */
+export function copiesOf(file: File, open: File[], stored: File[]) {
+  const alike = stored.filter((copy) => sameFile(file, copy)), known = alike.filter((copy) => isKnownCopy(file, copy))
+  if (known.length) return known
+  if (distinct(alike).length !== 1 || isLinked(alike[0]) || distinct(open.filter((other) => sameFile(file, other))).length !== 1) return []
+  // Versions and preview copies know it by this.
+  link(alike[0], file)
+  return alike
+}
 /** Finds a copy for every file that cannot be read any more, and says for which there is none. */
-export async function findCopies(files: File[], stored: () => Promise<File[]>) {
+export async function findCopies(files: File[], open: File[], stored: () => Promise<File[]>) {
   const lost = await unreadable(files), copies = new Map<File, File>()
   if (lost.length) {
-    const alike = (await stored().catch(() => [])).filter((copy) => lost.some((file) => sameFile(file, copy)))
-    const broken = await unreadable(alike)
+    const all = await stored()
     for (const file of lost) {
-      const copy = alike.find((one) => sameFile(file, one) && !broken.includes(one))
-      if (!copy) continue
-      // Versions and preview copies know it by this.
-      link(file, copy)
-      copies.set(file, copy)
+      const found = copiesOf(file, open, all), broken = await unreadable(found), copy = found.find((one) => !broken.includes(one))
+      if (copy) copies.set(file, copy)
     }
   }
   return { copies, missing: lost.filter((file) => !copies.has(file)) }
@@ -44,7 +49,7 @@ export function withCopies(p: Project, copies: Map<File, File>, addresses = new 
 }
 /** The project for a file of its own, in which every file can be read. Otherwise it throws the reason. With `linked` those are looked at too, but they have no copy. */
 export async function forProjectFile(p: Project, linked: boolean): Promise<Project> {
-  const { copies, missing } = await findCopies(ownFiles(p), () => storedFiles(p.id))
+  const { copies, missing } = await findCopies(ownFiles(p), filesOf(p), () => storedFiles(p.id))
   const gone = linked ? await unreadable(filesOf(p).filter((file) => !copies.has(file))) : missing
   if (gone.length) throw Error(notFound(gone))
   return replaceFiles(p, (file) => copies.get(file) ?? file) as Project

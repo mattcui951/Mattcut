@@ -331,13 +331,12 @@ export function downloadBlob(blob: Blob, name: string) {
   setTimeout(() => URL.revokeObjectURL(href), 60000)
 }
 // A length-delimited manifest and uncompressed file slices avoid base64 and copying large video buffers.
-/** `dated` notes the times of the files, by which a saved project knows them again. */
-export async function packageProject(project: Project, dated = false): Promise<Blob> {
+/** `dated` notes the times of the files, by which a saved project knows them again. `files` gets them in the order of the package. */
+export async function packageProject(project: Project, dated = false, files: File[] = []): Promise<Blob> {
   const p = opened(project)
   const { clips } = p
   if (clips.some((c) => c.linked && !c.file))
     throw Error('Reconnect missing files before saving a portable project.')
-  const files: File[] = []
   const indices = new Map<File, number>()
   const index = (file: File) => {
     const known = indices.get(file)

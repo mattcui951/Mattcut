@@ -89,6 +89,8 @@ export class MadeUpPage {
   failing?: { database: string; error: DOMException }
   /** The browser stores no files, as in some profiles. */
   refusesFiles = false
+  /** Every record that is asked for fails with this. */
+  unreadable?: Error
   constructor(readonly disk: MadeUpDisk) {}
   /** For each database the last transaction that waits for its turn. */
   readonly turns = new Map<string, Promise<void>>()
@@ -189,7 +191,7 @@ class Transaction {
     }
     const readable = (value: unknown) => copy(value)
     return {
-      get: (key: IDBValidKey) => this.ask(() => readable(this.rows.get(name)!.get(key)?.value)),
+      get: (key: IDBValidKey) => this.ask(() => { if (this.page.unreadable) throw this.page.unreadable; return readable(this.rows.get(name)!.get(key)?.value) }),
       getAll: () => this.ask(() => rows().map(([, { value }]) => readable(value))),
       openCursor: () => cursor(rows),
       index: (index: string) => {

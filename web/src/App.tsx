@@ -37,7 +37,7 @@ import { LinkedMedia } from './LinkedMedia'
 import { Capture } from './Capture'
 import { useDraftFolder } from './DraftFolder'
 import { LeaveDialog } from './LeaveDialog'
-import { noProjectFile, notDuplicated, notSaved } from './not-saved'
+import { MissingFiles, noProjectFile, notDuplicated, notSaved } from './not-saved'
 import { forProjectFile } from './originals'
 import { followMain, patchShot, stepLayer } from './editing'
 import { AngleGrid } from './AngleGrid'
@@ -818,10 +818,10 @@ export default function App() {
     open('')
   }
   async function saveFile() {
-    await session.checkFiles().catch(() => {})
-    const { project: now } = session
     // A download reads the files only later, and nobody hears when it breaks off.
-    const whole = await forProjectFile(now, true).catch((e: Error) => { throw Error(noProjectFile(e.message)) })
+    const { now, whole } = await session.checkFiles().catch((e) => { if (!(e instanceof MissingFiles)) throw e })
+      .then(async () => ({ now: session.project, whole: await forProjectFile(session.project, true) }))
+      .catch((e: Error) => { throw Error(noProjectFile(e.message)) })
     downloadBlob(
       await packageProject(withSequenceTime(withCuts(whole), time)),
       (now.name.trim() || 'MattCut') + '.mattcut',

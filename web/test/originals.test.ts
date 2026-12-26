@@ -16,6 +16,8 @@ const song = (content: string): Song => ({ name: content, file: madeUpFile(conte
 const settled = () => new Promise((done) => setImmediate(done))
 const filesIn = (page: Page, p: Project) => page.versions.filesOf(p)
 const contents = (page: Page, p: Project) => Promise.all(filesIn(page, p).map(contentOf))
+/** A file whose original is gone. */
+const moveOne = (content: string) => { const file = madeUpFile(content); reading.gone.add(file); return file }
 /** Moves the originals of all files that the project has now. */
 const moveAll = (page: Page, p: Project) => { for (const file of filesIn(page, p)) reading.gone.add(file) }
 const readable = async (page: Page, p: Project) => (await Promise.all(filesIn(page, p).map((file) => file.slice(0, 1).arrayBuffer().then(() => true, () => false)))).every(Boolean)
@@ -278,7 +280,8 @@ test('a full disk is tried again only by an edit and the window, not by the cloc
 test('the texts name each file once', () => {
   const [a, b, c, d] = ['a', 'b', 'c', 'd'].map((name) => madeUpFile(name)), text = (...files: File[]) => new MissingFiles(files).message
   const back = 'Your last changes are not saved. Put the files back, or remove them from the project.'
-  assert.equal(text(a, madeUpFile('a')), `“a.mp4” was ${moved} it. Your last changes are not saved. Put the file back, or remove it from the project.`)
+  assert.equal(text(a, a), `“a.mp4” was ${moved} it. Your last changes are not saved. Put the file back, or remove it from the project.`)
+  assert.equal(text(a, madeUpFile('a')), `“a.mp4” and “a.mp4” were ${moved} them. ${back}`)
   assert.equal(text(a, b), `“a.mp4” and “b.mp4” were ${moved} them. ${back}`)
   assert.equal(text(a, b, c), `“a.mp4”, “b.mp4” and “c.mp4” were ${moved} them. ${back}`)
   assert.equal(text(a, b, c, d), `“a.mp4”, “b.mp4” and 2 more files were ${moved} them. ${back}`)
@@ -301,4 +304,119 @@ test('a project file has the stored copies, or is not made', async () => {
   // The copy for the drafts folder leaves them to the folder, and a save too.
   await edit(session, (p) => ({ ...p, clips: [...p.clips, linked] }))
   assert.equal(session.status, 'Saved locally')
+})
+
+const contentsById = async (p: Project) => Object.fromEntries(await Promise.all([...p.clips, ...(p.audio ?? []), { id: 'song', file: p.song?.file }].filter(({ file }) => file).map(async ({ id, file }) => [id, await contentOf(file!)])))
+
+test('different files with the same name, size, type and time keep their own contents', async () => {
+  for (const inOnePiece of [false, true]) {
+    const { disk, page, session } = await setup({ ...plain('p'), clips: [], segments: [], overlays: [] })
+    page.base.refusesFiles = inOnePiece
+    // A package has the song and the sounds in another order than the record.
+    await edit(session, (p) => ({
+      ...p, clips: ['kick@left', 'kick@right'].map((content) => ({ ...media(content), kind: 'image' as const })),
+      audio: [sound('s1', 1, 4, 'a1', { file: madeUpFile('kick@sound') })], song: { ...song('song'), file: madeUpFile('kick@song') },
+    }))
+    const before = await contentsById(session.project), originals = await page.load<typeof import('../src/originals')>('originals')
+    assert.deepEqual(Object.values(before), ['kick@left', 'kick@right', 'kick@sound', 'kick@song'])
+    moveAll(page, session.project)
+    assert.deepEqual(await contentsById(await originals.forProjectFile(session.project, true)), before)
+    await edit(session, sets(3))
+    assert.deepEqual(await contentsById(session.project), before)
+    assert.equal('packed' in stored(disk), inOnePiece)
+    if (!inOnePiece) assert.deepEqual(await contentsById(stored(disk) as Project), before)
+  }
+})
+
+test('undo brings back each of two such files with its own contents', async () => {
+  const { page, session, id } = await setup(plain('p'))
+  await edit(session, adds('kick@left', 'kick@right'))
+  const before = await contentsById(session.project)
+  const { project } = session
+  await edit(session, drops('kick@right'))
+  await edit(session, drops('kick@left'))
+  moveAll(page, project)
+  session.history(true)
+  session.history(true)
+  await session.saved()
+  assert.deepEqual(await contentsById(session.project), before)
+  assert.deepEqual(await contentsById((await page.project.restore(id)).project), before)
+})
+
+test('a file that was never stored does not get the copy of another one like it', async () => {
+  for (const first of ['kept', 'deleted', 'opened']) {
+    const { page, session, id, disk } = await setup(first === 'opened' ? withFiles('p', 'kick@left') : plain('p'))
+    if (first !== 'opened') await edit(session, adds('kick@left'))
+    const next = media('kick@right'), originals = await page.load<typeof import('../src/originals')>('originals')
+    reading.gone.add(next.file!)
+    await assert.rejects(edit(session, (p) => ({ ...(first === 'kept' ? p : drops('kick@left')(p)), clips: [...(first === 'kept' ? p : drops('kick@left')(p)).clips, next] })), { message: /^“kick.mp4” was moved/ }, first)
+    assert.equal(session.project.clips.at(-1)!.file, next.file)
+    await assert.rejects(originals.forProjectFile(session.project, true), { message: '“kick.mp4” cannot be found. Put the file back, or remove it from the project.' })
+    assert.equal((await page.load<typeof import('../src/same-file')>('same-file')).isKnownCopy(next.file!, (await page.project.storedFiles(id))[0]), false)
+    assert.equal(page.versions.filesOf(stored(disk) as never).length, 1)
+    session.close()
+  }
+})
+
+test('without its place a file has a copy only when nothing else is like it', async () => {
+  const page = await startPage(), [left, right] = [media('kick@left'), media('kick@right')]
+  const check = async (clips: typeof left[], copies: File[]) => {
+    const session = new page.session.Session(async () => {}, undefined, async () => copies)
+    session.open({ ...plain('p'), clips }, 0, false)
+    await session.checkFiles()
+    return contents(page, session.project)
+  }
+  reading.gone.add(left.file!)
+  assert.deepEqual(await check([left], [madeUpFile('kick@left')]), ['kick@left'])
+  await assert.rejects(check([{ ...left, file: moveOne('kick@left') }], [madeUpFile('kick@left'), madeUpFile('kick@right')]), { message: /^“kick.mp4” was/ })
+  await assert.rejects(check([{ ...left, file: moveOne('kick@left') }, right], [madeUpFile('kick@left')]), { message: /^“kick.mp4” was/ })
+  await assert.rejects(check([{ ...left, file: moveOne('kick@left') }, { ...right, file: moveOne('kick@right') }], [madeUpFile('kick@left')]), { message: /^“kick.mp4” and “kick.mp4” were/ })
+  // Several clips of one file are one file.
+  const one = moveOne('kick@left'), copy = madeUpFile('kick@left')
+  assert.deepEqual(await check([{ ...left, file: one }, { ...right, file: one }], [copy, copy]), ['kick@left', 'kick@left'])
+})
+
+/** A project whose storage cannot be read until `mended`. */
+async function unread() {
+  const all = await setup(plain('p')), { page, session } = all, state = { broken: false }, inside = session as unknown as { files: (id: string) => Promise<File[]> }
+  await edit(session, adds('one'))
+  inside.files = async (id) => { if (state.broken) throw Error('store'); return page.project.storedFiles(id) }
+  return { ...all, state }
+}
+const keepsTryingText = 'Your last changes are not saved. MattCut keeps trying. To be safe, save the project as a file.'
+
+test('a storage that cannot be read for a moment does not count as a file without a copy', async () => {
+  const { page, session, state } = await unread()
+  state.broken = true
+  moveAll(page, session.project)
+  await assert.rejects(edit(session, sets(3)), { message: 'store' })
+  assert.deepEqual([session.status, session.trouble?.text], ['Not saved', keepsTryingText])
+  state.broken = false
+  session.retry()
+  await session.saved()
+  assert.deepEqual([session.status, await contents(page, session.project), await readable(page, session.project)], ['Saved locally', ['one'], true])
+  session.close()
+})
+
+test('undo still has a clip that was deleted while the storage could not be read', async () => {
+  const { page, session, id, state } = await unread(), { project } = session
+  state.broken = true
+  await assert.rejects(edit(session, drops('one')), { message: 'store' })
+  assert.equal(session.trouble?.text, keepsTryingText)
+  state.broken = false
+  session.retry()
+  await session.saved()
+  moveAll(page, project)
+  session.history(true)
+  await session.saved()
+  assert.deepEqual([session.status, await contents(page, (await page.project.restore(id)).project)], ['Saved locally', ['one']])
+  session.close()
+})
+
+test('a project file is not made while the storage cannot be read, and says the reason', async () => {
+  const { page, session } = await setup(plain('p')), originals = await page.load<typeof import('../src/originals')>('originals')
+  await edit(session, adds('one'))
+  moveAll(page, session.project)
+  page.base.unreadable = Error('The storage is busy.')
+  await assert.rejects(originals.forProjectFile(session.project, true), { message: 'The storage is busy.' })
 })

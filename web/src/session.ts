@@ -2,9 +2,10 @@ import { find, load, perform } from './commands'
 import { check, CommandError, type Moved, type Reading, type Values } from './commands/command'
 import { followCompound, opened } from './compounds'
 import { timed } from './editing'
-import { keepsTrying, MissingFiles, noSpace, noSpaceForOriginal, notSaved, sameFile } from './not-saved'
-import { findCopies, ownFiles, withCopies } from './originals'
+import { keepsTrying, MissingFiles, noSpace, noSpaceForOriginal, notSaved } from './not-saved'
+import { copiesOf, findCopies, ownFiles, withCopies } from './originals'
 import { blank, openVersion, recordOf, saveProject, storedFiles, versions, type Project } from './project'
+import { isKnownCopy } from './same-file'
 import { currentSequence, withSequenceTime } from './sequences'
 import { protect, same, settle } from './tracks'
 import { filesOf, noVersion, type Ticket, type Versions, type Why } from './versions'
@@ -193,6 +194,8 @@ export class Session {
   retry() {
     if (this.failed) this.save()
   }
+  /** The files of the project and its history. */
+  private get known() { return [...this.seen, ...[this.project, ...this.past, ...this.future].flatMap(filesOf)] }
   /** The files that left the project since they were saved. */
   private left() {
     if (!this.seen.size) return []
@@ -201,13 +204,13 @@ export class Session {
   }
   /** Keeps the stored copies of files before a save without them, because undo can bring them back. */
   private async hold(left: File[], before: Promise<unknown>) {
-    const { id } = this.project, fresh = left.filter((file) => !this.held.some((copy) => sameFile(file, copy)))
+    const { id } = this.project, fresh = left.filter((file) => !this.held.some((copy) => isKnownCopy(file, copy)))
     if (fresh.length) {
       await before.catch(() => {})
-      const stored = await this.files(id).catch(() => [])
-      if (this.project.id === id) this.held.push(...stored.filter((copy) => fresh.some((file) => sameFile(file, copy))))
+      const stored = await this.files(id)
+      if (this.project.id === id) this.held.push(...fresh.flatMap((file) => copiesOf(file, this.known, stored)))
     }
-    // Not before, or a later save would not wait for this.
+    // Not before, or a later save would not wait for this, and nobody would look again after an error.
     for (const file of left) this.seen.delete(file)
   }
   /**
@@ -216,7 +219,7 @@ export class Session {
    */
   async checkFiles(): Promise<boolean> {
     const { id } = this.project
-    const { copies, missing } = await findCopies(ownFiles(this.project), async () => [...this.held, ...(await this.files(id).catch(() => []))])
+    const { copies, missing } = await findCopies(ownFiles(this.project), this.known, async () => [...this.held, ...(await this.files(id))])
     if (this.project.id !== id) return false
     if (copies.size) this.replace(copies)
     const now = new Set(ownFiles(this.project)), gone = missing.filter((file) => now.has(file))

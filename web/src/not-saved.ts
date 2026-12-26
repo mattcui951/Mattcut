@@ -1,6 +1,7 @@
 // What a person and a command read about changes that are not saved.
+import { distinct } from './same-file'
 
-/** Files are the same when all of this is equal, also when one of them is the original and the other its copy in the browser. */
+/** An original and its copy in the browser have all of this in common. Two different files can have it too. */
 export const sameFile = (one: File, other: File) =>
   one.name === other.name && one.size === other.size && one.type === other.type && one.lastModified === other.lastModified
 
@@ -10,7 +11,6 @@ function listed(files: File[]) {
   const shown = names.length > 3 ? [...names.slice(0, 2), `${names.length - 2} more files`] : names
   return shown.length > 1 ? `${shown.slice(0, -1).join(', ')} and ${shown.at(-1)}` : shown.join()
 }
-const once = (files: File[]) => files.filter((file, i) => files.findIndex((other) => sameFile(file, other)) === i)
 
 export const notSaved = 'Not saved'
 const trying = 'MattCut keeps trying. To be safe, save the project as a file.'
@@ -28,7 +28,7 @@ export class MissingFiles extends Error {
   /** The message for a place that has said already that the changes are not saved. */
   readonly reason: string
   constructor(files: File[]) {
-    const all = once(files), one = all.length === 1
+    const all = distinct(files), one = all.length === 1
     const gone = `${listed(all)} ${one ? 'was' : 'were'} moved, changed or deleted before MattCut could store ${one ? 'it' : 'them'}.`
     super(`${gone} ${unsaved} ${bringBack(one)}`)
     this.reason = `${gone} ${bringBack(one)}`
@@ -37,7 +37,7 @@ export class MissingFiles extends Error {
 const bringBack = (one: boolean) => (one ? 'Put the file back, or remove it from the project.' : 'Put the files back, or remove them from the project.')
 /** Why a project file that needs these files was not made. */
 export function notFound(files: File[]) {
-  const all = once(files)
+  const all = distinct(files)
   return `${listed(all)} cannot be found. ${bringBack(all.length === 1)}`
 }
 export const noProjectFile = (reason: string) => `The project file was not made, because ${reason}`
