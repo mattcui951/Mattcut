@@ -2,7 +2,9 @@ import { find, load, perform } from './commands'
 import { check, CommandError, type Moved, type Reading, type Values } from './commands/command'
 import { followCompound, opened } from './compounds'
 import { timed } from './editing'
-import { blank, openVersion, recordOf, saveProject, versions, type Project } from './project'
+import { keepsTrying, MissingFiles, noSpace, noSpaceForOriginal, notSaved, sameFile } from './not-saved'
+import { findCopies, ownFiles, withCopies } from './originals'
+import { blank, openVersion, recordOf, saveProject, storedFiles, versions, type Project } from './project'
 import { currentSequence, withSequenceTime } from './sequences'
 import { protect, same, settle } from './tracks'
 import { filesOf, noVersion, type Ticket, type Versions, type Why } from './versions'
@@ -17,6 +19,8 @@ export type View = {
   /** Angle switches of a running playback, which become cuts with an edit of the person. `step` has the cuts alone. */
   cuts?: (previous: Project, next: Project, time: number) => { step: Project; project: Project } | undefined
   report?: (message: string) => void
+  /** Files were replaced by their stored copies, also in what the interface keeps of the project. */
+  replaced?: (copies: Map<File, File>, withCopies: (p: Project) => Project) => void
 }
 
 /** What a command did. */
@@ -41,7 +45,9 @@ export type Result = {
 }
 
 const historyLimit = 40
-const unsavedStatus = 'Unsaved · check storage'
+/** How long to wait before a save is tried again. The last one repeats. */
+const pauses = [5000, 15_000, 60_000]
+const isFull = (error: unknown) => error instanceof DOMException && error.name === 'QuotaExceededError'
 
 /** The rules that every edit passes. Another timeline that comes to the front is not compared with the one before. */
 export function advance(previous: Project, next: Project): { project: Project; removed: number } {
@@ -66,8 +72,8 @@ export class Session {
   /** A project was opened, so it is saved from now on. */
   ready = false
   status = 'Local project'
-  /** What a person reads after a save that failed. */
-  problem = unsavedStatus
+  /** What a person reads from a save that failed until one works, and its `reason` alone. `asFile` says that a project file helps. */
+  trouble?: { text: string; reason: string; asFile: boolean }
   view: View = { cursor: () => ({ time: 0, ids: [] }) }
   private past: Project[] = []
   private future: Project[] = []
@@ -81,15 +87,21 @@ export class Session {
   private saving = false
   /** Something changed since the last save began. */
   private unsaved = false
-  private saves = 0
   private last: Promise<unknown> = Promise.resolve()
   private failed = false
   private stored = new Set<string>()
+  /** How often the save failed since the last one that worked, and the timer of the next try. */
+  private tries = 0
+  private timer?: ReturnType<typeof setTimeout>
+  /** The files that were saved with the project, and the stored copies of those that left it, which undo may need. */
+  private seen = new Set<File>()
+  private held: File[] = []
   private retained = new Set<string>()
   /** `keeper` keeps the states from before changes by commands. */
   constructor(
     private readonly store: (p: Project, revision: number, byCommand: boolean) => Promise<string | void> = saveProject,
     private readonly keeper: Pick<Versions, 'before'> | undefined = store === saveProject ? versions : undefined,
+    private readonly files: (id: string) => Promise<File[]> = storedFiles,
   ) {}
 
   subscribe = (listener: () => void) => {
@@ -132,33 +144,102 @@ export class Session {
   }
   private withPlayhead = () => withSequenceTime(this.project, this.view.cursor().time)
   private save() {
-    const save = ++this.saves, { id, upgradedFrom } = this.project
     this.unsaved = false
     this.say('Saving…')
-    this.write().then(
-      () => {
-        this.stored.add(id)
-        if (save === this.saves) this.say('Saved locally')
-      },
-      (error) => {
-        if (save === this.saves) this.say(unsavedStatus)
-        const full = error instanceof DOMException && error.name === 'QuotaExceededError'
-        this.problem = unsavedStatus
-        if (full && upgradedFrom && !this.stored.has(id)) {
-          this.problem = 'There is not enough free space to keep the original of this project. Your changes are not saved. Free some space, or save the project as a file.'
-          this.view.report?.(this.problem)
-        }
-      },
-    )
+    this.write()
   }
-  private write(): Promise<unknown> {
-    const job = this.store(this.withPlayhead(), this.revision, this.origin === 'command')
+  private write() {
+    clearTimeout(this.timer)
+    this.failed = false
+    const { id } = this.project, job = this.put(id, this.last)
     this.last = job
     job.then((message) => {
-      if (this.last === job) this.failed = false
       if (message) this.view.report?.(message)
-    }, () => { if (this.last === job) this.failed = true })
-    return job
+      this.stored.add(id)
+      if (this.last !== job) return
+      this.tries = 0
+      this.trouble = undefined
+      this.say('Saved locally')
+    }, (error) => {
+      if (this.last !== job) return
+      this.failed = true
+      const full = isFull(error), { upgradedFrom } = this.project
+      const space = upgradedFrom && !this.stored.has(id) ? noSpaceForOriginal : noSpace
+      this.trouble = {
+        ...(full ? { text: space, reason: space } : error instanceof MissingFiles ? { text: error.message, reason: error.reason } : keepsTrying),
+        asFile: !(error instanceof MissingFiles),
+      }
+      // Space does not come back by itself.
+      if (!full) this.timer = setTimeout(() => this.save(), pauses[Math.min(this.tries++, pauses.length - 1)])
+      this.say(notSaved)
+    })
+  }
+  /** Stores the project as it is once its files are looked after. `before` is the save before this one. */
+  private async put(id: string, before: Promise<unknown>) {
+    for (let again = false; ; again = true) {
+      try {
+        if (ownFiles(this.project).length) await this.checkFiles()
+        for (let left = this.left(); left.length; left = this.left()) await this.hold(left, before)
+        if (this.project.id !== id) return
+        for (const file of ownFiles(this.project)) this.seen.add(file)
+        return await this.store(this.withPlayhead(), this.revision, this.origin === 'command')
+      } catch (error) {
+        // An original can go while it is being stored.
+        if (again || error instanceof MissingFiles || !(await this.checkFiles())) throw error
+      }
+    }
+  }
+  /** Tries again at once after a save that failed. */
+  retry() {
+    if (this.failed) this.save()
+  }
+  /** The files that left the project since they were saved. */
+  private left() {
+    if (!this.seen.size) return []
+    const now = new Set(ownFiles(this.project))
+    return [...this.seen].filter((file) => !now.has(file))
+  }
+  /** Keeps the stored copies of files before a save without them, because undo can bring them back. */
+  private async hold(left: File[], before: Promise<unknown>) {
+    const { id } = this.project, fresh = left.filter((file) => !this.held.some((copy) => sameFile(file, copy)))
+    if (fresh.length) {
+      await before.catch(() => {})
+      const stored = await this.files(id).catch(() => [])
+      if (this.project.id === id) this.held.push(...stored.filter((copy) => fresh.some((file) => sameFile(file, copy))))
+    }
+    // Not before, or a later save would not wait for this.
+    for (const file of left) this.seen.delete(file)
+  }
+  /**
+   * Puts the stored copy in the place of every file that cannot be read any more, which is no edit, and says whether there was one.
+   * Throws `MissingFiles` when the project has a file without a copy.
+   */
+  async checkFiles(): Promise<boolean> {
+    const { id } = this.project
+    const { copies, missing } = await findCopies(ownFiles(this.project), async () => [...this.held, ...(await this.files(id).catch(() => []))])
+    if (this.project.id !== id) return false
+    if (copies.size) this.replace(copies)
+    const now = new Set(ownFiles(this.project)), gone = missing.filter((file) => now.has(file))
+    if (gone.length) throw new MissingFiles(gone)
+    return copies.size > 0
+  }
+  private replace(copies: Map<File, File>) {
+    const addresses = new Map<string, string>()
+    const change = (p: Project) => {
+      const next = withCopies(p, copies, addresses)
+      if (next === p) return p
+      this.made.set(next, this.made.get(p) ?? 0)
+      const cursor = this.cursors.get(p)
+      if (cursor) this.cursors.set(next, cursor)
+      return next
+    }
+    this.project = change(this.project)
+    this.past = this.past.map(change)
+    this.future = this.future.map(change)
+    this.seen = new Set([...this.seen].map((file) => copies.get(file) ?? file))
+    this.view.replaced?.(copies, change)
+    this.tell()
+    this.freeSources()
   }
   /** Waits until the project is stored as it is now, and tries again after a save that failed. With `always` an unchanged project is stored too. Throws the error of the save. */
   async saved(always = false): Promise<void> {
@@ -170,14 +251,18 @@ export class Session {
         this.save()
       }
       const { last } = this
-      await last
+      try {
+        await last
+      } catch (error) {
+        throw isFull(error) ? Error(this.trouble?.text ?? noSpace) : error
+      }
       if (last === this.last && !this.saving) return
     } while (true)
   }
   /** Saves the playhead of a project with several timelines once it rests. Returns a function that calls it off. */
   savePlayhead(): (() => void) | undefined {
     if (!this.ready || !this.project.otherSequences?.length) return
-    const timer = setTimeout(() => void this.write().catch(() => this.say(unsavedStatus)), 350)
+    const timer = setTimeout(() => this.write(), 350)
     return () => clearTimeout(timer)
   }
   /** Frees the files that neither the project nor its history uses. */
@@ -192,6 +277,11 @@ export class Session {
     this.future = []
     this.unsaved = this.failed = false
     this.last = Promise.resolve()
+    clearTimeout(this.timer)
+    this.tries = 0
+    this.trouble = undefined
+    this.seen.clear()
+    this.held = []
   }
   /** Without `save` the stored project stays as it is until the first change. */
   open(project: Project, revision = 0, save = true) {
@@ -318,7 +408,7 @@ export class Session {
           if (planned.next && this.keeper && (origin === 'command' || restored)) {
             const got = await this.keep(planned.next, restored ? 'restore' : 'command', again, restored)
             if (got !== 'again') ticket = got
-            else if (again && base === this.project) throw noVersion(Error(unsavedStatus))
+            else if (again && base === this.project) throw noVersion(Error(keepsTrying.text))
             again = got === 'again'
             continue
           }
@@ -336,6 +426,8 @@ export class Session {
   /** Stores what has to stay of the project before it becomes `next`. */
   private async keep(next: Project, why: Why, always: boolean, from?: string): Promise<Ticket | 'again'> {
     try {
+      // A version reads the files too, also when nothing has to be saved. The save and the version say what is wrong.
+      await this.checkFiles().catch(() => {})
       await this.saved(always)
     } catch (error) {
       throw noVersion(error)

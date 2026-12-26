@@ -349,6 +349,6 @@ test('[UPG-04] without room for the copy the original stays and a notice says so
   })
   await page.reload()
   await expect(s.notice).toContainText('There is not enough free space to keep the original of this project. Your changes are not saved. Free some space, or save the project as a file.')
-  await expect(page.locator('.saved')).toHaveText('Unsaved · check storage')
+  await expect(page.locator('.saved')).toHaveText('Not saved')
   expect((await s.draft('Before')).tracks).toBeUndefined()
 })

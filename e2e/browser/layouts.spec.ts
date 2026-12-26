@@ -8,7 +8,7 @@ async function choose(page: Page, name: string) {
   await page.getByRole('radio', { name, exact: true }).check()
   await page.keyboard.press('Escape')
 }
-const boxes = (page: Page) => page.evaluate(() => Object.fromEntries(['.left', '.viewer', '.right', '.timeline', 'main > .notice'].map((name) => {
+const boxes = (page: Page) => page.evaluate(() => Object.fromEntries(['.left', '.viewer', '.right', '.timeline', 'main .notice'].map((name) => {
   const box = document.querySelector(name)?.getBoundingClientRect()
   return [name.split('.').at(-1), box && { x: box.x, y: box.y, right: box.right, bottom: box.bottom, width: box.width, height: box.height }]
 }))) as Promise<Record<string, { x: number; y: number; right: number; bottom: number; width: number; height: number }>>

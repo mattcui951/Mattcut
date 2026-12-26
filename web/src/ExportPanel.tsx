@@ -40,12 +40,15 @@ export function ExportPanel({
   setFps,
   report,
   abort,
+  readable,
 }: {
   p: Project
   setFps: (fps: number) => void
   report: (message: string) => void
   abort: RefObject<AbortController | null>
   close: () => void
+  /** The project with stored copies in place of files that cannot be read any more. */
+  readable: () => Promise<Project>
 }) {
   const [filename, setFilename] = useState(p.name)
   const [resolution, setResolution] = useState<Resolution>(p.resolution ?? 720)
@@ -113,6 +116,7 @@ export function ExportPanel({
     setProgress(0)
     let blob: Blob | undefined
     try {
+      const p = await readable()
       const audio = await mixdown(p, report)
       controller.signal.throwIfAborted()
       let videoBitrate = 0
@@ -158,7 +162,7 @@ export function ExportPanel({
     setMixing(true)
     setMessage(null)
     try {
-      const audio = await mixdown(p, report)
+      const audio = await mixdown(await readable(), report)
       if (!audio) throw new Error('No audible tracks to export.')
       downloadWav(audio, baseName)
     } catch (error) {

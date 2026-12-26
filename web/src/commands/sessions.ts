@@ -80,6 +80,8 @@ export class Sessions {
       await made(() => session.saved(true))
       this.open.set(id, session)
     } catch (error) {
+      // Otherwise it would try again later and make the project after all.
+      session.close()
       this.owner.letGo(id)
       throw error
     }

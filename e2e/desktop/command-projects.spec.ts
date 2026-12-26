@@ -28,6 +28,9 @@ async function holdRun(s: DesktopStudio) {
     letGo: () => inHidden(s, 'window.go()'),
   }
 }
+const noSpace = 'There is not enough free space, so your last changes are not saved. Free some space, or save the project as a file on another drive.'
+/** Asks before a project opens over changes that are not saved. */
+const question = (s: DesktopStudio) => s.dialog('If you open another project now, they are lost.')
 /** Makes every save of a project in a page fail until `mend` is called. Versions have a database of their own. */
 const breakSaves = `(() => {
   const { put } = IDBObjectStore.prototype
@@ -292,9 +295,9 @@ test('[CLI-23] when the last save fails the project stays where it is, with its 
   ok(await t.ask('state', '--project', one))
   await inHidden(s, breakSaves)
   const unsaved = await t.ask('project', 'set', '--fps', '25', '--project', one)
-  expect([unsaved.code, unsaved.message]).toEqual([5, 'The change was made, but it could not be saved. Made up.'])
+  expect([unsaved.code, unsaved.message]).toEqual([5, 'The change was made, but it could not be saved. ' + noSpace])
   await choose(s, 'One')
-  await expect(s.notice).toContainText('Made up.')
+  await expect(s.notice).toContainText(noSpace)
   await s.page.keyboard.press('Escape')
   expect(await nameInWindow(s)).toBe('Two')
   await inHidden(s, 'window.mend()')
@@ -303,7 +306,9 @@ test('[CLI-23] when the last save fails the project stays where it is, with its 
   await s.page.getByLabel('Project name').fill('Two by hand')
   await s.page.keyboard.press('Escape')
   await choose(s, 'One')
-  await expect(s.notice).toContainText('Unsaved · check storage')
+  await expect(question(s)).toContainText('Your last changes in “Two by hand” are not saved.')
+  await s.page.keyboard.press('Escape')
+  await expect(question(s)).toHaveCount(0)
   await s.page.keyboard.press('Escape')
   expect(await nameInWindow(s)).toBe('Two by hand')
   await s.page.evaluate('window.mend()')
@@ -372,15 +377,16 @@ async function fillStore(s: DesktopStudio, info: TestInfo, everywhere = false) {
   await s.item('m2').click()
   await s.page.keyboard.press('Delete')
   await expect(s.shots).toHaveCount(2)
-  await expect(s.page.locator('.saved')).toHaveText('Unsaved · check storage')
+  await expect(s.page.locator('.saved')).toHaveText('Not saved')
   expect((await s.draft('One')).segments).toHaveLength(3)
 }
 /** Space is made outside MattCut, which does not learn about it. */
 const makeRoom = (s: DesktopStudio) => s.page.evaluate(() => (window as unknown as { makeRoom: () => void }).makeRoom())
-/** `Three` does not open, because the last change of `One` cannot be saved. */
+/** `Three` does not open by itself, because the last change of `One` cannot be saved. */
 async function refuseOpening(s: DesktopStudio) {
   await choose(s, 'Three')
-  await expect(s.notice).toContainText('Unsaved · check storage')
+  await s.button('Keep editing', question(s)).click()
+  await expect(question(s)).toHaveCount(0)
   await s.page.keyboard.press('Escape')
   expect(await nameInWindow(s)).toBe('One')
   await expect(s.shots).toHaveCount(2)
@@ -399,11 +405,9 @@ const manifest = (file: Buffer): Draft => JSON.parse(file.subarray(12, 12 + file
 
 test('[CLI-26] with full storage a person reads why, saves a file, makes room and goes on', async ({ app: s }, info) => {
   await fillStore(s, info)
-  await choose(s, 'Three')
-  await expect(s.notice).toContainText('Unsaved · check storage')
-  await s.page.keyboard.press('Escape')
-  await expect(s.shots).toHaveCount(2)
-  await expect(s.page.locator('.saved')).toHaveText('Unsaved · check storage')
+  await refuseOpening(s)
+  await expect(s.notice).toContainText(noSpace)
+  await expect(s.page.locator('.saved')).toHaveText('Not saved')
 
   await s.click('Projects')
   const { path } = await s.download(() => s.click('Save file'))

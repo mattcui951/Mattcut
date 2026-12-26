@@ -282,15 +282,16 @@ test('the same file twice is one file, and is not kept as long as the project ha
 test('a file is read completely only when another one has its key', async () => {
   const { disk, page, session, id } = await setup(withFiles('p', 'alone@x', 'other@x'))
   reading.bytes.clear()
+  // A key reads 1 MB, and each save looks whether the first byte can be read.
   await command(session, sets(2))
   await edit(session, drops('alone@x'))
   await page.keeper.idle()
   assert.deepEqual(kept(disk), ['alone@x'])
-  assert.ok([...reading.bytes.values()].every((bytes) => bytes <= 1024 * 1024), JSON.stringify([...reading.bytes]))
+  assert.ok([...reading.bytes.values()].every((bytes) => bytes <= 1024 * 1024 + 10), JSON.stringify([...reading.bytes]))
   // Two readings of one record are the same files.
   await page.project.duplicateProject(id, id)
   await edit(session, sets(3))
-  assert.ok(reading.bytes.get('other@x')! <= 1024 * 1024 * 2, String(reading.bytes.get('other@x')))
+  assert.ok(reading.bytes.get('other@x')! <= 1024 * 1024 * 2 + 10, String(reading.bytes.get('other@x')))
   await edit(session, adds('alone@x'))
   await page.keeper.idle()
   assert.deepEqual(kept(disk), [])
@@ -300,13 +301,13 @@ test('a read error or a stop during the comparison keeps the file', async () => 
   const { disk, page, session, id } = await setup(withFiles('p', 'same@x')), before = await whole(page, session.project)
   const version = (await command(session, drops('same@x')))!
   let pieces = 0
-  // The key reads 16 pieces of the new file. After them comes the comparison.
-  reading.wait = async () => { if (++pieces > 16) reading.broken.add('same@x') }
+  // The save reads one byte of the new file, and the key 16 pieces. After them comes the comparison.
+  reading.wait = async () => { if (++pieces > 17) reading.broken.add('same@x') }
   await edit(session, adds('same@x'))
   await page.keeper.idle()
   reading.wait = async () => {}
   reading.broken.clear()
-  assert.ok(pieces > 16)
+  assert.ok(pieces > 17)
   assert.deepEqual(kept(disk), ['same@x'])
   assert.deepEqual(await whole(page, (await page.project.openVersion(id, version)).project), before)
   await edit(session, sets(3))
@@ -332,9 +333,9 @@ test('a kept file goes only after it was read once more, also when the project h
   }
   assert.deepEqual(kept(disk), ['one'])
   assert.deepEqual(await whole(page, (await page.project.openVersion(id, version)).project), before)
-  // The next version compares both and finds them the same. From then on the file cannot be read, so that does not count any more.
+  // The next version compares both and finds them the same. Once the change is saved the file cannot be read, so that does not count any more.
   time.ahead += day
-  reading.wait = async () => { if (disk.rows('mattcut-versions', 'versions').length === 2) reading.broken.add('one') }
+  reading.wait = async () => { if (disk.rows('mattcut-versions', 'versions').length === 2 && disk.rows('mattcut-studio', 'projects')[0].stillSeconds === 2.5) reading.broken.add('one') }
   try {
     assert.ok(await command(session, sets(2.5)))
     await page.keeper.idle()
@@ -385,6 +386,8 @@ test('when no version can be saved the command changes nothing, and a person can
   await assert.rejects(edit(session, sets(4)))
   await assert.rejects(command(session, sets(5)), code(5, noVersion + ' The disk is broken.'))
   assert.equal(session.project.stillSeconds, 4)
+  // Otherwise it keeps trying.
+  session.close()
 })
 test('an edit while the version is made is not lost, and the version has it', async () => {
   const { page, session, id } = await setup(withFiles('p', 'one'))

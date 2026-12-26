@@ -138,13 +138,46 @@ test('[STATE-02] a corrupt file in a batch is skipped by name and the rest are i
   await s.expectDraft(names, ['quad.png'])
 })
 
-test('[STATE-05] a failed save is shown as unsaved', async ({ studio: s, page }) => {
+test('[STATE-05] a failed save is shown until one works, and other notices come beneath it', async ({ studio: s, page }) => {
   await s.start('quad.png')
   await page.evaluate(() => {
+    const { put } = IDBObjectStore.prototype
+    Object.assign(window, { makeRoom: () => { IDBObjectStore.prototype.put = put } })
     IDBObjectStore.prototype.put = () => { throw new DOMException('Quota', 'QuotaExceededError') }
   })
   await page.getByLabel('Flip horizontally').click()
-  await expect(page.locator('.saved')).toHaveText('Unsaved · check storage')
+  await expect(page.locator('.saved')).toHaveText('Not saved')
+  const trouble = s.notice.filter({ hasText: 'There is not enough free space, so your last changes are not saved. Free some space, or save the project as a file on another drive.' })
+  await expect(trouble.getByRole('button')).toHaveText(['Try again', 'Save as file'])
+  // The words and the disk have the colour of an error, but not while a save runs or after one that worked.
+  const failed = 'rgb(255, 145, 109)', colours = () => page.locator('.saved, .saved svg').evaluateAll((all) => all.map((one) => getComputedStyle(one).color))
+  expect(await colours()).toEqual([failed, failed])
+  for (const [button, panel] of [['Projects', 'Projects'], ['Export', 'Export video'], ['Keyboard shortcuts and help', 'Editor help'], ['Settings', 'Settings']]) {
+    await s.click(button)
+    await expect(s.dialog(panel)).toBeVisible()
+    await expect(trouble).toHaveCount(0)
+    await page.keyboard.press('Escape')
+    await expect(trouble).toBeVisible()
+  }
+  await s.shots.first().click()
+  await page.keyboard.press('Control+c')
+  const other = s.notice.filter({ hasText: 'Shot copied' })
+  await expect(other).toBeVisible()
+  const [above, below] = await Promise.all([trouble, other].map((one) => one.boundingBox()))
+  expect(above!.y + above!.height).toBeLessThanOrEqual(below!.y)
+  const { name } = await s.download(() => trouble.getByRole('button', { name: 'Save as file' }).click())
+  expect(name).toMatch(/\.mattcut$/)
+  await s.idle()
+  // It is still there when the other one is gone.
+  await expect(other).toHaveCount(0, { timeout: 8000 })
+  await trouble.getByRole('button', { name: 'Try again' }).click()
+  await expect(trouble).toBeVisible()
+  await expect(page.locator('.saved')).toHaveText('Not saved')
+  await page.evaluate(() => (window as unknown as { makeRoom: () => void }).makeRoom())
+  await trouble.getByRole('button', { name: 'Try again' }).click()
+  await s.saved()
+  await expect(trouble).toHaveCount(0)
+  expect(await colours()).not.toContain(failed)
 })
 
 test('[STATE-07] a progress overlay covers the editor while files are read', async ({ studio: s, page }) => {

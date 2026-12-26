@@ -35,7 +35,7 @@ export const newerVersion =
 export const headLimit = 16777216
 const encoder = new TextEncoder(),
   decoder = new TextDecoder()
-type Entry = { name: string; size: number; type: string }
+type Entry = { name: string; size: number; type: string; lastModified?: number }
 type PackedTrack = Omit<AudioItem, 'file'> & { index: number }
 type PackedTimeline = {
   scene: Omit<TimelineData, 'song' | 'audio'>
@@ -331,7 +331,8 @@ export function downloadBlob(blob: Blob, name: string) {
   setTimeout(() => URL.revokeObjectURL(href), 60000)
 }
 // A length-delimited manifest and uncompressed file slices avoid base64 and copying large video buffers.
-export async function packageProject(project: Project): Promise<Blob> {
+/** `dated` notes the times of the files, by which a saved project knows them again. */
+export async function packageProject(project: Project, dated = false): Promise<Blob> {
   const p = opened(project)
   const { clips } = p
   if (clips.some((c) => c.linked && !c.file))
@@ -390,7 +391,7 @@ export async function packageProject(project: Project): Promise<Blob> {
     clips: items,
     activeSequence: p.activeSequence && { ...p.activeSequence, path: undefined },
     sequences: sequences.length ? sequences : undefined,
-    files: files.map(({ name, type, size }) => ({ name, type, size })),
+    files: files.map(({ name, type, size, lastModified }) => ({ name, type, size, ...(dated && { lastModified }) })),
   }
   const bytes = encoder.encode(JSON.stringify(manifest))
   if (bytes.length > headLimit)
@@ -399,7 +400,7 @@ export async function packageProject(project: Project): Promise<Blob> {
   size.setUint32(0, bytes.length)
   return new Blob([magic, size, bytes, ...files], { type: 'application/octet-stream' })
 }
-export async function unpackProject(file: Blob): Promise<Project> {
+async function readHead(file: Blob) {
   const head = await file.slice(0, 12).arrayBuffer()
   check(head.byteLength === 12 && decoder.decode(head.slice(0, 8)) === magic)
   const len = new DataView(head).getUint32(8)
@@ -424,7 +425,7 @@ export async function unpackProject(file: Blob): Promise<Project> {
   )
   const files = data.files.map((entry) => {
     check(object(entry))
-    const { size, name, type } = entry
+    const { size, name, type, lastModified } = entry
     check(
       Number.isSafeInteger(size) &&
         size > 0 &&
@@ -434,9 +435,15 @@ export async function unpackProject(file: Blob): Promise<Project> {
     )
     const blob = file.slice(cursor, cursor + size)
     cursor += size
-    return new File([blob], name, { type })
+    return new File([blob], name, { type, lastModified })
   })
   check(cursor === file.size)
+  return { data, version, files }
+}
+/** The files in a package, without reading them. */
+export const filesIn = async (file: Blob) => (await readHead(file)).files
+export async function unpackProject(file: Blob): Promise<Project> {
+  const { data, version, files } = await readHead(file)
   const source = (index?: number) => {
     check(index !== undefined && Number.isInteger(index) && index >= 0 && index < files.length)
     return files[index]

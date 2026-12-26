@@ -47,6 +47,7 @@ test('a command is one step and saved before the answer', async () => {
 
 test('after much was written a command waits, but not state and not a person', async () => {
   session.open(example(), 3)
+  await session.saved()
   await pace.save(2e9, async () => {})
   const stop = new AbortController(), before = saves.length
   let ended = false

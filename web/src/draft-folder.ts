@@ -1,3 +1,4 @@
+import { forProjectFile } from './originals'
 import { headLimit, packageProject } from './portable'
 import type { Project } from './project'
 
@@ -146,7 +147,7 @@ export type Moved = 'changed' | 'unknown'
 /** Writes a copy of the project. A file that is not MattCut's own stays as it is, and the copy goes to a new one. */
 export async function writeDraft(folder: DraftFolder, project: Project, signal: AbortSignal): Promise<Moved | undefined> {
   return navigator.locks.request(`mattcut-draft:${folder.id}:${project.id}`, { signal }, async () => {
-    const packed = await packageProject(project)
+    const packed = await packageProject(await forProjectFile(project, false))
     signal.throwIfAborted()
     if ((await readDraftFolder())?.id !== folder.id) throw Error('Folder settings have changed.')
     const key = `${folder.id}/${project.id}`

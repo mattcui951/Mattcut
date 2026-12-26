@@ -44,16 +44,16 @@ export class Desk {
     try {
       await this.session.saved()
     } catch {
-      throw new Kept(this.session.problem)
+      throw new Kept(this.session.trouble?.text)
     }
   }
-  /** Reads a saved project that is about to open. */
-  read<T extends { project: { id: string } }>(id: string, restore: (id: string) => Promise<T>): Promise<T> {
+  /** Reads a saved project that is about to open. With `lose` the changes of the open one are given up. */
+  read<T extends { project: { id: string } }>(id: string, restore: (id: string) => Promise<T>, lose = false): Promise<T> {
     return this.work(async () => {
       await this.take(id)
       let keep = this.isOpen(id)
       try {
-        if (keep) await this.saved()
+        if (keep && !lose) await this.saved()
         const draft = await restore(id)
         // One from before an update opens as a copy.
         keep ||= draft.project.id === id
@@ -63,13 +63,13 @@ export class Desk {
       }
     })
   }
-  /** Leaves the open project after its last save, and lets `show` open the other one. When the save fails nothing changes. */
-  open(id: string, show: () => void): Promise<void> {
+  /** Leaves the open project after its last save, and lets `show` open the other one. When the save fails nothing changes, except with `lose`. */
+  open(id: string, show: () => void, lose = false): Promise<void> {
     return this.work(async () => {
       let left = id
       try {
         await this.take(id)
-        if (this.session.ready) await this.saved()
+        if (this.session.ready && !lose) await this.saved()
         const old = this.session.project.id
         show()
         left = old

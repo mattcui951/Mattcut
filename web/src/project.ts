@@ -1,7 +1,7 @@
 import type { Analysis, Clip, CutOptions, Follow, Guide, Scene, Segment, Track } from './model'
 import { analyzeInWorker, planCuts } from './beats'
 import type { AudioItem, Mix } from './audio'
-import { formatVersion, newerVersion, packageProject, unpackProject } from './portable'
+import { filesIn, formatVersion, newerVersion, packageProject, unpackProject } from './portable'
 import { mainTrack, tolerance, upgradeTimeline, type OldTimeline } from './tracks'
 import { mediaForStorage, restoreMedia } from './links'
 import { footage, opened, outside } from './compounds'
@@ -351,7 +351,7 @@ async function writeProject(open: Project, revision: number, byCommand: boolean)
       if (e instanceof DOMException && e.name === 'QuotaExceededError') throw e
     }
   }
-  const packed = await (await packageProject(p)).arrayBuffer()
+  const packed = await (await packageProject(p, true)).arrayBuffer()
   const { id, name, updated, upgradedFrom } = record
   const message = await put({ id, name, updated, upgradedFrom, formatVersion, revision, packed })
   binaryOnly = true
@@ -457,6 +457,11 @@ async function saved(id: string) {
     req.onsuccess = () => ok(req.result)
     req.onerror = () => bad(req.error)
   })
+}
+/** The files of a saved project. */
+export async function storedFiles(id: string): Promise<File[]> {
+  const p = await saved(id)
+  return !p ? [] : 'packed' in p ? filesIn(new Blob([p.packed])) : filesOf(p)
 }
 /** The states from before changes by commands. The website has none. */
 export const versions = isDesktop ? new Versions(saved) : undefined

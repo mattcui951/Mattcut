@@ -98,6 +98,8 @@ export type Sources = {
   take: (name: string) => { url: string; free: () => void }
   /** Gets the name of a file that cannot be played. */
   failed: (name: string) => void
+  /** The file of a clip itself could not be loaded. */
+  unreadable?: () => void
 }
 
 /** Times that were added up from frames, and the stamps of pictures, are rounded by less than this. */
@@ -165,6 +167,7 @@ class PreviewAsset {
       this.sources?.failed(this.name)
       return
     }
+    this.sources?.unreadable?.()
     if (!this.poster && this.clip.thumb && this.clip.thumb !== this.clip.url) {
       const poster = new Image()
       poster.crossOrigin = 'anonymous'
