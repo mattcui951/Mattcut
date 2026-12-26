@@ -1,14 +1,15 @@
 import { execFileSync } from 'node:child_process'
 import { appendFileSync, copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { results } from '../paths'
 import { expect, fixture, probe } from '../studio'
 import { test as base, type DesktopStudio } from './app'
 
 const noCopies = 'No copies are being saved to your drafts folder. Open Projects to see why.'
 const test = base.extend<{ folder: string }>({
   folder: async ({}, use) => {
-    const parent = realpathSync(mkdtempSync(join(tmpdir(), 'mattcut-drafts-')))
+    // Not in the temporary folder of the system, because Chromium gives no page a folder inside AppData.
+    const parent = realpathSync(mkdtempSync(join(results, 'drafts-')))
     const folder = join(parent, 'Drafts')
     mkdirSync(folder)
     await use(folder)
