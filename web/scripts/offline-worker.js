@@ -24,9 +24,15 @@ const ask = (path, signal) =>
     referrerPolicy: 'no-referrer',
     signal,
   })
+// Chromium runs three downloads of an installing worker at once. An answer that
+// nobody reads keeps its place among them, and the next ones never begin.
+const letGo = (res) => void res.body?.cancel().catch(() => {})
 const requestAsset = async (path) => {
   const res = await ask(path)
-  if (res.status !== 200) throw Error('Static asset unavailable: ' + path)
+  if (res.status !== 200) {
+    letGo(res)
+    throw Error('Static asset unavailable: ' + path)
+  }
   return res
 }
 
@@ -100,6 +106,7 @@ const fillCopy = (options) =>
       let page, number
       if (manifest.privateSite) {
         ;({ page, number } = await requestPrivateEditor())
+        letGo(page)
         if (page.status === 401) await closeCopies()
         if (page.status !== 200 || !validSession(page, clockOf(page)))
           throw Error('Sign in to cache the private editor.')
@@ -120,7 +127,10 @@ const fillCopy = (options) =>
         }),
       )
       if (failure) throw failure
-      page ??= await requestAsset('')
+      if (!page) {
+        page = await requestAsset('')
+        letGo(page)
+      }
       // Preserve the host's security policy but always reference this release's bundles.
       const headers = new Headers(page.headers)
       for (const name of ['content-encoding', 'content-length', 'etag', 'last-modified', 'vary'])
