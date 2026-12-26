@@ -3,7 +3,9 @@ const fs = require('node:fs/promises')
 const os = require('node:os')
 const path = require('node:path')
 const test = require('node:test')
-const { appURL, createAssetHandler, canRequest, isAppPage, matchesAppOrigin } = require('../protocol.cjs')
+const {
+  appURL, permissions, allowsCheck, allowsRequest, createAssetHandler, canRequest, isAppPage, matchesAppOrigin,
+} = require('../protocol.cjs')
 
 async function fixture(t) {
   const folder = await fs.mkdtemp(path.join(os.tmpdir(), 'mattcut-protocol-'))
@@ -64,4 +66,23 @@ test('rejects unrelated hosts, traversals and platform-special paths', async (t)
   assert.equal(matchesAppOrigin('mattcut://untrusted@app/mattcut/index.html'), false)
   assert.equal(canRequest('https://github.com/mattcui951/Mattcut'), false)
   assert.equal(canRequest('file:///example.mp4'), false)
+})
+
+test('only the page of the window has permissions, and a chosen file or folder may be checked without a page', () => {
+  const page = {}, origins = [['mattcut://app/', true], ['mattcut://other/', false], ['https://example.invalid/', false], ['', false]]
+  assert.deepEqual([...permissions], [
+    'clipboard-sanitized-write', 'display-capture', 'fileSystem', 'fullscreen', 'media', 'persistent-storage',
+  ])
+  for (const permission of [...permissions, 'notifications', 'geolocation', 'filesystem', 'unknown'])
+    for (const [origin, own] of origins)
+      for (const isMainFrame of [true, false])
+        for (const [name, contents] of [['window', page], ['another page', {}], ['no page', null], ['no page', undefined]]) {
+          const asked = [permission, origin, isMainFrame, name].join(' ')
+          const window = contents === page && isMainFrame && own && permissions.has(permission)
+          assert.equal(allowsRequest(page, contents, permission, origin, isMainFrame), window, 'request ' + asked)
+          assert.equal(allowsCheck(page, contents, permission, origin, isMainFrame),
+            window || (!contents && permission === 'fileSystem' && own), 'check ' + asked)
+          // Before the window is open and after it was closed.
+          assert.equal(allowsRequest(undefined, contents, permission, origin, isMainFrame), false, 'closed ' + asked)
+        }
 })

@@ -53,6 +53,21 @@ function canRequest(raw) {
   return matchesAppOrigin(raw) || raw.startsWith('blob:') || raw.startsWith('data:')
 }
 
+const permissions = new Set([
+  'clipboard-sanitized-write', 'display-capture', 'fileSystem', 'fullscreen', 'media', 'persistent-storage',
+])
+
+/** What the page of the window may ask for. */
+function allowsRequest(page, contents, permission, origin, isMainFrame) {
+  return !!page && contents === page && isMainFrame && matchesAppOrigin(origin) && permissions.has(permission)
+}
+
+/** Electron names no page when it asks whether a file or folder that was chosen may be used. */
+function allowsCheck(page, contents, permission, origin, isMainFrame) {
+  if (!contents) return permission === 'fileSystem' && matchesAppOrigin(origin)
+  return allowsRequest(page, contents, permission, origin, isMainFrame)
+}
+
 function resourceParts(raw) {
   if (!matchesAppOrigin(raw)) return null
   const { pathname } = new URL(raw)
@@ -120,4 +135,6 @@ async function createAssetHandler(root) {
   }
 }
 
-module.exports = { appURL, scheme, matchesAppOrigin, isAppPage, canRequest, createAssetHandler }
+module.exports = {
+  appURL, scheme, permissions, matchesAppOrigin, isAppPage, canRequest, allowsRequest, allowsCheck, createAssetHandler,
+}

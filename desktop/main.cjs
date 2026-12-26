@@ -2,7 +2,9 @@ const {
   app, BrowserWindow, desktopCapturer, dialog, Menu, protocol, session, shell,
 } = require('electron')
 const path = require('node:path')
-const { appURL, scheme, matchesAppOrigin, isAppPage, canRequest, createAssetHandler } = require('./protocol.cjs')
+const {
+  appURL, scheme, matchesAppOrigin, isAppPage, canRequest, allowsRequest, allowsCheck, createAssetHandler,
+} = require('./protocol.cjs')
 const { createUpdateChecker, updateInterval } = require('./updates.cjs')
 const { applyPerformance, performanceMenu, readPerformance } = require('./performance.cjs')
 
@@ -19,24 +21,17 @@ const mac = process.platform === 'darwin'
 const supportsLoopback = process.platform === 'win32' || (mac && parseInt(process.getSystemVersion(), 10) >= 13)
 const developerMode = !app.isPackaged
 const securePreferences = { sandbox: true, contextIsolation: true, nodeIntegration: false, devTools: developerMode }
-const allowedPermissions = new Set([
-  'clipboard-sanitized-write', 'display-capture', 'fileSystem', 'fullscreen', 'media', 'persistent-storage',
-])
 const credits = new Set([
   'demo/credits.txt', 'speech/notices.txt', 'speakers/NOTICE.txt', 'translation/credits.txt',
   'THIRD-PARTY-NOTICES.txt',
 ].map((file) => appURL + file))
 
-function allowedPermission(contents, permission, origin) {
-  return contents === mainWindow?.webContents && matchesAppOrigin(origin) && allowedPermissions.has(permission)
-}
-
 function configureSession(ses) {
   ses.webRequest.onBeforeRequest(({ url }, callback) => callback({ cancel: !canRequest(url) }))
   ses.setPermissionCheckHandler((contents, permission, origin, { isMainFrame }) =>
-    isMainFrame && allowedPermission(contents, permission, origin))
+    allowsCheck(mainWindow?.webContents, contents, permission, origin, isMainFrame))
   ses.setPermissionRequestHandler((contents, permission, callback, details) =>
-    callback(details.isMainFrame && allowedPermission(contents, permission, details.requestingUrl)))
+    callback(allowsRequest(mainWindow?.webContents, contents, permission, details.requestingUrl, details.isMainFrame)))
 
   ses.setDisplayMediaRequestHandler((request, callback) => {
     const window = mainWindow
