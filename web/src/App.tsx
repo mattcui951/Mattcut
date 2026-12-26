@@ -827,9 +827,12 @@ export default function App() {
       (now.name.trim() || 'MattCut') + '.mattcut',
     )
   }
+  /** The project with stored copies in place of files that cannot be read any more. */
+  const readable = () => session.checkFiles().then(() => session.project, () => session.project)
   const saveCopy = () => run('Packaging media…', saveFile)
   async function duplicate() {
-    await session.saved().catch(() => { throw Error(notDuplicated) })
+    // The copy has no record yet in which its files could be found, so they are looked after here.
+    await session.checkFiles().then(() => session.saved()).catch(() => { throw Error(notDuplicated) })
     const { project: now } = session
     await project({ ...now, id: uid(), upgradedFrom: undefined, name: now.name + ' copy' })
   }
@@ -1345,31 +1348,29 @@ export default function App() {
           removeSong={() => edit({ ...p, song: null, beats: [], duration: p.segments.at(-1)?.end ?? 0 })}
         />
         {layout === 'tall' ? [inspector, viewer] : [viewer, inspector]}
-        {(trouble || msg) && (
-          <div className="notices">
-            {trouble && (
-              <div className="notice" role="status">
-                <span>{trouble.text}</span>
-                <button className="soft" onClick={() => session.retry()}>
-                  Try again
+        <div className="notices">
+          {trouble && (
+            <div className="notice" role="status">
+              <span>{trouble.text}</span>
+              <button className="soft" onClick={() => session.retry()}>
+                Try again
+              </button>
+              {trouble.asFile && (
+                <button className="soft" onClick={() => void saveCopy()}>
+                  Save as file
                 </button>
-                {trouble.asFile && (
-                  <button className="soft" onClick={() => void saveCopy()}>
-                    Save as file
-                  </button>
-                )}
-              </div>
-            )}
-            {msg && (
-              <div className="notice" role="status">
-                <span>{msg}</span>
-                <button title="Dismiss" onClick={() => say('')}>
-                  <X size={14} />
-                </button>
-              </div>
-            )}
-          </div>
-        )}
+              )}
+            </div>
+          )}
+          {msg && (
+            <div className="notice" role="status">
+              <span>{msg}</span>
+              <button title="Dismiss" onClick={() => say('')}>
+                <X size={14} />
+              </button>
+            </div>
+          )}
+        </div>
       </main>
       <Timeline
         key={p.id + ':' + currentSequence(p).id}
@@ -1574,7 +1575,7 @@ export default function App() {
                   includes all original media, even unused clips.
                 </p>
                 {draftFolder.panel}
-                <Templates p={p} project={project} report={say} />
+                <Templates p={p} project={project} readable={readable} report={say} />
                 <ProjectList
                   drafts={recent}
                   current={p.id}
@@ -1706,7 +1707,7 @@ export default function App() {
                 </a>
               </>
             )}
-            {modal === 'export' && <ExportPanel p={p} setFps={(fps) => void act('project set', { fps })} report={say} abort={abort} close={close} readable={() => session.checkFiles().then(() => session.project, () => session.project)} />}
+            {modal === 'export' && <ExportPanel p={p} setFps={(fps) => void act('project set', { fps })} report={say} abort={abort} close={close} readable={readable} />}
           </section>
         </div>
       )}

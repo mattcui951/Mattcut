@@ -10,7 +10,8 @@ import './templates.css'
 
 type Props = { p: Project; report: (message: string) => void }
 
-export function Templates({ p, project, report }: Props & { project: (p: Project) => Promise<void> }) {
+/** `readable` gives the open project with files that can be read, because the new one has no record yet in which they could be found. */
+export function Templates({ p, project, readable, report }: Props & { project: (p: Project) => Promise<void>; readable: () => Promise<Project> }) {
   const heading = useId()
   const picker = useRef<HTMLElement>(null)
   const [selected, select] = useState(templates[0])
@@ -23,7 +24,7 @@ export function Templates({ p, project, report }: Props & { project: (p: Project
     setLoading(true)
     setError('')
     try {
-      const source = footage === 'project' ? { clips: p.clips } : await demo()
+      const source = footage === 'project' ? { clips: (await readable()).clips } : await demo()
       if (!picker.current) return
       await project(createTemplate(selected, source))
       report(`${selected.name} opened. Replace footage in Media → Template slots.`)
