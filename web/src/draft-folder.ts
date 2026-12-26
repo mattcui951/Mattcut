@@ -20,6 +20,7 @@ export function saveProblem(error: unknown) {
   switch (error.name) {
     case 'NotFoundError':
       return 'The folder is missing. Bring it back or choose another one.'
+    case 'InvalidStateError':
     case 'NoModificationAllowedError':
     case 'NotAllowedError':
       return 'MattCut cannot write there. The folder may be read-only, or another program may be using the file.'
@@ -179,4 +180,86 @@ export async function writeDraft(folder: DraftFolder, project: Project, signal: 
       return moved
     }
   })
+}
+
+/** What a write fails with while another program uses the file. */
+const inUse = ['InvalidStateError', 'NoModificationAllowedError']
+const pauses = [2000, 10_000]
+
+/** Writes the newest state of each project to the folder, one after the other. */
+export class DraftQueue {
+  private queue = new Map<string, Project>()
+  /** For each project, how often it was tried again since its last copy, and the timer of its next try. */
+  private tries = new Map<string, { count: number; timer?: ReturnType<typeof setTimeout> }>()
+  private timer?: ReturnType<typeof setTimeout>
+  private active: { folder: DraftFolder; controller: AbortController } | null = null
+  private writing = false
+
+  constructor(
+    private saved: (moved?: Moved) => void,
+    private failed: (error: unknown, denied: boolean) => void,
+    private write = writeDraft,
+  ) {}
+
+  start(folder: DraftFolder) {
+    if (this.active?.folder === folder) return
+    this.stop()
+    this.active = { folder, controller: new AbortController() }
+  }
+
+  stop() {
+    clearTimeout(this.timer)
+    this.tries.forEach(({ timer }) => clearTimeout(timer))
+    this.tries.clear()
+    this.active?.controller.abort()
+    this.active = null
+    this.queue.clear()
+  }
+
+  add(project: Project, now: boolean) {
+    clearTimeout(this.timer)
+    clearTimeout(this.tries.get(project.id)?.timer)
+    this.queue.set(project.id, project)
+    if (now) void this.flush()
+    else this.timer = setTimeout(() => void this.flush(), 650)
+  }
+
+  /** Plans the next try, unless the error is another one or all tries are used up. */
+  private tryAgain(project: Project, error: unknown) {
+    const { id } = project
+    const count = this.tries.get(id)?.count ?? 0
+    if (!(error instanceof DOMException) || !inUse.includes(error.name) || count >= pauses.length) return false
+    // A newer state that came in meanwhile is the next try.
+    const timer = this.queue.has(id) ? undefined : setTimeout(() => this.add(project, true), pauses[count])
+    this.tries.set(id, { count: count + 1, timer })
+    return true
+  }
+
+  private async flush() {
+    if (this.writing) return
+    this.writing = true
+    try {
+      while (this.active && this.queue.size) {
+        const target = this.active
+        const [id, project] = this.queue.entries().next().value!
+        this.queue.delete(id)
+        try {
+          const moved = await this.write(target.folder, project, target.controller.signal)
+          if (this.active !== target) continue
+          this.tries.delete(id)
+          this.saved(moved)
+        } catch (error) {
+          const denied =
+            error instanceof DOMException &&
+            error.name === 'NotAllowedError' &&
+            (await folderPermission(target.folder).catch(() => 'denied')) !== 'granted'
+          if (this.active !== target || this.tryAgain(project, error)) continue
+          if (denied) this.stop()
+          this.failed(error, denied)
+        }
+      }
+    } finally {
+      this.writing = false
+    }
+  }
 }

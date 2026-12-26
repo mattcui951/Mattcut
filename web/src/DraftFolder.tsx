@@ -3,13 +3,13 @@ import { useEffect, useRef, useState } from 'react'
 import type { Project } from './project'
 import {
   chooseDraftFolder,
+  DraftQueue,
   folderPermission,
   readDraftFolder,
   reconnectFolder,
   saveDraftFolder,
   saveProblem,
   supportsDraftFolder,
-  writeDraft,
   type DraftFolder,
   type Moved,
 } from './draft-folder'
@@ -33,19 +33,28 @@ export function useDraftFolder(p: Project, ready: boolean, say: (message: string
   const [busy, setBusy] = useState(false)
   const [status, setStatus] = useState('')
   const supported = supportsDraftFolder()
-  const queue = useRef(new Map<string, Project>())
-  const timer = useRef<number | undefined>(undefined)
-  const active = useRef<{ folder: DraftFolder; controller: AbortController } | null>(null)
-  const writing = useRef(false)
+  const [queue] = useState(
+    () =>
+      new DraftQueue(
+        (moved) => {
+          setFailed(false)
+          setTrouble(false)
+          setStatus((shown) =>
+            moved ? movedStatus[moved] : Object.values(movedStatus).includes(shown) ? shown : 'Draft saved to folder.',
+          )
+        },
+        (error, denied) => {
+          if (denied) setConnected(false)
+          setFailed(!denied)
+          setTrouble(true)
+          setStatus(
+            denied ? 'Folder access expired. Reconnect to resume.' : `Folder save failed. ${saveProblem(error)}`.trim(),
+          )
+        },
+      ),
+  )
   const previousId = useRef(p.id)
   const updates = useRef<BroadcastChannel | null>(null)
-
-  function disconnect() {
-    window.clearTimeout(timer.current)
-    active.current?.controller.abort()
-    active.current = null
-    queue.current.clear()
-  }
 
   useEffect(() => {
     if (!supported) return
@@ -53,7 +62,7 @@ export function useDraftFolder(p: Project, ready: boolean, say: (message: string
     const channel = new BroadcastChannel('mattcut-draft-folder')
     updates.current = channel
     channel.onmessage = () => {
-      disconnect()
+      queue.stop()
       setConnected(false)
       setFolder(null)
       setStatus('Folder settings changed in another tab. Folder saves here are paused.')
@@ -77,62 +86,15 @@ export function useDraftFolder(p: Project, ready: boolean, say: (message: string
       mounted = false
       channel.close()
       updates.current = null
-      disconnect()
+      queue.stop()
     }
   }, [supported])
 
-  async function flush() {
-    if (writing.current) return
-    writing.current = true
-    try {
-      while (active.current && queue.current.size) {
-        const target = active.current
-        const [id, project] = queue.current.entries().next().value!
-        queue.current.delete(id)
-        try {
-          const moved = await writeDraft(target.folder, project, target.controller.signal)
-          if (active.current !== target) continue
-          setFailed(false)
-          setTrouble(false)
-          setStatus((shown) =>
-            moved ? movedStatus[moved] : Object.values(movedStatus).includes(shown) ? shown : 'Draft saved to folder.',
-          )
-        } catch (error) {
-          const denied =
-            error instanceof DOMException &&
-            error.name === 'NotAllowedError' &&
-            (await folderPermission(target.folder).catch(() => 'denied')) !== 'granted'
-          if (active.current !== target) continue
-          if (denied) {
-            disconnect()
-            setConnected(false)
-          }
-          setFailed(!denied)
-          setTrouble(true)
-          setStatus(
-            denied
-              ? 'Folder access expired. Reconnect to resume.'
-              : `Folder save failed. ${saveProblem(error)}`.trim(),
-          )
-        }
-      }
-    } finally {
-      writing.current = false
-    }
-  }
-
   useEffect(() => {
     if (!ready || !connected || !folder) return
-    if (active.current?.folder !== folder) {
-      disconnect()
-      active.current = { folder, controller: new AbortController() }
-    }
-    window.clearTimeout(timer.current)
-    const switched = previousId.current !== p.id
+    queue.start(folder)
+    queue.add(p, previousId.current !== p.id)
     previousId.current = p.id
-    queue.current.set(p.id, p)
-    if (switched) void flush()
-    else timer.current = window.setTimeout(() => void flush(), 650)
   }, [p, ready, connected, folder])
 
   useEffect(() => {
@@ -149,7 +111,7 @@ export function useDraftFolder(p: Project, ready: boolean, say: (message: string
       const granted = (await folderPermission(next)) === 'granted'
       await saveDraftFolder(next)
       updates.current?.postMessage('changed')
-      disconnect()
+      queue.stop()
       setFolder(next)
       setConnected(granted)
       setFailed(false)
@@ -182,7 +144,7 @@ export function useDraftFolder(p: Project, ready: boolean, say: (message: string
     try {
       await saveDraftFolder(null)
       updates.current?.postMessage('stopped')
-      disconnect()
+      queue.stop()
       setFolder(null)
       setConnected(false)
       setStatus('Folder saving stopped. Existing files are still in the folder.')
@@ -191,11 +153,6 @@ export function useDraftFolder(p: Project, ready: boolean, say: (message: string
     } finally {
       setBusy(false)
     }
-  }
-
-  const retry = () => {
-    queue.current.set(p.id, p)
-    void flush()
   }
 
   const panel = (
@@ -234,7 +191,7 @@ export function useDraftFolder(p: Project, ready: boolean, say: (message: string
             </button>
           )}
           {connected && failed && (
-            <button type="button" disabled={busy} onClick={retry}>
+            <button type="button" disabled={busy} onClick={() => queue.add(p, true)}>
               Retry save
             </button>
           )}

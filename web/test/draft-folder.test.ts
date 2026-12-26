@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { test } from 'node:test'
-import { saveDraftFolder, saveProblem, writeDraft, type DraftFolder } from '../src/draft-folder'
+import { test, type TestContext } from 'node:test'
+import { DraftQueue, saveDraftFolder, saveProblem, writeDraft, type DraftFolder } from '../src/draft-folder'
 import { packageProject } from '../src/portable'
 import { blank, type Project } from '../src/project'
 
@@ -110,7 +110,8 @@ test('says why a copy could not be written', () => {
   assert.equal(problem('NoModificationAllowedError'), 'MattCut cannot write there. The folder may be read-only, or another program may be using the file.')
   assert.equal(problem('NotAllowedError'), 'MattCut cannot write there. The folder may be read-only, or another program may be using the file.')
   assert.equal(problem('QuotaExceededError'), 'There is not enough free space.')
-  assert.equal(problem('InvalidStateError'), 'From the browser.')
+  assert.equal(problem('InvalidStateError'), 'MattCut cannot write there. The folder may be read-only, or another program may be using the file.')
+  assert.equal(problem('AbortError'), 'From the browser.')
   assert.equal(saveProblem(Error('Folder settings have changed.')), 'Folder settings have changed.')
   assert.equal(saveProblem(undefined), '')
 })
@@ -277,4 +278,95 @@ test('a second window writes the same project to the same file', async () => {
   const results = await Promise.all([save('One'), save('Two', second.writeDraft), save('Three'), save('Four', second.writeDraft)])
   assert.deepEqual(results, [undefined, undefined, undefined, undefined])
   assert.equal(made.names.length, 1)
+})
+
+/** A queue with a made-up clock. `fails` names the error of the next writes of a project. */
+function queued(t: TestContext) {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const log: string[] = []
+  const fails = new Map<string, string>()
+  const queue = new DraftQueue(
+    () => log.push('saved'),
+    (error) => log.push('failed ' + (error as Error).name),
+    async (_folder, { id, name }) => {
+      log.push(`${id} ${name}`)
+      if (fails.has(id)) throw new DOMException('From the browser.', fails.get(id))
+      return undefined
+    },
+  )
+  queue.start({ id: 'folder' } as DraftFolder)
+  return {
+    queue,
+    fails,
+    add: (id: string, name: string, now = false) => queue.add({ ...blank(), id, name }, now),
+    /** What happens in this time. */
+    async pass(time: number) {
+      t.mock.timers.tick(time)
+      await new Promise((done) => setImmediate(done))
+      return log.splice(0)
+    },
+  }
+}
+
+for (const name of ['InvalidStateError', 'NoModificationAllowedError'])
+  test(`tries again after 2 and after 10 seconds, and then reports ${name}`, async (t) => {
+    const { add, fails, pass } = queued(t)
+    fails.set('a', name)
+    add('a', 'One')
+    assert.deepEqual(await pass(649), [])
+    assert.deepEqual(await pass(1), ['a One'])
+    assert.deepEqual(await pass(1999), [])
+    assert.deepEqual(await pass(1), ['a One'])
+    assert.deepEqual(await pass(9999), [])
+    assert.deepEqual(await pass(1), ['a One', 'failed ' + name])
+    assert.deepEqual(await pass(60_000), [])
+    // Retry save tries at once. The count begins again only after a copy was saved.
+    add('a', 'One', true)
+    assert.deepEqual(await pass(0), ['a One', 'failed ' + name])
+    fails.clear()
+    add('a', 'One', true)
+    assert.deepEqual(await pass(0), ['a One', 'saved'])
+    fails.set('a', name)
+    add('a', 'Two', true)
+    assert.deepEqual(await pass(0), ['a Two'])
+    fails.clear()
+    assert.deepEqual(await pass(2000), ['a Two', 'saved'])
+    assert.deepEqual(await pass(60_000), [])
+  })
+
+test('writes an edit in its usual time while a project waits, and counts it as a try', async (t) => {
+  const { add, fails, pass } = queued(t)
+  fails.set('a', 'InvalidStateError')
+  add('a', 'One', true)
+  assert.deepEqual(await pass(1900), ['a One'])
+  add('a', 'Two')
+  assert.deepEqual(await pass(649), [])
+  assert.deepEqual(await pass(1), ['a Two'])
+  assert.deepEqual(await pass(9999), [])
+  assert.deepEqual(await pass(1), ['a Two', 'failed InvalidStateError'])
+})
+
+test('a project that waits does not hold back another one', async (t) => {
+  const { add, fails, pass } = queued(t)
+  fails.set('a', 'InvalidStateError')
+  add('a', 'One', true)
+  assert.deepEqual(await pass(0), ['a One'])
+  add('b', 'Other', true)
+  assert.deepEqual(await pass(0), ['b Other', 'saved'])
+  fails.clear()
+  assert.deepEqual(await pass(2000), ['a One', 'saved'])
+})
+
+test('stopping ends the waiting, and other errors are reported at once', async (t) => {
+  const { add, fails, pass, queue } = queued(t)
+  fails.set('a', 'InvalidStateError')
+  add('a', 'One', true)
+  assert.deepEqual(await pass(0), ['a One'])
+  queue.stop()
+  queue.start({ id: 'other' } as DraftFolder)
+  assert.deepEqual(await pass(60_000), [])
+  fails.set('a', 'NotFoundError')
+  add('a', 'One', true)
+  assert.deepEqual(await pass(0), ['a One', 'failed NotFoundError'])
+  assert.deepEqual(await pass(60_000), [])
 })

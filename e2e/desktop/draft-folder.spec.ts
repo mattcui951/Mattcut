@@ -137,7 +137,7 @@ test('[DRAFT-08] a folder that may not be written to is reported', async ({ app:
   execFileSync('icacls', [folder, '/deny', '*S-1-1-0:(OI)(CI)(WD,AD)'])
   try {
     await choose(s, folder)
-    await expect(status(s)).toHaveText('Folder save failed. MattCut cannot write there. The folder may be read-only, or another program may be using the file.')
+    await expect(status(s)).toHaveText('Folder save failed. MattCut cannot write there. The folder may be read-only, or another program may be using the file.', { timeout: 20_000 })
     await expect(word(s)).toHaveText('Not saving')
     await expect(s.notice).toHaveText(noCopies)
   } finally {
@@ -306,4 +306,47 @@ test('[DRAFT-13] a folder that Chromium blocks is explained, and another one can
   expect(await answers({ webContents: null })).toEqual(['deny'])
   expect(await answers({ origin: 'https://example.com' })).toEqual(['deny'])
   expect((await boxes()).length).toBe(shown)
+})
+
+/** Lets closing a file fail as when another program reads it: the first times, or always. */
+const failToClose = (s: DesktopStudio, times: number) => s.page.evaluate((times) => {
+  const proto = FileSystemWritableFileStream.prototype, original = proto.close
+  Object.assign(window, { closings: 0 })
+  proto.close = async function () {
+    if (++(window as unknown as { closings: number }).closings > times) return original.call(this)
+    await this.abort()
+    throw new DOMException('The state had changed.', 'InvalidStateError')
+  }
+}, times)
+const closed = (s: DesktopStudio) => s.page.evaluate(() => (window as unknown as { closings: number }).closings)
+
+test('[DRAFT-14] a copy arrives by itself when another program used the file for a moment', async ({ app: s, folder }) => {
+  await start(s)
+  await choose(s, folder)
+  await expect(status(s)).toHaveText('Draft saved to folder.')
+  await failToClose(s, 1)
+  await rename(s, 'In use')
+  await expect.poll(() => closed(s)).toBe(1)
+  expect(names(folder)).toEqual(['Untitled edit'])
+  await expect(word(s)).toHaveText('Connected')
+  await expect(status(s)).toHaveText('Draft saved to folder.')
+  await s.dialog('Projects').getByTitle('Close').click()
+  await expect.poll(() => names(folder)).toEqual(['In use'])
+  expect(await closed(s)).toBe(2)
+  await expect(s.notice).toHaveCount(0)
+})
+
+test('[DRAFT-14] a file that stays in use is reported after three tries', async ({ app: s, folder }) => {
+  await start(s)
+  await choose(s, folder)
+  await expect(status(s)).toHaveText('Draft saved to folder.')
+  await failToClose(s, Infinity)
+  await rename(s, 'In use')
+  await expect.poll(() => closed(s)).toBe(2)
+  await expect(word(s)).toHaveText('Connected')
+  await expect(status(s)).toHaveText('Draft saved to folder.')
+  await expect(word(s)).toHaveText('Not saving', { timeout: 15_000 })
+  await expect(status(s)).toHaveText('Folder save failed. MattCut cannot write there. The folder may be read-only, or another program may be using the file.')
+  expect(await closed(s)).toBe(3)
+  expect(names(folder)).toEqual(['Untitled edit'])
 })
