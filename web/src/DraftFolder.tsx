@@ -127,6 +127,7 @@ export function useDraftFolder(
       await saveDraftFolder(next)
       updates.current?.postMessage('changed')
       queue.stop()
+      queue.justChosen = true
       setFolder(next)
       setConnected(granted)
       setFailed(false)

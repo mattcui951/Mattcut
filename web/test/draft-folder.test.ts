@@ -334,6 +334,32 @@ for (const name of ['InvalidStateError', 'NoModificationAllowedError'])
     assert.deepEqual(await pass(60_000), [])
   })
 
+test('reports at once for a folder that was just chosen, until its first copy', async (t) => {
+  const { add, fails, pass, queue } = queued(t)
+  queue.justChosen = true
+  fails.set('a', 'NoModificationAllowedError')
+  add('a', 'One', true)
+  assert.deepEqual(await pass(0), ['a One', 'failed NoModificationAllowedError'])
+  fails.clear()
+  assert.deepEqual(await pass(1999), [])
+  assert.deepEqual(await pass(1), ['a One', 'saved'])
+  fails.set('a', 'NoModificationAllowedError')
+  add('a', 'Two', true)
+  assert.deepEqual(await pass(0), ['a Two'])
+})
+
+test('ends the tries after three failures for a folder that was just chosen', async (t) => {
+  const { add, fails, pass, queue } = queued(t)
+  queue.justChosen = true
+  fails.set('a', 'InvalidStateError')
+  add('a', 'One', true)
+  const failure = ['a One', 'failed InvalidStateError']
+  assert.deepEqual(await pass(0), failure)
+  assert.deepEqual(await pass(2000), failure)
+  assert.deepEqual(await pass(10_000), failure)
+  assert.deepEqual(await pass(60_000), [])
+})
+
 test('writes an edit in its usual time while a project waits, and counts it as a try', async (t) => {
   const { add, fails, pass } = queued(t)
   fails.set('a', 'InvalidStateError')

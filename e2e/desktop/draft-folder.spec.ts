@@ -142,7 +142,7 @@ test('[DRAFT-08] a folder that may not be written to is reported', async ({ app:
   execFileSync('icacls', [folder, '/deny', '*S-1-1-0:(OI)(CI)(WD,AD)'])
   try {
     await choose(s, folder)
-    await expect(status(s)).toHaveText('Folder save failed. MattCut cannot write there. The folder may be read-only, or another program may be using the file.', { timeout: 20_000 })
+    await expect(status(s)).toHaveText('Folder save failed. MattCut cannot write there. The folder may be read-only, or another program may be using the file.', { timeout: 5000 })
     await expect(word(s)).toHaveText('Not saving')
     await closeProjects(s)
     await expect(s.notice).toHaveText(noCopies)
@@ -150,8 +150,9 @@ test('[DRAFT-08] a folder that may not be written to is reported', async ({ app:
     execFileSync('icacls', [folder, '/remove:d', '*S-1-1-0'])
   }
   await s.click('Projects')
-  await s.click('Retry save')
-  await expect(status(s)).toHaveText('Draft saved to folder.')
+  // The next try comes by itself, at the latest 10 seconds after the second one.
+  await expect(status(s)).toHaveText('Draft saved to folder.', { timeout: 15_000 })
+  await expect(word(s)).toHaveText('Connected')
   expect(names(folder)).toEqual(['Untitled edit'])
 })
 

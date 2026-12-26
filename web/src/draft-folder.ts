@@ -194,6 +194,8 @@ export class DraftQueue {
   private timer?: ReturnType<typeof setTimeout>
   private active: { folder: DraftFolder; controller: AbortController } | null = null
   private writing = false
+  /** The folder was just chosen and has no copy yet, so every error is reported at once. */
+  justChosen = false
 
   constructor(
     private saved: (moved?: Moved) => void,
@@ -247,13 +249,14 @@ export class DraftQueue {
           const moved = await this.write(target.folder, project, target.controller.signal)
           if (this.active !== target) continue
           this.tries.delete(id)
+          this.justChosen = false
           this.saved(moved)
         } catch (error) {
           const denied =
             error instanceof DOMException &&
             error.name === 'NotAllowedError' &&
             (await folderPermission(target.folder).catch(() => 'denied')) !== 'granted'
-          if (this.active !== target || this.tryAgain(project, error)) continue
+          if (this.active !== target || (this.tryAgain(project, error) && !this.justChosen)) continue
           if (denied) this.stop()
           this.failed(error, denied)
         }
