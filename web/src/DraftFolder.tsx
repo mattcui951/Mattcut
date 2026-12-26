@@ -21,7 +21,15 @@ const movedStatus: Record<Moved, string> = {
     'MattCut cannot tell whether the file in the folder was changed elsewhere, so it kept it and now saves to a new file.',
 }
 
-export function useDraftFolder(p: Project, ready: boolean, say: (message: string) => void) {
+const noCopies = 'No copies reach your drafts folder. Click the project name to see why.'
+
+/** While the panel is `shown`, it tells about trouble itself, so the notice does not. */
+export function useDraftFolder(
+  p: Project,
+  ready: boolean,
+  shown: boolean,
+  say: (change: (notice: string) => string) => void,
+) {
   const [folder, setFolder] = useState<DraftFolder | null>(null)
   /** MattCut has access to the folder. */
   const [connected, setConnected] = useState(false)
@@ -29,6 +37,8 @@ export function useDraftFolder(p: Project, ready: boolean, say: (message: string
   const [failed, setFailed] = useState(false)
   /** No copies arrive since the last one that was saved. */
   const [trouble, setTrouble] = useState(false)
+  /** The notice about the present trouble was shown. */
+  const told = useRef(false)
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState(false)
   const [status, setStatus] = useState('')
@@ -64,6 +74,7 @@ export function useDraftFolder(p: Project, ready: boolean, say: (message: string
     channel.onmessage = () => {
       queue.stop()
       setConnected(false)
+      setTrouble(false)
       setFolder(null)
       setStatus('Folder settings changed in another tab. Folder saves here are paused.')
     }
@@ -98,9 +109,13 @@ export function useDraftFolder(p: Project, ready: boolean, say: (message: string
   }, [p, ready, connected, folder])
 
   useEffect(() => {
+    if (shown) say((notice) => notice.replace(noCopies, '').trim())
+    if (!trouble) told.current = false
     // Not before the first project is open, because opening one clears the notice.
-    if (ready && trouble) say('No copies are being saved to your drafts folder. Open Projects to see why.')
-  }, [ready, trouble])
+    if (!ready || shown || !trouble || told.current) return
+    told.current = true
+    say((notice) => (notice ? notice + (/[.?!]$/.test(notice) ? ' ' : '. ') + noCopies : noCopies))
+  }, [ready, shown, trouble])
 
   async function changeFolder() {
     setBusy(true)
@@ -115,6 +130,7 @@ export function useDraftFolder(p: Project, ready: boolean, say: (message: string
       setFolder(next)
       setConnected(granted)
       setFailed(false)
+      setTrouble(!granted)
       setStatus(granted ? '' : 'Folder access was not granted.')
     } catch (error) {
       if (!(error instanceof DOMException) || error.name !== 'AbortError') {
@@ -131,6 +147,7 @@ export function useDraftFolder(p: Project, ready: boolean, say: (message: string
     try {
       const permission = await reconnectFolder(folder)
       setConnected(permission === 'granted')
+      setTrouble(permission !== 'granted')
       setStatus(permission === 'granted' ? '' : 'Folder access was not granted.')
     } catch {
       setStatus('Could not reconnect. Choose the drafts folder again.')
@@ -147,6 +164,7 @@ export function useDraftFolder(p: Project, ready: boolean, say: (message: string
       queue.stop()
       setFolder(null)
       setConnected(false)
+      setTrouble(false)
       setStatus('Folder saving stopped. Existing files are still in the folder.')
     } catch {
       setStatus('Could not stop folder saving. Try again.')

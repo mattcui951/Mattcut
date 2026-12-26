@@ -6,7 +6,7 @@ import { results } from '../paths'
 import { expect, fixture, probe } from '../studio'
 import { test as base, type DesktopStudio } from './app'
 
-const noCopies = 'No copies are being saved to your drafts folder. Open Projects to see why.'
+const noCopies = 'No copies reach your drafts folder. Click the project name to see why.'
 const test = base.extend<{ folder: string }>({
   folder: async ({}, use) => {
     // Not in the temporary folder of the system, because Chromium gives no page a folder inside AppData.
@@ -53,6 +53,7 @@ async function pick(s: DesktopStudio, path: string) {
     await tools.send('Input.dispatchDragEvent', { type, x: 300, y: 300, data: { items: [], files: [path], dragOperationsMask: 1 } })
   await tools.detach()
 }
+const closeProjects = (s: DesktopStudio) => s.dialog('Projects').getByTitle('Close').click()
 async function choose(s: DesktopStudio, folder: string) {
   await pick(s, folder)
   await s.click('Projects')
@@ -112,8 +113,10 @@ test('[DRAFT-07] a missing folder is reported once, and saving goes on when it i
   await rename(s, 'Missing')
   await expect(status(s)).toHaveText('Folder save failed. The folder is missing. Bring it back or choose another one.')
   await expect(word(s)).toHaveText('Not saving')
+  await closeProjects(s)
   await expect(s.notice).toHaveText(noCopies)
   await expect(s.notice).toHaveCount(0, { timeout: 12_000 })
+  await s.click('Projects')
   const before = await asked()
   await rename(s, 'Still missing')
   await expect.poll(asked).toBeGreaterThan(before)
@@ -127,6 +130,8 @@ test('[DRAFT-07] a missing folder is reported once, and saving goes on when it i
   expect(names(folder)).toEqual(['Still missing'])
   rmSync(folder, { recursive: true })
   await rename(s, 'Missing again')
+  await expect(word(s)).toHaveText('Not saving')
+  await closeProjects(s)
   await expect(s.notice).toHaveText(noCopies)
 })
 
@@ -139,10 +144,12 @@ test('[DRAFT-08] a folder that may not be written to is reported', async ({ app:
     await choose(s, folder)
     await expect(status(s)).toHaveText('Folder save failed. MattCut cannot write there. The folder may be read-only, or another program may be using the file.', { timeout: 20_000 })
     await expect(word(s)).toHaveText('Not saving')
+    await closeProjects(s)
     await expect(s.notice).toHaveText(noCopies)
   } finally {
     execFileSync('icacls', [folder, '/remove:d', '*S-1-1-0'])
   }
+  await s.click('Projects')
   await s.click('Retry save')
   await expect(status(s)).toHaveText('Draft saved to folder.')
   expect(names(folder)).toEqual(['Untitled edit'])
@@ -180,8 +187,10 @@ test('[DRAFT-10] a full disk is reported, and the last copy stays', async ({ app
   await rename(s, 'Too large')
   await expect(status(s)).toHaveText('Folder save failed. There is not enough free space.')
   await expect(word(s)).toHaveText('Not saving')
+  await closeProjects(s)
   await expect(s.notice).toHaveText(noCopies)
   expect(names(folder)).toEqual(['Untitled edit'])
+  await s.click('Projects')
   await s.click('Retry save')
   await expect(status(s)).toHaveText('Draft saved to folder.')
   expect(names(folder)).toEqual(['Too large'])
@@ -330,7 +339,7 @@ test('[DRAFT-14] a copy arrives by itself when another program used the file for
   expect(names(folder)).toEqual(['Untitled edit'])
   await expect(word(s)).toHaveText('Connected')
   await expect(status(s)).toHaveText('Draft saved to folder.')
-  await s.dialog('Projects').getByTitle('Close').click()
+  await closeProjects(s)
   await expect.poll(() => names(folder)).toEqual(['In use'])
   expect(await closed(s)).toBe(2)
   await expect(s.notice).toHaveCount(0)
@@ -349,4 +358,56 @@ test('[DRAFT-14] a file that stays in use is reported after three tries', async 
   await expect(status(s)).toHaveText('Folder save failed. MattCut cannot write there. The folder may be read-only, or another program may be using the file.')
   expect(await closed(s)).toBe(3)
   expect(names(folder)).toEqual(['Untitled edit'])
+})
+
+test('[DRAFT-15] the notice does not cover the reason in the panel, and is shown once', async ({ app: s, folder }) => {
+  const away = folder + ' away', openByName = () => s.page.locator('.projectname').click()
+  await start(s)
+  await choose(s, folder)
+  await expect(status(s)).toHaveText('Draft saved to folder.')
+
+  // Trouble that begins and ends while the dialog is open is not said.
+  renameSync(folder, away)
+  await rename(s, 'Away')
+  await expect(word(s)).toHaveText('Not saving')
+  await expect(s.notice).toHaveCount(0)
+  renameSync(away, folder)
+  await s.click('Retry save')
+  await expect(word(s)).toHaveText('Connected')
+  await closeProjects(s)
+  await expect(s.notice).toHaveCount(0)
+
+  // Trouble that is still there is said once, right after closing.
+  await openByName()
+  renameSync(folder, away)
+  await rename(s, 'Away again')
+  await expect(word(s)).toHaveText('Not saving')
+  await expect(s.notice).toHaveCount(0)
+  await closeProjects(s)
+  await expect(s.notice).toHaveText(noCopies)
+  await openByName()
+  await expect(s.notice).toHaveCount(0)
+  await expect(status(s)).toContainText('The folder is missing.')
+  await closeProjects(s)
+  await expect(s.notice).toHaveCount(0)
+
+  // After folder saves were stopped there is no trouble.
+  await openByName()
+  await s.click('Stop folder saves')
+  await closeProjects(s)
+  await expect(s.notice).toHaveCount(0)
+})
+
+test('[DRAFT-15] opening the dialog leaves another sentence of the notice', async ({ app: s, folder }) => {
+  await s.start()
+  await choose(s, folder)
+  await expect(status(s)).toHaveText('Draft saved to folder.')
+  await closeProjects(s)
+  rmSync(folder, { recursive: true })
+  await s.import('quad.png')
+  await expect(s.notice).toHaveText('Media imported. ' + noCopies)
+  await s.click('Projects')
+  await expect(s.notice).toHaveText('Media imported.')
+  await expect(status(s)).toContainText('The folder is missing.')
+  await expect(s.notice).toHaveCount(0, { timeout: 12_000 })
 })
