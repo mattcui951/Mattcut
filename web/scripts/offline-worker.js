@@ -143,7 +143,6 @@ const fillCopy = (options) =>
       await cache.put(root, new Response(manifest.html, { headers }))
       if (
         !(await hasEveryFile()) ||
-        (await cache.keys()).length !== manifest.files.length ||
         (manifest.privateSite && (await signOutNumber()) !== number)
       )
         throw Error('The offline copy is not complete.')
