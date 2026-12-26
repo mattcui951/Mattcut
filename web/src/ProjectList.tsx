@@ -92,7 +92,7 @@ export function ProjectList({ drafts, current, inFolder, open, own, removeForGoo
           </button>
         </div>
         {list?.map(({ id, time, why }) => (
-          <div key={id} className="draft">
+          <div key={id} className="draft version">
             <span>
               {when.format(time)}
               <small>{why === 'command' ? 'Before changes by command' : 'Before a restore'}</small>

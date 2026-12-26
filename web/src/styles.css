@@ -1032,6 +1032,10 @@ footer button {
   padding: 4px 0;
   border-top: 1px solid var(--line);
 }
+/* Begins at the name of its project, after the icon and the gap. */
+.draft.version {
+  margin-left: calc(18px + 7px);
+}
 .draft > :first-child {
   flex: 1;
   min-width: 0;
