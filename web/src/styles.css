@@ -1116,8 +1116,12 @@ main > .notices {
   margin-bottom: 56px;
   max-width: min(560px, 94%);
   z-index: 35;
+  overflow: visible;
+  background: none;
+  pointer-events: none;
 }
 .notice {
+  pointer-events: auto;
   display: flex;
   align-items: center;
   background: #34373f;
