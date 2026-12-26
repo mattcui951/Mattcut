@@ -476,7 +476,8 @@ test('[DRAFT-17] a change by command to another project reaches the folder when 
     expect(await renameByCommand('Two by command', ids.two)).toEqual(later)
     expect(digests()).toEqual(before)
   } finally {
-    // The command started a hidden MattCut, which would hold the profile.
+    // The command started a hidden MattCut. Its helper processes hold files a moment longer.
     await t.end()
+    await expect(() => rmSync(s.profile, { recursive: true, force: true })).toPass({ timeout: 20_000 })
   }
 })
