@@ -9,7 +9,6 @@ const failed = (s: DesktopStudio) => s.dialog('Your last changes are not saved')
 const flip = (s: DesktopStudio) => s.page.getByLabel('Flip horizontally')
 /** The cross of the window, or Alt+F4. */
 const cross = (s: DesktopStudio) => s.app.evaluate(({ BrowserWindow }) => {
-  // The page of the credits is a window too.
   BrowserWindow.getAllWindows().find((one) => one.webContents.getURL() === 'mattcut://app/mattcut/')!.close()
 }).catch(() => {})
 const quit = (s: DesktopStudio) => s.app.evaluate(({ app }) => app.quit()).catch(() => {})
@@ -132,36 +131,34 @@ test('[DSK-54] MattCut closes by itself when a later try of a failed save works'
 })
 
 test('[DSK-47] Quit goes on as a quit, and the cross closes only its window', async ({ app: s, launch }) => {
+  /** A quit closes this window too. */
+  const openSecond = () => s.app.evaluate(({ BrowserWindow }) => { new BrowserWindow({ show: false }) })
   await s.start('quad.png')
-  const openCredits = async () => {
-    await s.page.getByTitle('Keyboard shortcuts and help').click()
-    const [credits] = await Promise.all([s.app.waitForEvent('window'), s.dialog('Editor help').getByRole('link', { name: 'Sample credits' }).click()])
-    await credits.waitForLoadState()
-    await s.page.keyboard.press('Escape')
-    return credits
-  }
-  await openCredits()
+  await openSecond()
   await holdSaves(s.page)
   await flip(s).click()
   await quit(s)
   await expect(saving(s)).toBeVisible()
-  expect(await windows(s)).toBe(2)
+  expect(await windows(s), 'nothing is closed before the save').toBe(2)
   await s.button('Keep editing', saving(s)).click()
   await release(s.page)
   await s.saved()
-  // The quit was called off, so the cross leaves the credits open.
+  await s.app.evaluate(({ app }) => {
+    Object.assign(globalThis, { quits: 0 })
+    app.on('before-quit', () => { (globalThis as unknown as { quits: number }).quits++ })
+  })
   const closed = s.page.waitForEvent('close')
   await cross(s)
   await closed
+  expect(await s.app.evaluate(() => (globalThis as unknown as { quits: number }).quits), 'the quit was called off').toBe(0)
   expect(await windows(s)).toBe(1)
   let end = ended(s)
   await quit(s)
   await end
 
-  const again = await launch(s.profile)
-  await expectFlipped(again)
-  s = again
-  await openCredits()
+  s = await launch(s.profile)
+  await expectFlipped(s)
+  await openSecond()
   await holdSaves(s.page)
   await flip(s).click()
   end = ended(s)

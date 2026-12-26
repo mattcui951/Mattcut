@@ -174,7 +174,11 @@ test('[HELP-04] Log out posts to the site and reloads, and a refusal is reported
 })
 
 test('[HELP-14] Log out waits for a save that goes on', async ({ studio: s, page }) => {
-  const requests = await privatePage(page)
+  const requests = await privatePage(page), asked: string[] = []
+  page.on('dialog', (dialog) => {
+    asked.push(dialog.type())
+    void dialog.accept()
+  })
   await s.start('quad.png')
   await holdSaves(page)
   await page.getByLabel('Flip horizontally').click()
@@ -185,7 +189,7 @@ test('[HELP-14] Log out waits for a save that goes on', async ({ studio: s, page
   const reloaded = page.waitForEvent('load')
   await release(page)
   await reloaded
-  expect(requests).toEqual(['POST'])
+  expect([requests, asked]).toEqual([['POST'], []])
   await s.idle()
   await flipped(s)
 })

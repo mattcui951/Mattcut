@@ -198,9 +198,9 @@ async function leave() {
   if (asking) return
   asking = true
   const window = mainWindow, run = runInWindow
-  let gone = false, may
+  let state
   try {
-    while (!(may = await askPage(run))) {
+    while (!(state = await askPage(run))) {
       const { response } = await dialog.showMessageBox(window, {
         type: 'warning',
         message: 'MattCut is not answering.',
@@ -210,31 +210,27 @@ async function leave() {
         cancelId: 0,
         noLink: true,
       })
-      if (response !== 1) continue
-      gone = true
-      break
+      if (response === 1) break
     }
   } catch {
-    gone = true
+    // The page is gone, and its changes with it.
   }
   asking = false
-  if (!gone && may !== 'saved') {
+  if (state && state !== 'saved') {
     // The page has its question already. That it answers now was all there was to learn.
     if (waiting) return
     waiting = true
-    may = await run('mattcutClosing.mayClose()').catch(() => { gone = true })
+    const may = await run('mattcutClosing.mayClose()').catch(() => true)
     waiting = false
-    if (!gone && !may) {
+    if (!may) {
       quitting = restarting = false
       return
     }
   }
   if (window.isDestroyed()) return
   mayClose = true
-  // A page that does not answer cannot close its window.
-  if (gone) window.destroy()
   if (quitting) app.quit()
-  else if (!gone) window.close()
+  else window.close()
 }
 
 /** Runs scripts in the page of a window once it has loaded. A script in a page that is gone never ends by itself. */
