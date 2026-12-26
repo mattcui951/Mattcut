@@ -1,12 +1,12 @@
 # MattCut Web
 
-The Tonalette site uses a shared password for the editor and review. Sign in online once per browser session, which lasts up to seven days. **Help > Log out** ends access to both. Local drafts stay in the browser profile. Use separate browser profiles on shared computers. Self-hosted builds and desktop apps work independently.
+The desktop app and local builds need no password. A build made for a private site asks for the password of that site, and **Help > Log out** ends the access. Local drafts stay in the browser profile. Use separate browser profiles on shared computers.
 
-Open [MattCut](https://tonalette.com/mattcut/) in current desktop Safari on macOS or Chrome on macOS or Windows. The built-in Teton Sunrise example is immediately playable with Space. Open **Projects** next to Undo for a new project, another browser draft, the sample, or a portable project file. On a narrow screen use the project name for the same menu.
+Open the [desktop app](https://github.com/mattcui951/Mattcut/releases/latest), or your own build in current desktop Safari on macOS or Chrome on macOS or Windows. The built-in Teton Sunrise example is immediately playable with Space. Open **Projects** next to Undo for a new project, another browser draft, the sample, or a portable project file. On a narrow screen use the project name for the same menu.
 
 ## Check a browser
 
-Open [Browser check](https://tonalette.com/mattcut/?check=1) on the computer you plan to use and select **Run check**. Keep the tab visible. MattCut imports a sample video, photo and soundtrack, cuts on a beat, adds a caption, saves and reopens a temporary project, mixes audio and exports a two-second 720p video. It checks playback and decodes the sound. Press play and unmute to hear the result.
+Add `?check=1` to the address of your build on the computer you plan to use and select **Run check**. Keep the tab visible. MattCut imports a sample video, photo and soundtrack, cuts on a beat, adds a caption, saves and reopens a temporary project, mixes audio and exports a two-second 720p video. It checks playback and decodes the sound. Press play and unmute to hear the result.
 
 The test uses a separate temporary database and leaves your drafts closed. **Copy results** lets you share the text yourself. It does not test camera permissions, speech models, long projects or every codec. Try current desktop Chrome if your browser cannot complete a step.
 
@@ -23,7 +23,7 @@ Open **Text > Caption templates** to search six styles and preview them. Choose 
 
 Import footage with speech or a voice recording. Open **Text > Auto captions**, choose the source and language, then choose **Generate captions**. Selecting a single source isolates it from the rest of the mix, even when muted. Full timeline mix uses the audible levels and fades. You can keep or replace existing captions without removing titles.
 
-The default [Whisper Base](https://huggingface.co/Xenova/whisper-base) loads about 80 MB plus runtime files on first use. Choose [Whisper Tiny](https://huggingface.co/Xenova/whisper-tiny) for faster recognition with a smaller download (about 66 MB including the runtime). Both run with WebAssembly on the device. See the [small English accuracy benchmark](test/speech-accuracy.md). Source audio and text stay local. After the editor and speech files finish caching, reopen the same [editor URL](https://tonalette.com/mattcut/) offline in that browser. Storage eviction, private browsing or disabled service workers can require another download. See [speech credits](public/speech/notices.txt).
+The default [Whisper Base](https://huggingface.co/Xenova/whisper-base) loads about 80 MB plus runtime files on first use. Choose [Whisper Tiny](https://huggingface.co/Xenova/whisper-tiny) for faster recognition with a smaller download (about 66 MB including the runtime). Both run with WebAssembly on the device. See the [small English accuracy benchmark](test/speech-accuracy.md). Source audio and text stay local. After the editor and speech files finish caching, reopen the same address offline in that browser. Storage eviction, private browsing or disabled service workers can require another download. See [speech credits](public/speech/notices.txt).
 
 For simultaneous voices, choose **Speaker recording > Separate tracks** and select one audible recording per speaker, or use **Split stereo** with one microphone on each channel. Labels follow the recordings. Keep both cues when their times overlap. A single mixed recording can lose words or assign the wrong speaker. Splitting ordinary stereo music does not separate the voices.
 
