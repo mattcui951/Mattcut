@@ -1,8 +1,8 @@
 import { execFileSync } from 'node:child_process'
-import { appendFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync } from 'node:fs'
+import { appendFileSync, copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { expect } from '../studio'
+import { expect, fixture, probe } from '../studio'
 import { test as base, type DesktopStudio } from './app'
 
 const noCopies = 'No copies are being saved to your drafts folder. Open Projects to see why.'
@@ -28,8 +28,8 @@ const word = (s: DesktopStudio) => panel(s).locator('.draft-folder-path span')
 const status = (s: DesktopStudio) => panel(s).getByRole('status')
 const rename = (s: DesktopStudio, name: string) => s.page.getByLabel('Project name').fill(name)
 
-/** Chooses a real folder. Only the system's window is left out: dropping the folder on the page gives the same handle. */
-async function choose(s: DesktopStudio, folder: string) {
+/** Makes the pickers choose a real file or folder. Only the system's window is left out: dropping it on the page gives the same handle. */
+async function pick(s: DesktopStudio, path: string) {
   await s.page.evaluate(() => {
     const stop = new AbortController()
     const picked = new Promise<unknown>((done) => {
@@ -42,12 +42,15 @@ async function choose(s: DesktopStudio, folder: string) {
           done((event.dataTransfer!.items[0] as unknown as { getAsFileSystemHandle(): Promise<unknown> }).getAsFileSystemHandle())
         }, { capture: true, signal: stop.signal })
     })
-    Object.assign(window, { showDirectoryPicker: () => picked })
+    Object.assign(window, { showDirectoryPicker: () => picked, showSaveFilePicker: () => picked, showOpenFilePicker: async () => [await picked] })
   })
   const tools = await s.page.context().newCDPSession(s.page)
   for (const type of ['dragEnter', 'dragOver', 'drop'] as const)
-    await tools.send('Input.dispatchDragEvent', { type, x: 300, y: 300, data: { items: [], files: [folder], dragOperationsMask: 1 } })
+    await tools.send('Input.dispatchDragEvent', { type, x: 300, y: 300, data: { items: [], files: [path], dragOperationsMask: 1 } })
   await tools.detach()
+}
+async function choose(s: DesktopStudio, folder: string) {
+  await pick(s, folder)
   await s.click('Projects')
   await s.click('Choose drafts folder')
 }
@@ -171,4 +174,73 @@ test('[DRAFT-10] a full disk is reported, and the last copy stays', async ({ app
   await s.click('Retry save')
   await expect(status(s)).toHaveText('Draft saved to folder.')
   expect(names(folder)).toEqual(['Too large'])
+})
+
+test('[DRAFT-11] an export is saved to a real file', async ({ app: s, folder }) => {
+  test.slow()
+  const file = join(folder, 'video.mp4')
+  writeFileSync(file, '')
+  await s.start('clip.mp4')
+  await pick(s, file)
+  await s.click('Export')
+  await s.click('Export video')
+  const dialog = s.dialog('Export video')
+  await s.button('Save as…', dialog).click({ timeout: 90_000 })
+  await expect(dialog.getByRole('status').filter({ hasText: 'Saved video.mp4' })).toBeVisible()
+  const saved = probe(file)
+  expect(saved).toMatchObject({ width: 1280, height: 720 })
+  expect(saved.duration).toBeCloseTo(3, 0)
+})
+
+test('[DRAFT-11] a recording is saved to a real file', async ({ launch, folder }) => {
+  test.slow()
+  const file = join(folder, 'recording.mp4')
+  writeFileSync(file, '')
+  const s = await launch(undefined, '--use-fake-device-for-media-stream')
+  await s.start()
+  await pick(s, file)
+  await s.click('Record media')
+  const dialog = s.page.getByRole('dialog', { name: /Record media|Review recording/ })
+  await dialog.getByText('Camera', { exact: true }).click()
+  await s.button('Start recording', dialog).click()
+  await expect(s.button('Stop recording', dialog)).toBeVisible({ timeout: 15_000 })
+  const live = dialog.getByLabel('Live capture preview')
+  const time = () => live.evaluate((video: HTMLVideoElement) => video.currentTime)
+  const from = await time()
+  await expect.poll(time).toBeGreaterThan(from + 1)
+  await s.button('Stop recording', dialog).click()
+  await s.button('Save as…', dialog).click()
+  await expect(dialog.getByRole('status').filter({ hasText: 'Saved recording.mp4.' })).toBeVisible()
+  const saved = probe(file)
+  expect(saved.video).toBeTruthy()
+  expect(saved.width).toBeGreaterThan(0)
+})
+
+test('[DRAFT-12] a linked file is there after a restart without a question, and is missing after it was moved', async ({ launch, folder }) => {
+  const file = join(folder, 'linked.mp4'), missing = (s: DesktopStudio) => s.page.locator('.linked-missing')
+  copyFileSync(fixture('clip.mp4'), file)
+  let s = await launch()
+  await s.start()
+  await pick(s, file)
+  await s.page.locator('.linked-media summary').click()
+  await s.click('Link files')
+  await expect(s.page.locator('.linked-status')).toHaveText('Linked 1 file.')
+  await expect(s.shots).toHaveCount(1)
+  await s.saved()
+  expect((await s.draft()).clips[0]).toMatchObject({ name: 'linked.mp4', linkedIdentity: { name: 'linked.mp4' } })
+
+  await s.app.close()
+  s = await launch(s.profile)
+  await expect(s.shots).toHaveCount(1)
+  await expect(s.page.locator('.linked-count')).toHaveText('1')
+  await expect(missing(s)).toHaveCount(0)
+  await s.expectPixel(0.25, 0.25, [255, 0, 0])
+
+  await s.app.close()
+  renameSync(file, join(folder, 'moved.mp4'))
+  s = await launch(s.profile)
+  await expect(s.notice).toHaveText('Video unavailable here. Relink it in Media or try Chrome. Only a still preview is shown.')
+  await expect(missing(s)).toHaveText('1 missing')
+  await s.click('Restore access to linked.mp4')
+  await expect(s.page.locator('.linked-status')).toHaveText('linked.mp4 is missing or has changed. Choose the folder containing the original.')
 })
