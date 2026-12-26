@@ -1,4 +1,4 @@
-import { changes, content, importAndMove, oneEdit, original, severalEdits } from '../moved'
+import { changes, content, importAndMove, oneEdit, openAndMove, original, severalEdits } from '../moved'
 import { expect } from '../studio'
 import { test as base } from './app'
 import { Terminal } from './terminal'
@@ -22,6 +22,15 @@ test('[ORIG-02] several edits are there after a restart when the original of an 
   await s.app.close()
   s = await launch(s.profile)
   expect(await content(s)).toEqual({ ratio: '9:16', shots: 2, titles: ['Holiday'], whole: true })
+})
+
+test('[ORIG-16] edits of an opened project file are there after a restart when that file was deleted', async ({ launch, original }) => {
+  let s = await launch()
+  await openAndMove(s, original, changes.deleted)
+  await oneEdit(s)
+  await s.app.close()
+  s = await launch(s.profile)
+  expect(await content(s)).toEqual({ ratio: '9:16', shots: 1, titles: [], whole: true })
 })
 
 test('[ORIG-12] a change by command and its version have the video after the original was deleted', async ({ launch, original }) => {

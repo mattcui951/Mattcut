@@ -149,7 +149,7 @@ test('[STATE-05] a failed save is shown until one works, and other notices come 
   await expect(page.locator('.saved')).toHaveText('Not saved')
   const trouble = s.notice.filter({ hasText: 'There is not enough free space, so your last changes are not saved. Free some space, or save the project as a file on another drive.' })
   await expect(trouble.getByRole('button')).toHaveText(['Try again', 'Save as file'])
-  await s.canvas.click()
+  await s.shots.first().click()
   await page.keyboard.press('Control+c')
   const other = s.notice.filter({ hasText: 'Shot copied' })
   await expect(other).toBeVisible()

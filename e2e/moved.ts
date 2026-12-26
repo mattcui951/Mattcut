@@ -1,6 +1,7 @@
-import { copyFileSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync } from 'node:fs'
+import { copyFileSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { results } from './paths'
+import { project, shot } from './project'
 import { expect, fixture, type Studio } from './studio'
 
 /** A video of its own for each test, because its original is moved away. */
@@ -29,6 +30,26 @@ export async function importAndMove(s: Studio, file: string, change: (file: stri
   s.allow(/ERR_FILE_NOT_FOUND/)
   change(file)
   // The page has the file on the disk, and no copy of it.
+  expect(await readable()).toBe(false)
+}
+/** Opens a project file, and changes it once the project is saved. Its media are parts of that file. */
+export async function openAndMove(s: Studio, video: string, change: (file: string) => void) {
+  const file = video.replace('.mp4', '.mattcut')
+  writeFileSync(file, project({ segments: [shot('a', 'clip', 0, 3)] }))
+  await s.open()
+  await s.page.evaluate(() => addEventListener('change', ({ target }) => {
+    const [whole] = (target as HTMLInputElement).files!
+    Object.assign(window, { part: new File([whole.slice(100, 1000)], 'part') })
+  }, { capture: true, once: true }))
+  await s.click('Projects')
+  await s.page.getByLabel('Open MattCut project').setInputFiles(file)
+  await s.idle()
+  await expect(s.shots).toHaveCount(1)
+  await s.saved()
+  const readable = () => s.page.evaluate(() => (window as unknown as { part: File }).part.slice(0, 1).arrayBuffer().then(() => true, () => false))
+  expect(await readable()).toBe(true)
+  s.allow(/ERR_FILE_NOT_FOUND/)
+  change(file)
   expect(await readable()).toBe(false)
 }
 const ratio = (s: Studio) => s.page.getByLabel('Canvas aspect ratio')

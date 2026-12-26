@@ -1,7 +1,7 @@
 import { mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { changes, content, importAndMove, oneEdit, original, severalEdits } from '../moved'
+import { changes, content, importAndMove, oneEdit, openAndMove, original, severalEdits } from '../moved'
 import { expect, fixture, test as base, type Studio } from '../studio'
 
 /** The browser of a person keeps its data on the disk. The usual page of the tests keeps it in memory, where a save does not read the media. */
@@ -74,9 +74,9 @@ test('[ORIG-06] undo of a deleted clip brings back its picture after the origina
   await s.page.getByLabel('Import footage and music').setInputFiles(original)
   await s.idle()
   await s.saved()
+  await s.shots.first().click()
   const picture = await s.picture()
   await s.edits((draft) => draft.clips.length, async () => {
-    await s.shots.first().click()
     await s.page.keyboard.press('Delete')
     await s.page.getByTitle('Remove holiday.mp4').click()
   }, 0)
@@ -106,6 +106,32 @@ test('[ORIG-07] the preview comes back by itself when it cannot load the origina
   changes.renamed(original)
   await s.seek(start + 1)
   await expect.poll(() => s.picture()).toBe(wanted)
+})
+
+for (const [name, open] of [
+  ['a duplicate', (s: Studio) => s.click('Duplicate')],
+  ['a template with the media of the project', async (s: Studio) => {
+    await s.page.getByLabel('Template footage').selectOption('project')
+    await s.click('Use template')
+  }],
+] as const)
+  test(`[ORIG-14] ${name} has the whole video when its original was renamed after the last save`, async ({ studio: s, original }) => {
+    await importAndMove(s, original, changes.renamed)
+    const { id } = await s.draft()
+    await s.click('Projects')
+    await open(s)
+    await expect.poll(async () => (await s.draft()).id).not.toBe(id)
+    await s.saved()
+    await expect(s.notice.filter({ hasText: 'holiday.mp4' })).toHaveCount(0)
+    await s.page.reload()
+    expect(await content(s)).toMatchObject({ whole: true })
+  })
+
+test('[ORIG-15] edits of an opened project file are there after a reload when that file was renamed', async ({ studio: s, original }) => {
+  await openAndMove(s, original, changes.renamed)
+  await oneEdit(s)
+  await s.page.reload()
+  expect(await content(s)).toEqual({ ratio: '9:16', shots: 1, titles: [], whole: true })
 })
 
 test('[ORIG-08] a project file has the whole video after its original is gone', async ({ studio: s, original }) => {
@@ -172,6 +198,7 @@ test('[ORIG-10] another project opens over unsaved changes only after a question
   await expect(nameOf(s)).toHaveText('Trip')
   await s.page.keyboard.press('Escape')
   await openOther(s)
+  await expect(question).toBeVisible()
   await mend(s)
   await s.button('Try again', question).click()
   await expect(nameOf(s)).toHaveText('Other')
@@ -184,6 +211,7 @@ test('[ORIG-11] changes that are given up are gone, and the other project is sav
   await s.page.getByLabel('Canvas aspect ratio').selectOption('9:16')
   await expect(s.page.locator('.saved')).toHaveText('Not saved')
   await openOther(s)
+  await expect(s.button('Open without saving')).toBeVisible()
   await mend(s)
   await s.click('Open without saving')
   await expect(nameOf(s)).toHaveText('Other')
