@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { results } from '../paths'
 import { expect, fixture, probe } from '../studio'
 import { test as base, type DesktopStudio } from './app'
+import { Terminal } from './terminal'
 
 const noCopies = 'No copies reach your drafts folder. Click the project name to see why.'
 const test = base.extend<{ folder: string }>({
@@ -417,4 +418,18 @@ test('[DRAFT-15] opening the dialog leaves another sentence of the notice', asyn
   await expect(s.notice).toHaveText('Media imported.')
   await expect(status(s)).toContainText('The folder is missing.')
   await expect(s.notice).toHaveCount(0, { timeout: 12_000 })
+})
+
+test('[DRAFT-16] a change by command to the project in the window reaches the folder', async ({ app: s, folder }) => {
+  test.slow()
+  await start(s)
+  await choose(s, folder)
+  await expect(status(s)).toHaveText('Draft saved to folder.')
+  await closeProjects(s)
+  const [file] = Object.keys(copies(folder))
+  const { code, notes } = await new Terminal(s.profile).ask('project', 'rename', 'By command', '--project', 'current')
+  // No note, because the window writes the copy at once.
+  expect({ code, notes }).toEqual({ code: 0, notes: [] })
+  await expect(s.page.locator('.projectname')).toHaveText('By command')
+  await expect.poll(() => copies(folder)).toEqual({ [file]: 'By command' })
 })
