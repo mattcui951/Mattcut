@@ -28,10 +28,13 @@ async function holdRun(s: DesktopStudio) {
     letGo: () => inHidden(s, 'window.go()'),
   }
 }
-/** Makes every save in a page fail until `mend` is called. */
+/** Makes every save of a project in a page fail until `mend` is called. Versions have a database of their own. */
 const breakSaves = `(() => {
   const { put } = IDBObjectStore.prototype
-  IDBObjectStore.prototype.put = () => { throw new DOMException('Made up.', 'QuotaExceededError') }
+  IDBObjectStore.prototype.put = function (...values) {
+    if (this.transaction.db.name === 'mattcut-studio') throw new DOMException('Made up.', 'QuotaExceededError')
+    return put.apply(this, values)
+  }
   window.mend = () => { IDBObjectStore.prototype.put = put }
 })()`
 /** Puts a changed copy of the record of the latest project beside it. */
@@ -106,6 +109,8 @@ test('[CLI-13] state changes no byte of the record, and an original from before 
   expect(await record(s, one)).toBe(before)
 
   await choose(s, 'One')
+  // Opening saves it, so that it is the latest.
+  await s.expectDraft((draft) => draft.name, 'One')
   await s.saved()
   await putOld(s, 'old-1')
   const old = await record(s, 'old-1')
