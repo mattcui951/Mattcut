@@ -626,6 +626,76 @@
         ]
       },
       {
+        "name": "export",
+        "about": "Saves the project as a video or sound file.",
+        "details": [],
+        "usage": "mattcut export --out <out> [--resolution <480|720|1080|1440|2160>] [--quality <auto|small|high>] [--bitrate <number>] [--encoder <automatic|graphics-card|processor>] [--overwrite] --project <project>",
+        "examples": [
+          "mattcut export --project current --out trip.mp4",
+          "mattcut export --project current --out trip.mp4 --resolution 1080 --quality high",
+          "mattcut export --project current --out trip.wav"
+        ],
+        "changes": false,
+        "parameters": [
+          {
+            "name": "out",
+            "type": "text",
+            "needed": true,
+            "about": "The .mp4, .mov, .webm or .wav file to write."
+          },
+          {
+            "name": "resolution",
+            "type": "choice",
+            "choices": [
+              480,
+              720,
+              1080,
+              1440,
+              2160
+            ],
+            "unit": "pixels",
+            "about": "The short edge of the picture.",
+            "default": "that of the project"
+          },
+          {
+            "name": "quality",
+            "type": "choice",
+            "choices": [
+              "auto",
+              "small",
+              "high"
+            ],
+            "about": "How MattCut balances file size and picture quality.",
+            "default": "auto"
+          },
+          {
+            "name": "bitrate",
+            "type": "number",
+            "whole": true,
+            "min": 100,
+            "max": 100000,
+            "unit": "kbps",
+            "about": "The bitrate of the picture in kbps."
+          },
+          {
+            "name": "encoder",
+            "type": "choice",
+            "choices": [
+              "automatic",
+              "graphics-card",
+              "processor"
+            ],
+            "about": "What encodes the picture.",
+            "default": "the one chosen in Export"
+          },
+          {
+            "name": "overwrite",
+            "type": "switch",
+            "about": "Replaces a file that is there already."
+          }
+        ]
+      },
+      {
         "name": "help",
         "about": "Shows how to work, or everything about one command.",
         "details": [],

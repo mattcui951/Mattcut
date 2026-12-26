@@ -18,4 +18,5 @@ else {
     return converse(message, carryOut)
   }
   void import('./main')
+  if (isDesktop) void Promise.all([import('./command-exports'), import('./cache')]).then(([{ watchExports }, { pauseJobs }]) => watchExports((on) => pauseJobs('command export', on)))
 }

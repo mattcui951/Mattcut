@@ -80,6 +80,10 @@ export type EncoderChoice = keyof typeof encoders
 const videoBitrates = { 480: 2_000_000, 720: 4_000_000, 1080: 8_000_000, 1440: 16_000_000, 2160: 35_000_000 }
 export const defaultVideoBitrate = (height: Resolution) => videoBitrates[height]
 
+/** The bitrate that an export of this height aims at. */
+export const videoBitrate = (quality: 'auto' | 'small' | 'high', height: Resolution) =>
+  defaultVideoBitrate(height) * { auto: 1, small: 0.5, high: 1.5 }[quality]
+
 export type Beat = { time: number; strength: number; manual?: boolean }
 export type Analysis = { beats: Beat[]; bpm: number; peaks: number[]; accents: number[]; sections: number[] }
 export type Clip = {

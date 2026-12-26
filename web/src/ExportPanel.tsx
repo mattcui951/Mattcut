@@ -4,11 +4,13 @@ import { downloadWav, mixdown } from './audio'
 import { shownClips } from './compounds'
 import { clock, type Project } from './project'
 import { useStoredChoice } from './choice'
+import { encoderKey } from './stored-choice'
 import {
   defaultVideoBitrate,
   encoders,
   exportDimensions,
   resolutions,
+  videoBitrate,
   type EncoderChoice,
   type Resolution,
 } from './model'
@@ -49,7 +51,7 @@ export function ExportPanel({
   const [resolution, setResolution] = useState<Resolution>(p.resolution ?? 720)
   const [format, setFormat] = useState<Format>('auto')
   const [quality, setQuality] = useState<Quality>('auto')
-  const [encoder, setEncoder] = useStoredChoice<EncoderChoice>('mattcut-encoder', encoders, 'no-preference')
+  const [encoder, setEncoder] = useStoredChoice<EncoderChoice>(encoderKey, encoders, 'no-preference')
   const [unsupported, setUnsupported] = useState<Resolution[]>([])
   const [customBitrate, setCustomBitrate] = useState('')
   const [progress, setProgress] = useState<number | null>(null)
@@ -71,14 +73,7 @@ export function ExportPanel({
   }, [exporting])
   const canPick = window.isSecureContext && typeof (window as PickerWindow).showSaveFilePicker === 'function'
   const standard = defaultVideoBitrate(resolution)
-  const target =
-    quality === 'custom'
-      ? Number(customBitrate) * 1000
-      : quality === 'small'
-        ? standard / 2
-        : quality === 'high'
-          ? standard * 1.5
-          : standard
+  const target = quality === 'custom' ? Number(customBitrate) * 1000 : videoBitrate(quality, resolution)
   const validBitrate = Number.isInteger(target / 1000) && target >= 100_000 && target <= 100_000_000
   const baseName =
     (filename.trim() || p.name.trim() || 'MattCut')

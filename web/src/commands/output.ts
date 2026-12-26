@@ -1,8 +1,13 @@
+import { encodeWav, mixdown } from '../audio'
+import { exportAlone } from '../command-exports'
 import { shownClips } from '../compounds'
 import { drawPicture } from '../export-client'
-import { exportDimensions, type Resolution } from '../model'
+import { cleanExports, sizeText } from '../export-file'
+import { encoders, exportDimensions, frameRate, videoBitrate, type EncoderChoice, type Resolution } from '../model'
 import { packageProject } from '../portable'
 import type { Project } from '../project'
+import { dismissExport, exportVideo, type VideoFormat } from '../render'
+import { encoderKey, storedChoice } from '../stored-choice'
 import { CommandError, reasonOf, rounded, type Command, type Parameter, type Values } from './command'
 import type { Port } from './port'
 import { settings } from './project'
@@ -73,6 +78,82 @@ const frame: OutputCommand = {
   text: saved,
 }
 
+const encoderWords: Record<string, EncoderChoice> = { automatic: 'no-preference', 'graphics-card': 'prefer-hardware', processor: 'prefer-software' }
+type Made = { path: string; duration: number; width?: number; height?: number; fps?: number; bytes: number }
+/** Says each ten percent once. */
+function tenths(say: (text: string) => void) {
+  let told = 0
+  return (fraction: number) => {
+    while (told < Math.floor(fraction * 10 + 1e-9)) say(`Export ${++told * 10} %`)
+  }
+}
+let cleaned = false
+
+const exportFile: OutputCommand = {
+  name: 'export', about: 'Saves the project as a video or sound file.', changes: false,
+  examples: [
+    'mattcut export --project current --out trip.mp4', 'mattcut export --project current --out trip.mp4 --resolution 1080 --quality high',
+    'mattcut export --project current --out trip.wav',
+  ],
+  parameters: [
+    { name: 'out', type: 'text', needed: true, about: 'The .mp4, .mov, .webm or .wav file to write.' }, resolution,
+    { name: 'quality', type: 'choice', choices: ['auto', 'small', 'high'], about: 'How MattCut balances file size and picture quality.', default: 'auto' },
+    { name: 'bitrate', type: 'number', whole: true, min: 100, max: 100_000, unit: 'kbps', about: 'The bitrate of the picture in kbps.' },
+    { name: 'encoder', type: 'choice', choices: Object.keys(encoderWords), about: 'What encodes the picture.', default: 'the one chosen in Export' }, overwrite,
+  ],
+  valid({ out, ...values }) {
+    needsEnding(out, 'mp4', 'mov', 'webm', 'wav')
+    const video = ['resolution', 'quality', 'bitrate', 'encoder'].find((name) => values[name] !== undefined)
+    if (out !== undefined && endingOf(out) === 'wav' && video) throw new CommandError(2, `A sound file takes no --${video}.`)
+    if (values.quality !== undefined && values.bitrate !== undefined) throw new CommandError(2, 'Use --quality or --bitrate, not both.')
+  },
+  async write(project, { out, overwrite, resolution = sizeOf(project), quality = 'auto', bitrate, encoder }, path, port, note) {
+    const format = endingOf(out) as VideoFormat | 'wav', { signal } = port, wav = format === 'wav'
+    if (wav ? project.duration <= 0 : isEmpty(project)) throw empty()
+    if (!wav) needsSources(project)
+    const duration = rounded(project.duration)
+    return exportAlone(async (): Promise<Made> => {
+      signal.throwIfAborted()
+      // A page that was killed can have left a file. Those that somebody still uses stay.
+      if (!cleaned) void cleanExports()
+      cleaned = true
+      let blob: Blob | undefined
+      const lost: string[] = [], tell = (text: string) => {
+        lost.push(text)
+        note(text)
+      }
+      try {
+        const audio = await mixdown(project, tell)
+        signal.throwIfAborted()
+        if (wav) {
+          const shown = shownClips(project)
+          for (const { id, kind, name, file, offline } of project.clips) if (offline && !file && kind === 'video' && shown.has(id)) tell(`Could not read audio from ${name}.`)
+          if (!audio) throw new CommandError(1, 'No audible tracks to export.', undefined, undefined, lost.join(' ') || undefined)
+          blob = new Blob([encodeWav(audio)], { type: 'audio/wav' })
+        } else {
+          blob = await exportVideo(project, audio, resolution, tenths(port.progress), signal, {
+            format, bitrate: bitrate === undefined ? videoBitrate(quality, resolution) : bitrate * 1000,
+            encoder: encoder ? encoderWords[encoder] : storedChoice(encoderKey, encoders, 'no-preference'),
+          })
+        }
+        signal.throwIfAborted()
+        await port.save(blob, out, overwrite)
+        const { size: bytes } = blob
+        return wav ? { path, duration, bytes } : { path, duration, ...exportDimensions(project.ratio, resolution), fps: frameRate(project), bytes }
+      } catch (error) {
+        signal.throwIfAborted()
+        if (error instanceof CommandError) throw error
+        const cause = error instanceof Error && typeof error.cause === 'string' ? error.cause : undefined
+        throw new CommandError(5, reasonOf(error), undefined, undefined, cause)
+      } finally {
+        if (blob) await dismissExport(blob)
+      }
+    }, signal)
+  },
+  text: ({ path, duration, width, height, fps, bytes }: Made) =>
+    `${saved({ path })}\n${[`${duration} s`, ...(width ? [`${width} x ${height}`, `${fps} fps`] : []), sizeText(bytes)].join(', ')}`,
+}
+
 /** Saving a project stands with the other commands for projects. */
-export const outputCommands: OutputCommand[] = [frame]
+export const outputCommands: OutputCommand[] = [frame, exportFile]
 export const outputNamed = (name: string) => [projectSave, ...outputCommands].find((one) => one.name === name)

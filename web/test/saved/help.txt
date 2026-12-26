@@ -31,6 +31,7 @@ Commands
   project delete     Moves the project to Recently deleted.
   project undelete   Takes the project out of Recently deleted.
   frame              Saves a picture of the project at a time.
+  export             Saves the project as a video or sound file.
   help               Shows how to work, or everything about one command.
   commands           Lists all commands. With --json it has all their parameters.
   quit               Closes MattCut when it runs without a window.
