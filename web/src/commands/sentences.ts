@@ -22,7 +22,7 @@ export const sentences: [editor: string, commands: string, hint?: string][] = [
   ['Unlock the track first.', 'The track is locked.', unlock],
   ['Unlock this item first.', 'This item is locked.', unlock],
   ['Unlock both shots first.', 'One of the two shots is locked.', unlock],
-  ['Unlock this shot first.', 'The shot that shows this compound clip is locked.', unlock],
+  ['Unlock this shot first.', 'This shot is locked, or the shot that shows this compound clip is.', unlock],
   ['The graphics card was reset during export. Try again.', 'The graphics card was reset during the export. Run the command again.'],
   ['Try a different export setting or browser.', 'Try another --resolution, --encoder or file ending.'],
   ['Could not read “*”. Try reimporting it as an MP4, WebM, JPEG, or PNG.', 'Could not read "$1". Import it again as an MP4, WebM, JPEG or PNG file.'],

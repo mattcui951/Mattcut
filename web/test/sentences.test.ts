@@ -44,6 +44,7 @@ test('the editor keeps its sentences, and a command that fails gives those of th
   const said = async (name: string, values: object, origin?: 'command') => session.run(name, values, origin).then(() => assert.fail(), (error: Error) => [error.message, failure(name, error, false).text])
   assert.deepEqual(await said('move', { item: 'm1', swap: 'next' }), ['Unlock both shots first.', 'Error: One of the two shots is locked.\n' + lock])
   assert.deepEqual(await said('delete', { item: 'm2' }, 'command'), ['Unlock the shot or video track first.', 'Error: The shot or the video track is locked.\n' + lock])
+  assert.deepEqual(await said('trim', { item: 'm2', end: 3 }), ['Unlock this shot first.', 'Error: This shot is locked, or the shot that shows this compound clip is.\n' + lock])
   assert.deepEqual(await said('move', { item: 'm1', by: 1 }), ['Turn off the main track magnet to move shots freely.', 'Error: The main track magnet is on, so --by does not move shots of the main track. Use --to or --swap.'])
   assert.deepEqual(await said('split', { item: ['x', 'y'], at: 8 }), ['Nothing to split at the playhead.', 'Error: Nothing can be split at this time.'])
 })
