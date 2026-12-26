@@ -485,7 +485,11 @@ test('[CLI-28] a change by command is not lost to the drafts folder, and reaches
   const files = () => s.page.evaluate(async () => {
     const folder = await (await navigator.storage.getDirectory()).getDirectoryHandle('Drafts'), found: { fps: number; name: string; shots: number }[] = []
     for await (const handle of (folder as unknown as { values: () => AsyncIterable<FileSystemFileHandle> }).values()) {
-      const bytes = await (await handle.getFile()).arrayBuffer()
+      const bytes = await handle.getFile().then((file) => file.arrayBuffer()).catch((error: DOMException) => {
+        // MattCut replaces the file at the moment.
+        if (!['NotFoundError', 'NotReadableError'].includes(error.name)) throw error
+      })
+      if (!bytes) return undefined
       // A file that is just being made is still empty.
       if (!bytes.byteLength) continue
       const { scene } = JSON.parse(new TextDecoder().decode(bytes.slice(12, 12 + new DataView(bytes).getUint32(8))))

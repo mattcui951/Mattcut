@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process'
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmdirSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmdirSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
+import { rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, join, relative } from 'node:path'
 import { awkward, shells, strangeName } from '../../desktop/test/shells.cjs'
@@ -69,8 +70,8 @@ for (const shell of shells) {
       unlinkSync(program)
       expect(() => lstatSync(program)).toThrow('ENOENT')
       expect(existsSync(join(root, 'desktop/main.cjs'))).toBe(true)
-      // Its helper processes hold files a moment longer.
-      await expect(() => rmSync(profile, { recursive: true, force: true })).toPass({ timeout: 20_000 })
+      // Its helper processes hold files a moment longer. rmSync would end Node then, because the path is not plain ASCII.
+      await expect(() => rm(profile, { recursive: true, force: true })).toPass({ timeout: 20_000 })
       rmdirSync(parent)
     }
   })
