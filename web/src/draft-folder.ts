@@ -1,9 +1,11 @@
-import { forProjectFile } from './originals'
+import { listed } from './not-saved'
+import { forProjectFile, MissingOriginals } from './originals'
 import { headLimit, packageProject } from './portable'
-import type { Project } from './project'
+import { projects, storedProject, type Project } from './project'
 
 const writable = { mode: 'readwrite' } as const
 type Directory = FileSystemDirectoryHandle & {
+  keys(): AsyncIterableIterator<string>
   queryPermission(options: typeof writable): Promise<PermissionState>
   requestPermission(options: typeof writable): Promise<PermissionState>
 }
@@ -17,8 +19,8 @@ export const reconnectFolder = (folder: DraftFolder) => folder.directory.request
 
 /** Why a copy could not be written, for a folder that MattCut has access to. */
 export function saveProblem(error: unknown) {
-  if (!(error instanceof Error)) return ''
-  switch (error.name) {
+  const { name, message = '' } = (error ?? {}) as Partial<Error>
+  switch (name) {
     case 'NotFoundError':
       return 'The folder is missing. Bring it back or choose another one.'
     case 'InvalidStateError':
@@ -28,8 +30,15 @@ export function saveProblem(error: unknown) {
     case 'QuotaExceededError':
       return 'There is not enough free space.'
     default:
-      return error.message
+      return message
   }
+}
+
+/** Names the projects whose copies are missing, with the reason of the latest failure. */
+export function missingCopies(projects: { name: string; error: unknown; last: number }[]) {
+  const names = listed(projects.map(({ name }) => name || 'Untitled edit'), 'projects')
+  const latest = projects.reduce((a, b) => (b.last > a.last ? b : a))
+  return `Folder save failed for ${names}. ${saveProblem(latest.error)}`.trim()
 }
 
 let opening: Promise<IDBDatabase> | undefined
@@ -44,29 +53,32 @@ function database() {
   return opening
 }
 
-async function setting<T>(key: string): Promise<T | undefined> {
+async function request<T>(ask: (settings: IDBObjectStore) => IDBRequest<T>): Promise<T> {
   const db = await database()
   return new Promise((resolve, reject) => {
-    const request = db.transaction('settings').objectStore('settings').get(key)
+    const request = ask(db.transaction('settings').objectStore('settings'))
     request.onsuccess = () => resolve(request.result)
     request.onerror = () => reject(request.error)
   })
 }
+const setting = <T>(key: string) => request<T | undefined>((settings) => settings.get(key))
 
-async function store(key: string, value: unknown) {
+/** Stores all these values, or none of them. */
+async function store(values: Record<string, unknown>) {
   const db = await database()
   return new Promise<void>((resolve, reject) => {
     const transaction = db.transaction('settings', 'readwrite')
     const settings = transaction.objectStore('settings')
-    if (value === null) settings.delete(key)
-    else settings.put(value, key)
+    for (const [key, value] of Object.entries(values))
+      if (value === null) settings.delete(key)
+      else settings.put(value, key)
     transaction.oncomplete = () => resolve()
     transaction.onabort = () => reject(transaction.error)
   })
 }
 
 export const readDraftFolder = () => setting<DraftFolder>('folder')
-export const saveDraftFolder = (value: DraftFolder | null) => store('folder', value)
+export const saveDraftFolder = (value: DraftFolder | null) => store({ folder: value })
 
 /** Says whether drafts go into a folder now. One that cannot be read counts as none. */
 export async function folderConnected(read = readDraftFolder) {
@@ -78,8 +90,8 @@ export async function folderConnected(read = readDraftFolder) {
   }
 }
 
-/** Makes a name that is free in the folder and stores it for the project. */
-async function newFileName(folder: DraftFolder, project: Project, key: string) {
+/** Makes a name that is free in the folder and stores it for the project, with the reason until a copy has arrived. */
+async function newFileName(folder: DraftFolder, project: Project, key: string, moved: Moved | null = null) {
   const stem =
     project.name
       .normalize('NFC')
@@ -89,7 +101,7 @@ async function newFileName(folder: DraftFolder, project: Project, key: string) {
   while (true) {
     const name = `${stem} (${crypto.randomUUID()}).mattcut`
     if (await fileIn(folder, name)) continue
-    await store(key, name)
+    await store({ [key]: name, [key + '/moved']: moved })
     return name
   }
 }
@@ -144,8 +156,57 @@ async function isLastWrite(file: File, note?: Written) {
 /** Why a copy went to a new file: the old one was changed elsewhere, or MattCut has no note about it. */
 export type Moved = 'changed' | 'unknown'
 
+/** A copy failed because linked files cannot be read. `clips` has the ids of all clips that use them. */
+export class LinkedFileError extends Error {
+  name = 'LinkedFileError'
+  constructor(message: string, readonly clips: string[]) {
+    super(message)
+  }
+}
+
+/** The clips whose linked files cannot be read, and the names of these files, each file once. */
+async function missingLinks({ clips }: Project) {
+  const links = clips.filter((clip) => clip.linked)
+  const readable = await Promise.all(
+    links.map(({ file }) => file?.slice(0, 1).arrayBuffer().then(() => true, () => false)),
+  )
+  const missing = links.filter((_, i) => !readable[i]), files: typeof links = []
+  for (const clip of missing) {
+    const known = await Promise.all(files.map(({ linked }) => linked!.isSameEntry(clip.linked!)))
+    if (!known.includes(true)) files.push(clip)
+  }
+  return { ids: missing.map(({ id }) => id), names: files.map(({ linked, name }) => linked!.name || name) }
+}
+
+/** Why a write failed: a missing folder and a missing media file give the same error. */
+async function reasonOf(error: unknown, folder: DraftFolder, project: Project) {
+  try {
+    await folder.directory.keys().next()
+  } catch (error) {
+    return error
+  }
+  if (error instanceof MissingOriginals) return error
+  const { ids, names } = await missingLinks(project)
+  if (names.length) {
+    const start = names.length > 1 ? 'Linked files are missing' : 'A linked file is missing'
+    // The message is stored with the mark, so it is the same after a restart.
+    return new LinkedFileError(`${start}: ${listed(names, 'files')}. Use Restore access or Relink folder in Media.`, ids)
+  }
+  // The folder is there, so its text would be wrong.
+  return error instanceof DOMException && error.name === 'NotFoundError' ? Error(error.message) : error
+}
+
 /** Writes a copy of the project. A file that is not MattCut's own stays as it is, and the copy goes to a new one. */
-export async function writeDraft(folder: DraftFolder, project: Project, signal: AbortSignal): Promise<Moved | undefined> {
+export async function writeDraft(folder: DraftFolder, project: Project, signal: AbortSignal) {
+  try {
+    return await writeCopy(folder, project, signal)
+  } catch (error) {
+    const reason = await reasonOf(error, folder, project)
+    throw signal.aborted ? error : reason
+  }
+}
+
+async function writeCopy(folder: DraftFolder, project: Project, signal: AbortSignal): Promise<Moved | undefined> {
   return navigator.locks.request(`mattcut-draft:${folder.id}:${project.id}`, { signal }, async () => {
     const packed = await packageProject(await forProjectFile(project, false))
     signal.throwIfAborted()
@@ -154,19 +215,21 @@ export async function writeDraft(folder: DraftFolder, project: Project, signal: 
     const isForeign = async (file: File, note?: Written) =>
       !(await isLastWrite(file, note)) && !(await sameContents(file, packed, signal))
     let name = (await setting<string>(key)) ?? (await newFileName(folder, project, key))
-    for (let moved: Moved | undefined; ; name = await newFileName(folder, project, key)) {
+    /** Also from an earlier write that failed after it went to a new file. */
+    let moved = await setting<Moved>(key + '/moved')
+    for (; ; name = await newFileName(folder, project, key, moved)) {
       signal.throwIfAborted()
       let note = await setting<Written>(key + '/written')
       const found = await fileIn(folder, name)
       if (found && (await isForeign(found, note))) {
-        moved = note ? 'changed' : 'unknown'
+        moved = note || moved === 'changed' ? 'changed' : 'unknown'
         continue
       }
       signal.throwIfAborted()
       const handle = await folder.directory.getFileHandle(name, { create: true })
       const before = found ?? (await handle.getFile())
       // A write that fails leaves the new file empty. With its note the next one still takes it for MattCut's own.
-      if (!found && !before.size) await store(key + '/written', (note = written(before, await headDigest(before))))
+      if (!found && !before.size) await store({ [key + '/written']: (note = written(before, await headDigest(before))) })
       if (found) note = written(found, note?.digest)
       const stream = await handle.createWritable()
       try {
@@ -177,7 +240,7 @@ export async function writeDraft(folder: DraftFolder, project: Project, signal: 
         const now = await fileIn(folder, name)
         if (now && (await isForeign(now, note))) {
           await stream.abort()
-          moved = note ? 'changed' : 'unknown'
+          moved = note || moved === 'changed' ? 'changed' : 'unknown'
           continue
         }
         signal.throwIfAborted()
@@ -187,43 +250,114 @@ export async function writeDraft(folder: DraftFolder, project: Project, signal: 
         throw error
       }
       // When MattCut is stopped before this, the next write keeps the file and makes another one.
-      await store(key + '/written', written(await handle.getFile(), await headDigest(packed)))
+      await store({ [key + '/written']: written(await handle.getFile(), await headDigest(packed)) })
+      if (moved) await store({ [key + '/moved']: null }).catch(() => {})
       return moved
     }
   })
+}
+
+/** A project whose newest copy is not in the folder. Stored, so that a restart does not hide it. */
+type Mark = {
+  id: string
+  name: string
+  error: { name: string; message: string }
+  /** When a copy failed for the first and for the last time. */
+  first: number
+  last: number
+}
+const markKey = (id: string) => 'failed/' + id
+const storedMarks = {
+  all: () => request<Mark[]>((settings) => settings.getAll(IDBKeyRange.bound(markKey(''), markKey('\uffff')))),
+  put: (mark: Mark) => store({ [markKey(mark.id)]: mark }),
+  remove: (id: string) => store({ [markKey(id)]: null }),
 }
 
 /** What a write fails with while another program uses the file. */
 const inUse = ['InvalidStateError', 'NoModificationAllowedError']
 const pauses = [2000, 10_000]
 
+type Failure = {
+  mark: Mark
+  /** How often it was tried again since its last copy, and the timer of its next try. */
+  count: number
+  timer?: ReturnType<typeof setTimeout>
+  /** Not while it is still tried again for the first time. */
+  shown: boolean
+}
+
 /** Writes the newest state of each project to the folder, one after the other. */
 export class DraftQueue {
-  private queue = new Map<string, Project>()
-  /** For each project, how often it was tried again since its last copy, and the timer of its next try. */
-  private tries = new Map<string, { count: number; timer?: ReturnType<typeof setTimeout> }>()
+  /** Without a state the project is written as it is stored. */
+  private queue = new Map<string, Project | undefined>()
+  private failures = new Map<string, Failure>()
+  /** Deleted projects. A write that still runs for one marks nothing. */
+  private deleted = new Set<string>()
+  private lastFailure = 0
   private timer?: ReturnType<typeof setTimeout>
   private active: { folder: DraftFolder; controller: AbortController } | null = null
   private writing = false
+  /** The project that is written at this moment. */
+  private current?: string
+  /** What is missing, or the word for it, may have changed. */
+  changed = () => {}
+  /** MattCut has access again, so everything that is missing is tried with the next start. */
+  reconnected = false
   /** The folder was just chosen and has no copy yet, so every error is reported at once. */
   justChosen = false
 
   constructor(
-    private saved: (moved?: Moved) => void,
-    private failed: (error: unknown, denied: boolean) => void,
+    private saved: (moved: Moved | undefined, id: string) => void,
+    private failed: (error: unknown, denied: boolean, id: string) => void,
     private write = writeDraft,
+    private stored = storedProject,
+    private marks = storedMarks,
+    private list: () => Promise<{ id: string; deleted: boolean }[]> = projects,
   ) {}
+
+  /** The projects whose newest copy is missing, in the order in which they failed. */
+  get missing() {
+    return [...this.failures.values()].filter(({ shown }) => shown).map(({ mark }) => mark)
+  }
+
+  /** Whether the copies are there. A project that waits for the timer of its next try is not being saved. */
+  get word() {
+    const { missing } = this
+    if (!missing.length) return 'Connected'
+    return missing.every(({ id }) => this.queue.has(id) || this.current === id) ? 'Saving…' : 'Not saving'
+  }
+
+  /** Takes over what failed before MattCut was started, except for projects that were deleted or removed since. */
+  async load() {
+    const marks = await this.marks.all()
+    // When the list cannot be read, every mark stays.
+    const drafts = marks.length ? await this.list().catch(() => undefined) : undefined
+    for (const mark of marks.sort((a, b) => a.first - b.first)) {
+      if (drafts && !drafts.some(({ id, deleted }) => id === mark.id && !deleted)) {
+        void this.marks.remove(mark.id).catch(() => {})
+        continue
+      }
+      this.failures.set(mark.id, { mark, count: 0, shown: true })
+      this.lastFailure = Math.max(this.lastFailure, mark.last)
+    }
+  }
 
   start(folder: DraftFolder) {
     if (this.active?.folder === folder) return
     this.stop()
     this.active = { folder, controller: new AbortController() }
+    if (this.justChosen || this.reconnected) this.queueMissing()
+    this.reconnected = false
   }
 
+  /** Ends all writing. What failed is still known. */
   stop() {
     clearTimeout(this.timer)
-    this.tries.forEach(({ timer }) => clearTimeout(timer))
-    this.tries.clear()
+    this.failures.forEach((failure) => {
+      clearTimeout(failure.timer)
+      failure.count = 0
+      failure.shown = true
+    })
     this.active?.controller.abort()
     this.active = null
     this.queue.clear()
@@ -231,21 +365,69 @@ export class DraftQueue {
 
   add(project: Project, now: boolean) {
     clearTimeout(this.timer)
-    clearTimeout(this.tries.get(project.id)?.timer)
-    this.queue.set(project.id, project)
+    clearTimeout(this.failures.get(project.id)?.timer)
+    this.deleted.delete(project.id)
+    this.put(project.id, project)
     if (now) void this.flush()
     else this.timer = setTimeout(() => void this.flush(), 650)
   }
 
-  /** Plans the next try, unless the error is another one or all tries are used up. */
-  private tryAgain(project: Project, error: unknown) {
-    const { id } = project
-    const count = this.tries.get(id)?.count ?? 0
-    if (!(error instanceof DOMException) || !inUse.includes(error.name) || count >= pauses.length) return false
+  private put(id: string, project?: Project) {
+    this.queue.set(id, project)
+    this.changed()
+  }
+
+  /** Writes the open project and every one whose copy is missing. */
+  retry(open: Project) {
+    this.queueMissing()
+    this.add(open, true)
+  }
+
+  private queueMissing() {
+    this.failures.forEach(({ timer }, id) => {
+      clearTimeout(timer)
+      if (!this.queue.has(id)) this.put(id)
+    })
+  }
+
+  /** For a deleted project no copy is missing. */
+  forget(id: string) {
+    this.deleted.add(id)
+    this.settle(id)
+  }
+
+  private settle(id: string) {
+    const failure = this.failures.get(id)
+    if (!failure) return
+    clearTimeout(failure.timer)
+    this.failures.delete(id)
+    void this.marks.remove(id).catch(() => {})
+  }
+
+  /** Marks a failed copy and plans the next try, unless the error is another one or all tries are used up. */
+  private fail(id: string, project: Project | undefined, error: unknown, name = project?.name) {
+    if (this.deleted.has(id)) return false
+    const before = this.failures.get(id), count = before?.count ?? 0
+    const again = error instanceof DOMException && inUse.includes(error.name) && count < pauses.length
+    // Also in order within the same millisecond.
+    const last = (this.lastFailure = Math.max(Date.now(), this.lastFailure + 1))
+    const mark: Mark = {
+      id,
+      name: name ?? before?.mark.name ?? '',
+      error: error instanceof Error ? { name: error.name, message: error.message } : { name: '', message: '' },
+      first: before?.mark.first ?? last,
+      last,
+    }
+    const failure: Failure = { mark, count: count + Number(again), shown: !again || this.justChosen || !!before?.shown }
     // A newer state that came in meanwhile is the next try.
-    const timer = this.queue.has(id) ? undefined : setTimeout(() => this.add(project, true), pauses[count])
-    this.tries.set(id, { count: count + 1, timer })
-    return true
+    if (again && !this.queue.has(id))
+      failure.timer = setTimeout(() => {
+        this.put(id, project)
+        void this.flush()
+      }, pauses[count])
+    this.failures.set(id, failure)
+    void this.marks.put(mark).catch(() => {})
+    return failure.shown
   }
 
   private async flush() {
@@ -254,22 +436,37 @@ export class DraftQueue {
     try {
       while (this.active && this.queue.size) {
         const target = this.active
-        const [id, project] = this.queue.entries().next().value!
+        const [id, queued] = this.queue.entries().next().value!
         this.queue.delete(id)
+        this.current = id
+        let project = queued
         try {
-          const moved = await this.write(target.folder, project, target.controller.signal)
+          project ??= await this.stored(id)
           if (this.active !== target) continue
-          this.tries.delete(id)
+          const moved = project && (await this.write(target.folder, project, target.controller.signal))
+          if (this.active !== target) continue
+          this.settle(id)
+          // A deleted project was not written.
+          if (!project) continue
           this.justChosen = false
-          this.saved(moved)
+          this.saved(moved, id)
         } catch (error) {
           const denied =
             error instanceof DOMException &&
             error.name === 'NotAllowedError' &&
             (await folderPermission(target.folder).catch(() => 'denied')) !== 'granted'
-          if (this.active !== target || (this.tryAgain(project, error) && !this.justChosen)) continue
-          if (denied) this.stop()
-          this.failed(error, denied)
+          if (this.active !== target) continue
+          const shown = this.fail(id, queued, error, project?.name)
+          if (!shown && !denied) continue
+          if (denied) {
+            // The others that wait get no copy either.
+            this.queue.forEach((one, other) => this.fail(other, one, error))
+            this.stop()
+          }
+          this.failed(error, denied, id)
+        } finally {
+          this.current = undefined
+          this.changed()
         }
       }
     } finally {
