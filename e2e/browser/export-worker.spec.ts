@@ -108,7 +108,7 @@ test('an export completes in a hidden Electron window', async ({ baseURL }) => {
   } finally {
     browser.kill()
     await gone
-    rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })
+    await expect(() => rmSync(profile, { recursive: true, force: true })).toPass({ timeout: 20_000 })
   }
 })
 

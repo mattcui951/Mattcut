@@ -110,7 +110,7 @@ export const test = base.extend<{ launch: Launch; app: DesktopStudio }>({
       await studio.app.close().catch(() => {})
       if (log) expect(log.errorBoxes, 'no native error boxes').toEqual([])
     }
-    for (const profile of profiles) rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })
+    for (const profile of profiles) await expect(() => rmSync(profile, { recursive: true, force: true })).toPass({ timeout: 20_000 })
     expect(opened.flatMap((s) => s.problems.filter((line) => !s.expected.some((e) => e.test(line))))).toEqual([])
   },
   app: async ({ launch }, use) => use(await launch()),

@@ -323,6 +323,6 @@ test('[CLI-55] a project goes from a MattCut without versions to this one, back 
     expect(await content(back, id)).toEqual(before)
   } finally {
     for (const s of open) await s.app.close().catch(() => {})
-    rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })
+    await expect(() => rmSync(profile, { recursive: true, force: true })).toPass({ timeout: 20_000 })
   }
 })

@@ -16,7 +16,7 @@ const test = base.extend<{ folder: string }>({
     const folder = join(parent, 'Drafts')
     mkdirSync(folder)
     await use(folder)
-    rmSync(parent, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })
+    await expect(() => rmSync(parent, { recursive: true, force: true })).toPass({ timeout: 20_000 })
   },
 })
 
