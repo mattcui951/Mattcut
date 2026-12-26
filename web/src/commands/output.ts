@@ -1,7 +1,11 @@
+import { shownClips } from '../compounds'
+import { drawPicture } from '../export-client'
+import { exportDimensions, type Resolution } from '../model'
 import { packageProject } from '../portable'
 import type { Project } from '../project'
-import { CommandError, reasonOf, type Command, type Parameter, type Values } from './command'
+import { CommandError, reasonOf, rounded, type Command, type Parameter, type Values } from './command'
 import type { Port } from './port'
+import { settings } from './project'
 
 /** A command that writes a file from the saved project. It works in the hidden page and changes nothing. */
 type OutputCommand = Command & {
@@ -37,5 +41,38 @@ export const projectSave: OutputCommand = {
   text: saved,
 }
 
-const outputs: OutputCommand[] = [projectSave]
-export const outputNamed = (name: string) => outputs.find((one) => one.name === name)
+const isEmpty = (p: Project) => p.duration <= 0 || !(p.segments.length || p.overlays?.length || p.texts?.length)
+const empty = () => new CommandError(1, 'The project is empty.', 'Import a file first.')
+/** Refuses a project of which something cannot be drawn. */
+function needsSources(p: Project) {
+  const shown = shownClips(p), missing = p.clips.filter(({ offline, id }) => offline && shown.has(id))
+  if (missing.length) throw missingSources(missing.map(({ name }) => name))
+}
+const sizeOf = (p: Project): Resolution => p.resolution ?? 720
+const resolution: Parameter = { ...settings.resolution, default: 'that of the project' }
+
+const frame: OutputCommand = {
+  name: 'frame', about: 'Saves a picture of the project at a time.', examples: ['mattcut frame --project current --at 3.5 --out look.png'], changes: false,
+  guide: { look: 'Look at the edit with frame, which saves a picture of any moment.' },
+  parameters: [
+    { name: 'at', type: 'time', unit: 's', needed: true, about: 'The time of the picture on the timeline.' },
+    { name: 'out', type: 'text', needed: true, about: 'The .png or .jpg file to write.' }, resolution, overwrite,
+  ],
+  valid: ({ out }) => needsEnding(out, 'png', 'jpg'),
+  async write(project, { at, out, overwrite, resolution = sizeOf(project) }, path, port) {
+    if (isEmpty(project)) throw empty()
+    if (at >= project.duration) throw new CommandError(1, `The project ends at ${rounded(project.duration)} s.`)
+    needsSources(project)
+    const blob = await drawPicture(project, resolution, at, endingOf(out) === 'png' ? 'image/png' : 'image/jpeg', port.signal).catch((error) => {
+      port.signal.throwIfAborted()
+      throw new CommandError(5, reasonOf(error))
+    })
+    await port.save(blob, out, overwrite)
+    return { path, time: at, ...exportDimensions(project.ratio, resolution) }
+  },
+  text: saved,
+}
+
+/** Saving a project stands with the other commands for projects. */
+export const outputCommands: OutputCommand[] = [frame]
+export const outputNamed = (name: string) => [projectSave, ...outputCommands].find((one) => one.name === name)

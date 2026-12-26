@@ -63,6 +63,12 @@ const exportRates = [24, 25, 30, 60]
 /** The frame rate of an export. */
 export const frameRate = ({ fps }: Pick<Scene, 'fps'>) => (fps && exportRates.includes(fps) ? fps : 30)
 
+/** The frame of an export at a time of the project. Times that were read from the state are rounded to a thousandth. */
+export const frameAt = (scene: Pick<Scene, 'fps' | 'duration'>, time: number) => {
+  const fps = frameRate(scene)
+  return Math.min(Math.floor((time + 0.000501) * fps), Math.ceil(scene.duration * fps) - 1)
+}
+
 /** Which encoder an export asks the browser for. */
 export const encoders = {
   'no-preference': 'Automatic',

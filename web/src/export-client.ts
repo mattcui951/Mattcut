@@ -2,7 +2,7 @@ import type { ExportReply, ExportRequest } from './export-worker'
 import { innerTimelines } from './compounds'
 import type { Clip, InnerTimeline, Resolution, Scene } from './model'
 import type { ExportOptions, VideoFormat } from './render'
-import type { Sound } from './render-export'
+import type { PictureType, Sound } from './render-export'
 
 /** How long a cancelled worker may take to clean up before it is stopped. */
 const cancelLimit = 800
@@ -42,10 +42,11 @@ export async function findUnsupportedSizes(
   return answer ?? (await import('./render-export')).unsupportedSizes(ratio, fps, format)
 }
 
-/** Reads one picture of a video as a PNG, in the same way as the export. */
-export async function readFrame(source: Clip, time: number): Promise<Blob> {
-  const worker = startWorker(), clip = plainClip(source)
-  const blob = await new Promise<Blob | undefined>((resolve, reject) => {
+/** Asks a worker for one picture. Gives nothing when the page has to make it itself. */
+function pictureInWorker(request: ExportRequest, signal?: AbortSignal): Promise<Blob | undefined> {
+  const worker = startWorker()
+  return new Promise<Blob | undefined>((resolve, reject) => {
+    signal?.addEventListener('abort', () => reject(signal.reason), { once: true })
     worker.onmessage = ({ data }: MessageEvent<ExportReply>) =>
       data.type === 'error' ? reject(Error(data.message)) : resolve(data.type === 'done' ? data.blob : undefined)
     // The worker could not start or stopped by itself.
@@ -53,11 +54,24 @@ export async function readFrame(source: Clip, time: number): Promise<Blob> {
       event.preventDefault()
       resolve(undefined)
     }
-    worker.postMessage({ type: 'frame', clip, time } satisfies ExportRequest)
+    worker.postMessage(request)
   }).finally(() => worker.terminate())
+}
+/** Reads one picture of a video as a PNG, in the same way as the export. */
+export async function readFrame(source: Clip, time: number): Promise<Blob> {
+  const clip = plainClip(source), blob = await pictureInWorker({ type: 'frame', clip, time })
   if (blob) return blob
   const [{ readFrame }, { elementReaders }] = await Promise.all([import('./render-media'), import('./media-elements')])
   return readFrame(clip, time, elementReaders, new AbortController().signal)
+}
+
+/** Draws the picture that an export of this height has at a time. */
+export async function drawPicture(p: Scene, height: Resolution, time: number, picture: PictureType, signal: AbortSignal): Promise<Blob> {
+  const scene = exportScene(p), blob = await pictureInWorker({ type: 'picture', scene, height, time, picture }, signal)
+  signal.throwIfAborted()
+  if (blob) return blob
+  const [{ renderPicture }, { elementReaders }] = await Promise.all([import('./render-export'), import('./media-elements')])
+  return renderPicture(scene, height, time, picture, signal, { canvas: document.createElement('canvas'), readers: elementReaders })
 }
 
 /** Runs the export in a worker. Gives nothing when it has to run on the main thread instead. */

@@ -582,6 +582,50 @@
         "parameters": []
       },
       {
+        "name": "frame",
+        "about": "Saves a picture of the project at a time.",
+        "details": [],
+        "usage": "mattcut frame --at <time> --out <out> [--resolution <480|720|1080|1440|2160>] [--overwrite] --project <project>",
+        "examples": [
+          "mattcut frame --project current --at 3.5 --out look.png"
+        ],
+        "changes": false,
+        "parameters": [
+          {
+            "name": "at",
+            "type": "time",
+            "unit": "s",
+            "needed": true,
+            "about": "The time of the picture on the timeline."
+          },
+          {
+            "name": "out",
+            "type": "text",
+            "needed": true,
+            "about": "The .png or .jpg file to write."
+          },
+          {
+            "name": "resolution",
+            "type": "choice",
+            "choices": [
+              480,
+              720,
+              1080,
+              1440,
+              2160
+            ],
+            "unit": "pixels",
+            "about": "The short edge of the picture.",
+            "default": "that of the project"
+          },
+          {
+            "name": "overwrite",
+            "type": "switch",
+            "about": "Replaces a file that is there already."
+          }
+        ]
+      },
+      {
         "name": "help",
         "about": "Shows how to work, or everything about one command.",
         "details": [],

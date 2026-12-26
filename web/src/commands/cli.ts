@@ -2,6 +2,7 @@ import type { Result } from '../session'
 import { commands } from '.'
 import { check, codeOf, CommandError, keyFor, nearest, shown, type Command, type Parameter, type Values } from './command'
 import { libraryCommands } from './library'
+import { outputCommands } from './output'
 import { short } from './state'
 
 const program = 'mattcut'
@@ -17,7 +18,7 @@ const plain: Command[] = [
   { name: 'commands', about: 'Lists all commands. With --json it has all their parameters.', examples: ['mattcut commands --json'], parameters: [], changes: false },
   { name: 'quit', about: 'Closes MattCut when it runs without a window.', examples: ['mattcut quit'], parameters: [], changes: false },
 ]
-const listed: (Command & { alone?: true })[] = [...commands, ...libraryCommands, ...plain]
+const listed: (Command & { alone?: true })[] = [...commands, ...libraryCommands, ...outputCommands, ...plain]
 const needsProject = ({ name }: Pick<Command, 'name'>) => !listed.find((one) => one.name === name)?.alone && !plain.some((one) => one.name === name)
 const codes = {
   0: 'done', 1: 'refused by an editing rule', 2: 'wrong use', 3: 'not found', 4: 'busy, or the project changed meanwhile',

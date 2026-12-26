@@ -6,6 +6,7 @@ How to work
   3. Read the project with state. The ids of items, media and tracks come from there. Their first 8 characters are enough.
   4. Change it with the commands below. Each one is a step that undo takes back. Many steps go together with run.
   5. Read state again to see the result.
+  6. Look at the edit with frame, which saves a picture of any moment.
 
 Commands
   state              Shows the project with its tracks, items, media and markers.
@@ -29,6 +30,7 @@ Commands
   project load       Makes a project from a .mattcut file, always as a new project.
   project delete     Moves the project to Recently deleted.
   project undelete   Takes the project out of Recently deleted.
+  frame              Saves a picture of the project at a time.
   help               Shows how to work, or everything about one command.
   commands           Lists all commands. With --json it has all their parameters.
   quit               Closes MattCut when it runs without a window.
