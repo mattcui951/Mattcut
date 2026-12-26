@@ -15,6 +15,8 @@ import {
 import { isDesktop } from './popover'
 import './draft-folder.css'
 
+const movedStatus = 'The file in the folder was changed elsewhere, so MattCut kept it and now saves to a new file.'
+
 /** Waits for a click or a key press after which the browser lets the page ask for access. */
 const press = (signal: AbortSignal) =>
   new Promise<void>((done) => {
@@ -99,11 +101,11 @@ export function useDraftFolder(p: Project, ready: boolean, say: (message: string
         const [id, project] = queue.current.entries().next().value!
         queue.current.delete(id)
         try {
-          await writeDraft(target.folder, project, target.controller.signal)
+          const moved = await writeDraft(target.folder, project, target.controller.signal)
           if (active.current !== target) continue
           setFailed(false)
           setTrouble(false)
-          setStatus('Draft saved to folder.')
+          setStatus((shown) => (moved || shown === movedStatus ? movedStatus : 'Draft saved to folder.'))
         } catch (error) {
           const denied =
             error instanceof DOMException &&

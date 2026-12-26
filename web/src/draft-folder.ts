@@ -66,10 +66,8 @@ async function store(key: string, value: unknown) {
 export const readDraftFolder = () => setting<DraftFolder>('folder')
 export const saveDraftFolder = (value: DraftFolder | null) => store('folder', value)
 
-async function draftFileName(folder: DraftFolder, project: Project) {
-  const key = `${folder.id}/${project.id}`
-  const saved = await setting<string>(key)
-  if (saved) return saved
+/** Makes a name that is free in the folder and stores it for the project. */
+async function newFileName(folder: DraftFolder, project: Project, key: string) {
   const stem =
     project.name
       .normalize('NFC')
@@ -78,33 +76,86 @@ async function draftFileName(folder: DraftFolder, project: Project) {
       .replace(/^[. ]+|[. ]+$/g, '') || 'Draft'
   while (true) {
     const name = `${stem} (${crypto.randomUUID()}).mattcut`
-    try {
-      await folder.directory.getFileHandle(name)
-    } catch (error) {
-      if (!(error instanceof DOMException) || error.name !== 'NotFoundError') throw error
-      await store(key, name)
-      return name
-    }
+    if (await fileIn(folder, name)) continue
+    await store(key, name)
+    return name
   }
 }
 
-export async function writeDraft(folder: DraftFolder, project: Project, signal: AbortSignal) {
-  await navigator.locks.request(`mattcut-draft:${folder.id}:${project.id}`, { signal }, async () => {
+/** The file as it is now, or nothing when it is not there. */
+async function fileIn(folder: DraftFolder, name: string) {
+  try {
+    return await (await folder.directory.getFileHandle(name)).getFile()
+  } catch (error) {
+    if (!(error instanceof DOMException) || error.name !== 'NotFoundError') throw error
+  }
+}
+
+const pieceSize = 4 * 1024 * 1024
+/** Compares piece by piece. Files that cannot be read count as different. */
+async function sameContents(one: Blob, other: Blob, signal: AbortSignal) {
+  if (one.size !== other.size) return false
+  try {
+    for (let from = 0; from < one.size; from += pieceSize) {
+      signal.throwIfAborted()
+      const [a, b] = await Promise.all(
+        [one, other].map(async (file) => new Uint8Array(await file.slice(from, from + pieceSize).arrayBuffer())),
+      )
+      if (a.length !== b.length || a.some((byte, i) => byte !== b[i])) return false
+    }
+    return true
+  } catch {
+    signal.throwIfAborted()
+    return false
+  }
+}
+
+/** What MattCut notes about a file after writing it, to see later whether it was changed elsewhere. */
+type Written = { size: number; lastModified: number }
+const written = ({ size, lastModified }: File): Written => ({ size, lastModified })
+
+/** Writes a copy of the project. Gives true when the file was changed elsewhere, so that the copy went to a new one. */
+export async function writeDraft(folder: DraftFolder, project: Project, signal: AbortSignal): Promise<boolean> {
+  return navigator.locks.request(`mattcut-draft:${folder.id}:${project.id}`, { signal }, async () => {
     const packed = await packageProject(project)
     signal.throwIfAborted()
     if ((await readDraftFolder())?.id !== folder.id) throw Error('Folder settings have changed.')
-    const name = await draftFileName(folder, project)
-    signal.throwIfAborted()
-    const file = await folder.directory.getFileHandle(name, { create: true })
-    const stream = await file.createWritable()
-    try {
+    const key = `${folder.id}/${project.id}`
+    const isForeign = async (file: File, note?: Written) =>
+      (file.size !== note?.size || file.lastModified !== note.lastModified) &&
+      !(await sameContents(file, packed, signal))
+    let name = (await setting<string>(key)) ?? (await newFileName(folder, project, key))
+    for (let moved = false; ; moved = true, name = await newFileName(folder, project, key)) {
       signal.throwIfAborted()
-      await stream.write(packed)
+      let note = await setting<Written>(key + '/written')
+      const found = await fileIn(folder, name)
+      if (found && (await isForeign(found, note))) continue
       signal.throwIfAborted()
-      await stream.close()
-    } catch (error) {
-      await stream.abort().catch(() => {})
-      throw error
+      const handle = await folder.directory.getFileHandle(name, { create: true })
+      const before = found ?? (await handle.getFile())
+      // A write that fails leaves the new file empty. With its note the next one still takes it for MattCut's own.
+      if (!found && !before.size) await store(key + '/written', written(before))
+      if (found || !before.size) note = written(before)
+      const stream = await handle.createWritable()
+      try {
+        signal.throwIfAborted()
+        await stream.write(packed)
+        signal.throwIfAborted()
+        // Writing takes time, and closing replaces the file.
+        const now = await fileIn(folder, name)
+        if (now && (await isForeign(now, note))) {
+          await stream.abort()
+          continue
+        }
+        signal.throwIfAborted()
+        await stream.close()
+      } catch (error) {
+        await stream.abort().catch(() => {})
+        throw error
+      }
+      // When MattCut is stopped before this, the next write keeps the file and makes another one.
+      await store(key + '/written', written(await handle.getFile()))
+      return moved
     }
   })
 }

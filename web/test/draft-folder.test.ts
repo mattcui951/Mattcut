@@ -1,6 +1,107 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { saveProblem } from '../src/draft-folder'
+import { saveDraftFolder, saveProblem, writeDraft, type DraftFolder } from '../src/draft-folder'
+import { packageProject } from '../src/portable'
+import { blank, type Project } from '../src/project'
+
+/** The settings in memory. `lose` names the end of a key that cannot be stored, as when MattCut is stopped before it. */
+const settings = new Map<string, unknown>()
+let lose = ''
+const later = (act: () => void) => void setImmediate(act)
+Object.assign(globalThis, {
+  indexedDB: {
+    open() {
+      const transaction = () => {
+        const own: { oncomplete?: () => void; onabort?: () => void; error?: Error } = {}
+        const change = (key: string, act: () => void) =>
+          later(() => {
+            if (lose && key.endsWith(lose)) {
+              own.error = Error('MattCut was stopped.')
+              return own.onabort?.()
+            }
+            act()
+            own.oncomplete?.()
+          })
+        const objectStore = () => ({
+          get(key: string) {
+            const request: { result?: unknown; onsuccess?: () => void } = {}
+            later(() => {
+              request.result = settings.get(key)
+              request.onsuccess?.()
+            })
+            return request
+          },
+          put: (value: unknown, key: string) => change(key, () => settings.set(key, value)),
+          delete: (key: string) => change(key, () => settings.delete(key)),
+        })
+        return Object.assign(own, { objectStore })
+      }
+      const request: { result: unknown; onsuccess?: () => void } = { result: { transaction } }
+      later(() => request.onsuccess?.())
+      return request
+    },
+  },
+})
+
+type Saved = { data: Blob; time: number }
+const missing = () => new DOMException('Not there.', 'NotFoundError')
+/** A folder in memory. `during` runs while a file is being written, and `made` right after a file was made. */
+class MadeUpFolder {
+  files = new Map<string, Saved>()
+  gone = false
+  during = () => {}
+  made = (_name: string) => {}
+  failing?: Error
+  time = 1000
+  put(name: string, data: Blob | string, time = ++this.time) {
+    this.files.set(name, { data: new Blob([data]), time })
+  }
+  async text(name: string) {
+    return this.files.get(name)!.data.text()
+  }
+  get names() {
+    return [...this.files.keys()]
+  }
+  async getFileHandle(name: string, { create = false } = {}) {
+    if (this.gone || (!create && !this.files.has(name))) throw missing()
+    if (!this.files.has(name)) {
+      this.put(name, '')
+      this.made(name)
+    }
+    return {
+      getFile: async () => {
+        const file = this.files.get(name)
+        if (!file) throw missing()
+        return new File([file.data], name, { lastModified: file.time })
+      },
+      createWritable: async () => {
+        let data: Blob
+        return {
+          write: async (next: Blob) => {
+            this.during()
+            if (this.failing) throw this.failing
+            data = next
+          },
+          close: async () => this.put(name, data),
+          abort: async () => {},
+        }
+      },
+    }
+  }
+}
+
+async function start(id: string) {
+  settings.clear()
+  lose = ''
+  const made = new MadeUpFolder()
+  const folder = { id: 'folder', directory: made } as unknown as DraftFolder
+  await saveDraftFolder(folder)
+  const project: Project = { ...blank(), id, name: 'One' }
+  const { signal } = new AbortController()
+  const save = (name = 'One', write = writeDraft) => write(folder, { ...project, name }, signal)
+  const copy = async (name = 'One') => (await packageProject({ ...project, name })).text()
+  return { made, save, copy, key: `folder/${id}` }
+}
 
 test('says why a copy could not be written', () => {
   const problem = (name: string) => saveProblem(new DOMException('From the browser.', name))
@@ -11,4 +112,149 @@ test('says why a copy could not be written', () => {
   assert.equal(problem('InvalidStateError'), 'From the browser.')
   assert.equal(saveProblem(Error('Folder settings have changed.')), 'Folder settings have changed.')
   assert.equal(saveProblem(undefined), '')
+})
+
+test('writes to the same file and notes its size and time under the name', async () => {
+  const { made, save, copy, key } = await start('same')
+  assert.equal(await save(), false)
+  const [name] = made.names
+  assert.match(name, /^One \([0-9a-f-]{36}\)\.mattcut$/)
+  assert.equal(settings.get(key), name)
+  assert.equal(await save('Two'), false)
+  assert.deepEqual(made.names, [name])
+  assert.equal(await made.text(name), await copy('Two'))
+  const { data, time } = made.files.get(name)!
+  assert.deepEqual(settings.get(key + '/written'), { size: data.size, lastModified: time })
+})
+
+for (const [what, change] of [
+  ['size', (made, name) => made.put(name, 'Changed elsewhere', made.files.get(name)!.time)],
+  ['time', (made, name) => made.put(name, made.files.get(name)!.data)],
+] as [string, (made: MadeUpFolder, name: string) => void][])
+  test(`keeps a file with another ${what} and goes on in a new one`, async () => {
+    const { made, save, copy, key } = await start('foreign ' + what)
+    await save()
+    const [name] = made.names
+    change(made, name)
+    const before = await made.text(name)
+    assert.equal(await save('Two'), true)
+    assert.equal(await made.text(name), before)
+    assert.equal(made.names.length, 2)
+    assert.equal(settings.get(key), made.names[1])
+    assert.equal(await made.text(made.names[1]), await copy('Two'))
+    assert.equal(await save('Three'), false)
+    assert.equal(made.names.length, 2)
+    assert.equal(await made.text(made.names[1]), await copy('Three'))
+  })
+
+test('goes on in a file with another time that already has these contents', async () => {
+  const { made, save, copy } = await start('contents')
+  await save()
+  const [name] = made.names
+  made.put(name, await copy('Two'))
+  assert.equal(await save('Two'), false)
+  assert.equal(await save('Three'), false)
+  assert.deepEqual(made.names, [name])
+})
+
+test('finds a difference behind the first piece', async () => {
+  const { made, save } = await start('pieces')
+  // A name longer than a piece, so that only the bytes behind the first piece differ.
+  const long = 'x'.repeat(5 * 1024 * 1024)
+  await save(long + 'a')
+  const [name] = made.names
+  made.put(name, made.files.get(name)!.data)
+  assert.equal(await save(long + 'b'), true)
+  assert.equal(made.names.length, 2)
+})
+
+test('writes a file again that is gone', async () => {
+  const { made, save, copy } = await start('gone')
+  await save()
+  const [name] = made.names
+  made.files.clear()
+  assert.equal(await save('Two'), false)
+  assert.deepEqual(made.names, [name])
+  assert.equal(await made.text(name), await copy('Two'))
+})
+
+test('keeps a file without a note', async () => {
+  const { made, save, copy, key } = await start('no note')
+  await save()
+  const [name] = made.names
+  settings.delete(key + '/written')
+  assert.equal(await save('Two'), true)
+  assert.equal(await made.text(name), await copy())
+  assert.equal(made.names.length, 2)
+})
+
+test('keeps a file that is changed while MattCut writes', async () => {
+  const { made, save, copy } = await start('meanwhile')
+  await save()
+  const [name] = made.names
+  made.during = () => {
+    made.during = () => {}
+    made.put(name, 'Changed elsewhere')
+  }
+  assert.equal(await save('Two'), true)
+  assert.equal(await made.text(name), 'Changed elsewhere')
+  assert.equal(await made.text(made.names[1]), await copy('Two'))
+})
+
+test('keeps a file that somebody else makes at the same moment', async () => {
+  const { made, save, copy } = await start('at once')
+  made.made = (name) => {
+    made.made = () => {}
+    made.put(name, 'Made elsewhere')
+  }
+  assert.equal(await save(), true)
+  assert.equal(await made.text(made.names[0]), 'Made elsewhere')
+  assert.equal(await made.text(made.names[1]), await copy())
+})
+
+test('a failed write is repeated in the same file', async () => {
+  const { made, save, copy } = await start('failed')
+  made.failing = new DOMException('Full.', 'QuotaExceededError')
+  await assert.rejects(save(), { name: 'QuotaExceededError' })
+  made.failing = undefined
+  assert.equal(await save(), false)
+  assert.equal(made.names.length, 1)
+  made.failing = Error('Full.')
+  await assert.rejects(save('Two'))
+  assert.equal(await made.text(made.names[0]), await copy())
+  made.gone = true
+  await assert.rejects(save('Two'), { name: 'NotFoundError' })
+  made.gone = false
+  made.failing = undefined
+  assert.equal(await save('Two'), false)
+  assert.equal(made.names.length, 1)
+})
+
+test('when MattCut is stopped before the note, nothing is lost and at most one more file is made', async () => {
+  const { made, save, copy } = await start('stopped')
+  await save()
+  const [name] = made.names
+  lose = '/written'
+  await assert.rejects(save('Two'))
+  lose = ''
+  assert.equal(await made.text(name), await copy('Two'))
+  // The same contents again go on in the file.
+  assert.equal(await save('Two'), false)
+  lose = '/written'
+  await assert.rejects(save('Three'))
+  lose = ''
+  assert.equal(await save('Four'), true)
+  assert.equal(await made.text(name), await copy('Three'))
+  assert.equal(await save('Five'), false)
+  assert.equal(made.names.length, 2)
+  assert.equal(await made.text(made.names[1]), await copy('Five'))
+})
+
+test('a second window writes the same project to the same file', async () => {
+  const { made, save } = await start('windows')
+  const second = (await import('../src/draft-folder' + '.ts?second')) as typeof import('../src/draft-folder')
+  assert.notEqual(second.writeDraft, writeDraft)
+  const results = await Promise.all([save('One'), save('Two', second.writeDraft), save('Three'), save('Four', second.writeDraft)])
+  assert.deepEqual(results, [false, false, false, false])
+  assert.equal(made.names.length, 1)
 })
