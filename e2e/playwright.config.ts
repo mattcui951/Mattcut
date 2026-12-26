@@ -44,9 +44,7 @@ export default defineConfig({
     { name: 'timing', testDir: './timing', workers: 1, use: { launchOptions, trace: 'off' }, dependencies: ['browser', 'desktop'] },
   ],
   webServer: {
-    command: process.env.E2E_PORT
-      ? `npm --prefix ../web run preview -- --host 127.0.0.1 --port ${port} --strictPort`
-      : `npm --prefix ../web run build && npm --prefix ../web run preview -- --host 127.0.0.1 --port ${port} --strictPort`,
+    command: `node serve.mjs ${port} ${process.pid}${process.env.E2E_PORT ? '' : ' build'}`,
     url: baseURL,
     timeout: 180_000,
     reuseExistingServer: !!process.env.E2E_PORT,

@@ -299,3 +299,55 @@ for (const [shell, command, more] of [
     assert.equal(status, 0, stderr)
     assert.deepEqual(JSON.parse(readFileSync(shown, 'utf8')), ['4400', 'beside', ...words])
   })
+
+// ---- The web server ----
+
+const module = pathToFileURL(join(root, 'e2e/serve.mjs')).href
+/** Starts serve.mjs with a stand-in for the build, which starts a process of its own, and one for the server. */
+function serving(watch: number, build: string) {
+  const name = join(temporary, 'serve-' + started.length + '-' + watch), files = { build: name + '-build', child: name + '-child', server: name + '-server' }
+  const write = (file: string) => `require('fs').writeFileSync(${JSON.stringify(file)}, String(process.pid));`
+  writeFileSync(name + '-child.cjs', write(files.child) + stay)
+  writeFileSync(name + '-build.cjs', `${write(files.build)} ${build}`.replace('CHILD', () => JSON.stringify(name + '-child.cjs')))
+  writeFileSync(name + '.mjs', `import { writeFileSync } from 'node:fs'
+    import { serve } from ${JSON.stringify(module)}
+    await serve({ watch: ${watch}, build: 'node ' + ${JSON.stringify(JSON.stringify(name + '-build.cjs'))}, start: () => { writeFileSync(${JSON.stringify(files.server)}, ''); ${stay} } })`)
+  const child = spawn(process.execPath, [name + '.mjs'], { stdio: 'ignore' })
+  started.push(child)
+  const ended = new Promise<number | null>((done) => child.on('close', done))
+  return { child, files, ended, pid: (file: string) => existsSync(file) ? Number(readFileSync(file, 'utf8')) : 0 }
+}
+function idle() {
+  const child = spawn(process.execPath, ['-e', stay], { stdio: 'ignore' })
+  started.push(child)
+  return child
+}
+
+test('the web server ends its build with all its children when the run is killed', async () => {
+  const main = idle(), unrelated = idle()
+  const { files, ended, pid } = serving(main.pid!, `require('child_process').spawn(process.execPath, [CHILD], { stdio: 'ignore' }); ${stay}`)
+  await until('the build goes on', () => pid(files.build) && pid(files.child))
+  assert.ok(!existsSync(files.server))
+  main.kill('SIGKILL')
+  await ended
+  await until('the build ended', () => !alive(pid(files.build)) && !alive(pid(files.child)), 5000)
+  assert.ok(alive(unrelated.pid!))
+  assert.ok(!existsSync(files.server))
+})
+
+test('the web server starts after the build and ends when the run is killed', async () => {
+  const main = idle(), unrelated = idle()
+  const { child, files, ended } = serving(main.pid!, '')
+  await until('the server started', () => existsSync(files.server))
+  await wait(1500)
+  assert.ok(alive(child.pid!))
+  main.kill('SIGKILL')
+  await ended
+  assert.ok(alive(unrelated.pid!))
+})
+
+test('the web server does not start after a build that failed, and ends with its exit code', async () => {
+  const { files, ended } = serving(process.pid, 'process.exit(7)')
+  assert.equal(await ended, 7)
+  assert.ok(!existsSync(files.server))
+})
