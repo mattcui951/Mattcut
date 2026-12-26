@@ -12,17 +12,9 @@ import {
   writeDraft,
   type DraftFolder,
 } from './draft-folder'
-import { isDesktop } from './popover'
 import './draft-folder.css'
 
 const movedStatus = 'The file in the folder was changed elsewhere, so MattCut kept it and now saves to a new file.'
-
-/** Waits for a click or a key press after which the browser lets the page ask for access. */
-const press = (signal: AbortSignal) =>
-  new Promise<void>((done) => {
-    const pressed = () => navigator.userActivation.isActive && done()
-    for (const type of ['click', 'keydown']) window.addEventListener(type, pressed, { capture: true, signal })
-  })
 
 export function useDraftFolder(p: Project, ready: boolean, say: (message: string) => void) {
   const [folder, setFolder] = useState<DraftFolder | null>(null)
@@ -53,7 +45,6 @@ export function useDraftFolder(p: Project, ready: boolean, say: (message: string
   useEffect(() => {
     if (!supported) return
     let mounted = true
-    const waiting = new AbortController()
     const channel = new BroadcastChannel('mattcut-draft-folder')
     updates.current = channel
     channel.onmessage = () => {
@@ -67,13 +58,7 @@ export function useDraftFolder(p: Project, ready: boolean, say: (message: string
         const saved = await readDraftFolder()
         if (!saved || !mounted) return
         setFolder(saved)
-        let permission = await folderPermission(saved)
-        if (isDesktop && permission === 'prompt') {
-          await press(waiting.signal)
-          waiting.abort()
-          permission = await reconnectFolder(saved).catch(() => 'denied' as const)
-          if (mounted && permission !== 'granted') setStatus('Folder access was not granted.')
-        }
+        const permission = await folderPermission(saved)
         if (!mounted) return
         setConnected(permission === 'granted')
         setTrouble(permission !== 'granted')
@@ -85,7 +70,6 @@ export function useDraftFolder(p: Project, ready: boolean, say: (message: string
     })()
     return () => {
       mounted = false
-      waiting.abort()
       channel.close()
       updates.current = null
       disconnect()
