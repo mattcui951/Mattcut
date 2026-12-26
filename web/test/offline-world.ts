@@ -395,7 +395,21 @@ export class World {
         if (this.lines) {
           // The lines do not wait for the deletions. A failure there only reaches the console.
           const { caches } = this.scope()
-          compileFunction(formLines, ['caches'])({ ...caches, delete: (name: string) => caches.delete(name).catch(() => false) })
+          const work = {}
+          const deletions: Promise<unknown>[] = []
+          this.closing.add(work)
+          compileFunction(formLines, ['caches'])({
+            keys: () => {
+              const names = caches.keys()
+              void names.then(() => {}).then(() => Promise.all(deletions)).then(() => { this.closing.delete(work) }, () => {})
+              return names
+            },
+            delete: (name: string) => {
+              const deletion = caches.delete(name).catch(() => false)
+              deletions.push(deletion)
+              return deletion
+            },
+          })
         }
       } else tab.shows = 'text ' + reply.status
       void done?.catch(() => {}).then(() => {
