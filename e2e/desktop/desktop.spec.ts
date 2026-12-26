@@ -483,6 +483,12 @@ test('[DSK-36] a deleted project stays in Recently deleted after a restart and c
   await again.button('Restore Put away').click()
   await again.page.getByRole('button', { name: /^Put away/ }).click()
   await expect(again.shots).toHaveCount(1)
+  // Now it is the open project. Another one takes its place, and the list stays with its note.
+  await again.idle()
+  await again.click('Projects')
+  await again.button('Delete Put away').click()
+  await expect(again.shots).toHaveCount(0)
+  await expect(again.page.locator('.projects > [role=status]')).toHaveText('Moved to Recently deleted.')
 })
 test('[DSK-37] a compound clip is made, opened and exported', async ({ app: s }, info) => {
   test.slow()

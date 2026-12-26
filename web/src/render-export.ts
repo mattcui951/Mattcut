@@ -16,6 +16,7 @@ import {
   defaultVideoBitrate,
   encoders,
   exportDimensions,
+  frameAt,
   frameRate,
   resolutions,
   type EncoderChoice,
@@ -100,6 +101,66 @@ function audioSample({ channels, sampleRate }: Sound, start: number, end: number
   })
 }
 
+/** Reads what a time of the project shows and draws it. Gives the layers that were read. */
+async function draw(compositor: Compositor, composition: Composition, media: OfflineMedia, time: number): Promise<Layer[]> {
+  const frame = composition.frame(time)
+  const layers = mediaLayers(frame)
+  const read = await Promise.all(layers.map((layer) => media.get(layer)))
+  const pictures = new Map(layers.map((layer, i) => [layer, read[i]]))
+  const pictureOf = (layer: Layer | undefined) => layer && pictures.get(layer)
+  try {
+    compositor.paint(frame, pictureOf(frame.current), pictureOf(frame.previous), frame.overlays.map(pictureOf), pictureOf)
+  } catch (error) {
+    throw new ExportError(error instanceof Error ? error.message : String(error))
+  }
+  if (compositor.lost) throw new ExportError('The graphics card was reset during export. Try again.')
+  return layers
+}
+
+/** Gives the canvas the size of the export, and waits for the picture behind the video. */
+async function prepareCanvas(composition: Composition, canvas: Surroundings['canvas'], { width, height }: { width: number; height: number }, signal: AbortSignal) {
+  canvas.width = width
+  canvas.height = height
+  if (composition.backdrop) {
+    await abortable(composition.backdrop.ready, signal)
+    if (!composition.backdrop.picture && typeof document === 'undefined') throw new NeedsMainThread()
+  }
+}
+function startCompositor(canvas: Surroundings['canvas']): Compositor {
+  try {
+    return new Compositor(canvas)
+  } catch (error) {
+    // Some browsers offer WebGL 2 on the page only.
+    throw typeof document === 'undefined' ? new NeedsMainThread('Could not complete this action.') : error
+  }
+}
+function endCompositor(compositor: Compositor, canvas: Surroundings['canvas']) {
+  compositor.dispose()
+  // Browsers keep few graphics contexts. Give this one back now instead of at the next cleanup.
+  canvas.getContext('webgl2')?.getExtension('WEBGL_lose_context')?.loseContext()
+}
+
+export type PictureType = 'image/png' | 'image/jpeg'
+/** The picture that an export of this height has at a time. */
+export async function renderPicture(scene: Scene, height: Resolution, time: number, type: PictureType, signal: AbortSignal, { canvas, readers }: Surroundings): Promise<Blob> {
+  const composition = new Composition(scene), fps = frameRate(scene), index = frameAt(scene, time)
+  await prepareCanvas(composition, canvas, exportDimensions(scene.ratio, height), signal)
+  const media = new OfflineMedia(renderPlan(composition, index, index + 1, fps).videoTimes, signal, readers)
+  try {
+    const compositor = startCompositor(canvas)
+    try {
+      await draw(compositor, composition, media, index / fps)
+      const options = { type, quality: 0.92 }
+      if ('convertToBlob' in canvas) return await canvas.convertToBlob(options)
+      return await new Promise((done, failed) => canvas.toBlob((blob) => (blob ? done(blob) : failed(Error('The picture could not be made.'))), options.type, options.quality))
+    } finally {
+      endCompositor(compositor, canvas)
+    }
+  } finally {
+    media.dispose()
+  }
+}
+
 async function encode(
   encoder: Encoder,
   compositor: Compositor,
@@ -172,17 +233,7 @@ async function encode(
         if (audioCursor === audioLength) audio.close()
       }
 
-      const frame = composition.frame(time)
-      const layers = mediaLayers(frame)
-      const read = await Promise.all(layers.map((layer) => media.get(layer)))
-      const pictures = new Map(layers.map((layer, i) => [layer, read[i]]))
-      const pictureOf = (layer: Layer | undefined) => layer && pictures.get(layer)
-      try {
-        compositor.paint(frame, pictureOf(frame.current), pictureOf(frame.previous), frame.overlays.map(pictureOf), pictureOf)
-      } catch (error) {
-        throw new ExportError(error instanceof Error ? error.message : String(error))
-      }
-      if (compositor.lost) throw new ExportError('The graphics card was reset during export. Try again.')
+      const layers = await draw(compositor, composition, media, time)
       await abortable(video.add((index - first) / fps, 1 / fps), active)
 
       for (const layer of layers) {
@@ -234,14 +285,9 @@ export async function renderExport(
     throw new Error('Add at least one clip or title to the timeline before exporting.')
   }
 
-  const { width, height: outputHeight } = exportDimensions(scene.ratio, height)
+  const size = exportDimensions(scene.ratio, height), { width, height: outputHeight } = size
   const { canvas } = surroundings
-  canvas.width = width
-  canvas.height = outputHeight
-  if (composition.backdrop) {
-    await abortable(composition.backdrop.ready, signal)
-    if (!composition.backdrop.picture && typeof document === 'undefined') throw new NeedsMainThread()
-  }
+  await prepareCanvas(composition, canvas, size, signal)
 
   const fps = frameRate(scene)
   const frameCount = Math.ceil(scene.duration * fps)
@@ -258,14 +304,7 @@ export async function renderExport(
     onProgress(value)
   }
 
-  let compositor: Compositor
-  try {
-    compositor = new Compositor(canvas)
-  } catch (error) {
-    // Some browsers offer WebGL 2 on the page only.
-    throw typeof document === 'undefined' ? new NeedsMainThread('Could not complete this action.') : error
-  }
-
+  const compositor = startCompositor(canvas)
   onProgress(0)
   let encodeError: unknown
   try {
@@ -316,14 +355,15 @@ export async function renderExport(
         return result.blob
       } catch (error) {
         signal.throwIfAborted()
-        if (error instanceof ExportError) throw error
+        if (error instanceof ExportError) {
+          if (typeof error.cause === 'string' && encodeError) error.cause += ` Before that: ${encodeError instanceof Error ? encodeError.message : String(encodeError)}`
+          throw error
+        }
         encodeError = error
       }
     }
   } finally {
-    compositor.dispose()
-    // Browsers keep few graphics contexts. Give this one back now instead of at the next cleanup.
-    canvas.getContext('webgl2')?.getExtension('WEBGL_lose_context')?.loseContext()
+    endCompositor(compositor, canvas)
   }
 
   const detail = encodeError instanceof Error ? ` ${encodeError.message}` : ''

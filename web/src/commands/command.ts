@@ -2,17 +2,20 @@ import { footage } from '../compounds'
 import type { Project } from '../project'
 import { allItems } from '../selection'
 import { trackRows } from '../tracks'
+import type { Port } from './port'
 
 /** 1 refused by an editing rule, 2 wrong use, 3 not found, 4 busy or changed meanwhile, 5 a file or an export failed, 6 MattCut could not start. */
 export type Code = 1 | 2 | 3 | 4 | 5 | 6
 /** Why a command was not carried out. `problems` has one sentence for each file that could not be read. */
 export class CommandError extends Error {
-  constructor(readonly code: Code, message: string, readonly hint?: string, readonly problems?: string[]) {
-    super(message)
+  constructor(readonly code: Code, message: string, readonly hint?: string, readonly problems?: string[], cause?: string) {
+    super(message, { cause })
   }
 }
 /** Every other error comes from the editing functions, so a rule refused the edit. */
 export const codeOf = (error: unknown): Code => (error instanceof CommandError ? error.code : 1)
+
+export const reasonOf = (error: unknown) => (error instanceof Error ? error.message : String(error))
 
 export type Parameter = {
   /** As typed on the command line, without the dashes. */
@@ -49,7 +52,13 @@ export type Outcome = {
   problems?: string[]
   /** Set when the project has passed the rules already. The number of linked items that were removed. */
   removed?: number
+  /** Set together with `removed`. */
+  moved?: Moved[]
 }
+/** A linked item that went along with its shot, and its new start. */
+export type Moved = { id: string; start: number }
+/** How a command from the command line gets its files. The interface hands over the files themselves. */
+export type Reading = Partial<Pick<Port, 'read' | 'signal'>>
 export type Command = {
   /** The words typed on the command line. */
   name: string
@@ -59,12 +68,12 @@ export type Command = {
   parameters: Parameter[]
   /** Edits the project. */
   changes: boolean
-  /** Sentences for the start of the help: how to find a project, read it, and look at the result. */
-  guide?: { find?: string; read?: string; look?: string }
+  /** Sentences for the start of the help: how to find a project, read it, bring in sources, look at the result and save it. Those of `look` become one. */
+  guide?: { find?: string; read?: string; fill?: string; look?: string; save?: string }
   /** Refuses values that do not go together. */
   valid?: (values: Values) => void
   /** Reads files. It does not see the project, which can change until they are read. */
-  load?: (values: Values) => Promise<unknown>
+  load?: (values: Values, reading: Reading) => Promise<unknown>
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   apply?: (project: Project, values: Values, loaded: any) => Outcome
   /** Goes through the history of the session instead. */
@@ -126,7 +135,7 @@ function read(parameter: Parameter, value: unknown): unknown {
     return value
   }
   if (typeof value !== 'string' || (type !== 'text' && !value)) throw wrong(type === 'text' ? 'a text' : `the id of ${type === 'item' ? 'an item' : type === 'media' ? 'a source in Media' : 'a track'}`)
-  if (value.length < min || value.length > max) throw wrong(`${min} to ${max} characters`)
+  if (value.length < min || value.length > max) throw wrong(max === Infinity ? `at least ${min} character${min === 1 ? '' : 's'}` : `${min} to ${max} characters`)
   return value
 }
 /** Checks values against the parameters, and turns written numbers and times into numbers. */

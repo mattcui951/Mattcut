@@ -103,7 +103,18 @@ test('answers are one object, or a line with the ids and then the notes', async 
   assert.deepEqual(failure('split', error, false), { code: 3, text: 'Error: There is no item.\nRead state.' })
   assert.deepEqual(JSON.parse(failure('split', error, true).text), { ok: false, command: 'split', code: 3, message: 'There is no item.', hint: 'Read state.' })
   for (const nothing of [null, undefined]) assert.deepEqual(failure('split', nothing, false), { code: 1, text: 'Error: ' + nothing })
-  assert.deepEqual(failure('split', Error('Unlock this item first.'), false), { code: 1, text: 'Error: Unlock this item first.' })
+  assert.deepEqual(failure('split', Error('Unlock this item first.'), false), { code: 1, text: 'Error: This item is locked.\nUnlock it in the MattCut window and try again.' })
+})
+
+test('no help shows a limit that is not there', () => {
+  const all = [['help'], ['commands', '--json'], ...JSON.parse(helpFor(read('commands --json'))).result.commands.map(({ name }: { name: string }) => ['help', ...name.split(' ')])]
+  assert.ok(all.length > commands.length + 10)
+  for (const line of all) for (const text of [helpFor(parse(line)), helpFor(parse([...new Set([...line, '--json'])]))]) assert.doesNotMatch(text, /undefined|Infinity/, line.join(' '))
+  assert.match(helpFor(read('help project restore')), /first characters of the id\. \(needed\)\n/)
+  refused('project restore --project a --version ""', 2, /^--version needs at least 1 character\.$/)
+  refused('project new ""', 2, /^name needs 1 to \d+ characters\.$/)
+  const four = { ...find('split'), parameters: [{ name: 'word', type: 'text' as const, min: 4, about: 'A word.' }], valid: undefined }
+  assert.throws(() => check(four, { word: 'abc' }), { message: '--word needs at least 4 characters.' })
 })
 
 test('the help comes from the entries and is the same as the saved texts', () => {

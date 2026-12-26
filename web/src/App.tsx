@@ -65,6 +65,8 @@ import {
   projects,
   recut,
   removeExpired,
+  startVersions,
+  removeForGood,
   restore,
   saveProject,
   uid,
@@ -96,6 +98,9 @@ import { SelectionBar } from './SelectionBar'
 import { ImportProblems } from './ImportProblems'
 import { importMedia } from './import-problems'
 import { ProjectList } from './ProjectList'
+import { Desk } from './desk'
+import { Kept } from './owner'
+import { host } from './commands/host'
 import { canHide, canMute } from './TrackLabel'
 import { isLocked, mainLocked, patchTrack, protect, tolerance } from './tracks'
 import { cacheState } from './cache'
@@ -113,6 +118,12 @@ export default function App() {
   const newVersion = useSyncExternalStore(subscribeUpdates, updateReady)
   useShortcuts()
   const [session] = useState(() => new Session())
+  /** The waiting text of what runs now. */
+  const working = useRef('')
+  /** A button of the mouse or a finger is down, so a drag can be going on that the session learns about only at its end. */
+  const pressed = useRef(false)
+  /** Only in the desktop app, where a command can have a project open. */
+  const [desk] = useState(() => (isDesktop ? new Desk(session, (text) => wait(text ?? working.current), new BroadcastChannel('mattcut-projects'), navigator.locks) : undefined))
   const p = useSyncExternalStore(session.subscribe, () => session.project)
   const ready = useSyncExternalStore(session.subscribe, () => session.ready)
   const saved = useSyncExternalStore(session.subscribe, () => session.status)
@@ -139,7 +150,12 @@ export default function App() {
   const [hovering, setHovering] = useStoredChoice<'on' | 'off'>('mattcut-hover-preview', { on: '', off: '' }, 'off')
   const [quality, setQuality] = useStoredChoice<PreviewQuality>('mattcut-preview-quality', previewQualities, 'auto')
   const [scrubSound, setScrubSound] = useStoredChoice<'on' | 'off'>('mattcut-scrub-sound', { on: '', off: '' }, 'off')
-  const output = useOutputDevice((message) => say(message))
+  /** What the output device says before the first project is open, because opening one clears the notice. */
+  const early = useRef<string | undefined>('')
+  const output = useOutputDevice((message) => {
+    if (early.current === undefined) say(message)
+    else early.current = message
+  })
   const copies = useCopies(p, say)
   const [angleView, setAngleView] = useStoredChoice<'on' | 'off'>('mattcut-angles', { on: '', off: '' }, 'off')
   /** Switches of the angle during playback. They become cuts when it stops. */
@@ -271,7 +287,9 @@ export default function App() {
       showPanel(allItems(next).find((item) => item.id === chosen.at(-1)))
     }).catch(error)
   }
-  function project(n: Project, revision?: number) {
+  /** Opens a project in place of the present one. In the desktop app the present one is saved and a command has finished with the new one before. */
+  const project = (n: Project, revision?: number, panel: typeof modal = '') => (desk ? desk.open(n.id, () => show(n, revision, panel)) : void show(n, revision, panel))
+  function show(n: Project, revision?: number, panel: typeof modal = '') {
     session.open(n, revision)
     place(currentSequence(session.project).playhead)
     setIds([])
@@ -283,7 +301,7 @@ export default function App() {
         ? offlineMedia
         : '',
     )
-    open('')
+    open(panel)
     tab('preview')
   }
   function error(e: unknown) {
@@ -292,12 +310,14 @@ export default function App() {
   }
   async function run(name: string, fn: () => Promise<unknown>) {
     stop()
+    working.current = name
     wait(name)
     try {
       await fn()
     } catch (e) {
       error(e)
     } finally {
+      working.current = ''
       wait('')
     }
   }
@@ -322,39 +342,75 @@ export default function App() {
     })
   }
   useEffect(() => {
+    // The desktop app was started for this project.
+    const asked = desk && new URLSearchParams(location.search).get('project')
+    if (asked) window.history.replaceState(null, '', location.pathname)
+    if (desk) host.attach({ session, busy: () => desk.busy || pressed.current || !!working.current, open: (id) => openAsked.current(id) })
     void run('Opening your studio…', async () => {
       try {
-        const last = await latestDraft().catch(() => undefined)
-        if (last) await openDraft(last.id)
-        else project(await demo())
+        const last = asked ?? (await latestDraft().catch(() => undefined))?.id
+        if (last) await openDraft(last)
+        else await project(await demo())
       } catch (e) {
-        project(newProject())
+        await project(newProject())
         say(
-          e instanceof Error && e.message === newerVersion
-            ? newerVersion
+          e instanceof Kept || (e instanceof Error && e.message === newerVersion)
+            ? e.message
             : 'Could not load the last edit. Import media or reopen a saved project.',
         )
       }
+    }).then(() => {
+      const message = early.current
+      early.current = undefined
+      if (message) say((shown) => (shown ? shown + ' ' + message : message))
     })
-    void removeExpired().catch(() => {})
+    void removeExpired(removeAll).catch(() => {}).then(startVersions).catch(() => {})
   }, [])
+  const read = (id: string) => (desk ? desk.read(id, restore) : restore(id))
   async function openDraft(id: string) {
-    const draft = await restore(id)
-    project(draft.project, draft.revision)
+    const draft = await read(id)
+    await project(draft.project, draft.revision)
+  }
+  /** Opens a project for a command, which gets the error too. */
+  const openAsked = useRef(async (_id: string) => {})
+  openAsked.current = async (id) => {
+    let failed: unknown
+    await run('Opening draft…', () => openDraft(id).catch((e) => {
+      failed = e
+      throw e
+    }))
+    if (failed) throw failed
+  }
+  const own = (id: string, work: () => Promise<void>) => (desk ? desk.own(id, work) : work())
+  const removeAll = async (ids: string[]) => {
+    if (!desk) return removeForGood(ids)
+    for (const id of ids) await own(id, () => removeForGood([id]))
+  }
+  /** Puts a version back in the window. When that fails the Projects dialog stays open and says why. */
+  async function restoreVersion(id: string, version: string, at: string) {
+    if (session.project.id !== id) {
+      const draft = await read(id)
+      await project(draft.project, draft.revision, 'files')
+    }
+    stop()
+    await session.restore(version)
+    place(Math.min(session.view.cursor().time, session.project.duration))
+    setIds([])
+    open('')
+    say(`Version of ${at} restored. Undo takes it back.`)
   }
   const latestDraft = async () => (await projects()).find(({ original, deleted }) => !original && !deleted)
   /** After the open project was deleted. The dialog stays open. */
   async function leaveDeleted() {
     try {
-      const last = await latestDraft(), next = last ? await restore(last.id) : { project: newProject(), revision: 0 }
+      const last = await latestDraft(), next = last ? await read(last.id) : { project: newProject(), revision: 0 }
       // The list is read right after this, and has to find the new project.
       if (!last) await saveProject(next.project)
-      project(next.project, next.revision)
+      await project(next.project, next.revision, 'files')
     } catch (e) {
-      project(newProject())
+      await project(newProject(), 0, 'files')
       error(e)
     }
-    open('files')
   }
   useEffect(() => {
     if (!msg) return
@@ -368,11 +424,18 @@ export default function App() {
   useEffect(() => (playing ? undefined : session.savePlayhead()), [p, ready, time, playing])
   useEffect(() => {
     const finish = () => session.endGesture()
+    const press = ({ type, target }: Event) => {
+      // A drag begins with the blur of another element.
+      if (type !== 'blur' || target === window) pressed.current = type === 'pointerdown'
+    }
+    const presses = ['pointerdown', 'pointerup', 'pointercancel', 'blur']
+    for (const name of presses) window.addEventListener(name, press, true)
     window.addEventListener('pointerup', finish, true)
     window.addEventListener('pointercancel', finish, true)
     window.addEventListener('keyup', finish)
     window.addEventListener('blur', finish)
     return () => {
+      for (const name of presses) window.removeEventListener(name, press, true)
       window.removeEventListener('keyup', finish)
       window.removeEventListener('blur', finish)
       window.removeEventListener('pointerup', finish, true)
@@ -1409,7 +1472,7 @@ export default function App() {
                   <NumberSetting label="Frame jump" value={p.frameStep ?? 5} limits={jumpLimits} change={(frameStep) => void act('project set', { frameStep })} />
                 </div>
                 <div className="filetools">
-                  <button className="primary" onClick={() => project(newProject())}>
+                  <button className="primary" onClick={() => void project(newProject())?.catch(error)}>
                     <Plus />
                     New project
                   </button>
@@ -1424,7 +1487,7 @@ export default function App() {
                 <div className="filetools projectActions">
                   <button
                     className="soft"
-                    onClick={() => project({ ...p, id: uid(), upgradedFrom: undefined, name: p.name + ' copy' })}
+                    onClick={() => void project({ ...p, id: uid(), upgradedFrom: undefined, name: p.name + ' copy' })?.catch(error)}
                   >
                     <Copy />
                     Duplicate
@@ -1461,6 +1524,9 @@ export default function App() {
                   current={p.id}
                   inFolder={draftFolder.connected}
                   open={(id) => void run('Opening draft…', () => openDraft(id))}
+                  own={own}
+                  removeForGood={removeAll}
+                  restoreVersion={restoreVersion}
                   leave={leaveDeleted}
                   refresh={async () => list(await projects())}
                 />

@@ -82,6 +82,8 @@ test('only the page of the window has permissions, and a chosen file or folder m
           assert.equal(allowsRequest(page, contents, permission, origin, isMainFrame), window, 'request ' + asked)
           assert.equal(allowsCheck(page, contents, permission, origin, isMainFrame),
             window || (!contents && permission === 'fileSystem' && own), 'check ' + asked)
+          assert.equal(allowsRequest(undefined, contents, permission, origin, isMainFrame, page),
+            contents === page && isMainFrame && own && permission === 'fileSystem', 'page for commands ' + asked)
           // Before the window is open and after it was closed.
           assert.equal(allowsRequest(undefined, contents, permission, origin, isMainFrame), false, 'closed ' + asked)
         }

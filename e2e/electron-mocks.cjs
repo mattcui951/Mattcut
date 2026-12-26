@@ -1,4 +1,4 @@
-// Preloaded into Electron's main process with -r (or NODE_OPTIONS). Stops the update
+// Preloaded into Electron's main process with -r, or by command-preload.cjs. Stops the update
 // check from reaching GitHub, records native calls, and mutes every window.
 if (process.versions.electron && process.type === 'browser') {
   const { app, dialog, shell, Menu } = require('electron')

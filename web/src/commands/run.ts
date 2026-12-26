@@ -1,9 +1,8 @@
 import type { Project } from '../project'
-import { find, load, perform } from '.'
+import { fileOf, find, load, movedItems, perform } from '.'
 import { check, codeOf, CommandError, keyFor, type Command, type Values } from './command'
 
 const stepLimit = 1000
-const noPaths = 'Steps cannot read files yet. Import the files first, then use their ids in the steps.'
 type Step = { command: Command; values: Values; as?: string }
 const reference = /^\$(\w+)(?:\[(\d+)\])?$/
 
@@ -77,23 +76,24 @@ export const run: Command = {
   examples: ['mattcut run steps.json --project current', 'mattcut run - --project current'],
   changes: true,
   parameters: [{ name: 'file', type: 'file', positional: true, needed: true, about: 'The file with the steps, or - for standard input.' }],
-  async load({ file }) {
-    const steps = readSteps(await (file as File).text()), loaded: unknown[] = []
-    for (const [index, { command, values }] of steps.entries()) loaded.push(await inStep(index, command.name, () => load(command, values, noPaths)))
+  async load({ file }, reading) {
+    const steps = readSteps(await (await fileOf(file, reading)).text()), loaded: unknown[] = []
+    for (const [index, { command, values }] of steps.entries()) loaded.push(await inStep(index, command.name, () => load(command, values, reading)))
     return { steps, loaded }
   },
   apply(p, _, { steps, loaded }: { steps: Step[]; loaded: unknown[] }) {
-    const results = new Map<string, string[]>(), ids = new Set<string>(), notes: string[] = [], problems: string[] = []
+    const results = new Map<string, string[]>(), ids = new Set<string>(), linked = new Set<string>(), notes: string[] = [], problems: string[] = []
     let project: Project = p, removed = 0
     steps.forEach(({ command, values, as }, index) => inStep(index, command.name, () => {
       const done = perform(project, command, insert(command, values, results), loaded[index])
       project = done.project
       removed += done.removed
+      for (const { id } of done.moved) linked.add(id)
       for (const id of done.ids ?? []) ids.add(id)
       if (as) results.set(as, done.ids ?? [])
       notes.push(...(done.notes ?? []).map((note) => `Step ${index + 1} (${command.name}): ${note}`))
       problems.push(...(done.problems ?? []))
     }))
-    return { project, removed, ids: [...ids], notes, problems }
+    return { project, removed, moved: movedItems(p, project, linked, [...ids]), ids: [...ids], notes, problems }
   },
 }

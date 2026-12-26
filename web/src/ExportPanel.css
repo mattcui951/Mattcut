@@ -33,6 +33,7 @@
   overflow-wrap: anywhere;
 }
 
-.export-panel .export-message[role='alert'] {
+.export-panel .export-message[role='alert'],
+.export-panel .export-message[role='alert'] + .export-message {
   color: #ffb7a2;
 }

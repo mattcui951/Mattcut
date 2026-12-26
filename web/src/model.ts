@@ -63,6 +63,12 @@ const exportRates = [24, 25, 30, 60]
 /** The frame rate of an export. */
 export const frameRate = ({ fps }: Pick<Scene, 'fps'>) => (fps && exportRates.includes(fps) ? fps : 30)
 
+/** The frame of an export at a time of the project. Times that were read from the state are rounded to a thousandth. */
+export const frameAt = (scene: Pick<Scene, 'fps' | 'duration'>, time: number) => {
+  const fps = frameRate(scene)
+  return Math.min(Math.floor((time + 0.000501) * fps), Math.ceil(scene.duration * fps) - 1)
+}
+
 /** Which encoder an export asks the browser for. */
 export const encoders = {
   'no-preference': 'Automatic',
@@ -73,6 +79,10 @@ export type EncoderChoice = keyof typeof encoders
 
 const videoBitrates = { 480: 2_000_000, 720: 4_000_000, 1080: 8_000_000, 1440: 16_000_000, 2160: 35_000_000 }
 export const defaultVideoBitrate = (height: Resolution) => videoBitrates[height]
+
+/** The bitrate that an export of this height aims at. */
+export const videoBitrate = (quality: 'auto' | 'small' | 'high', height: Resolution) =>
+  defaultVideoBitrate(height) * { auto: 1, small: 0.5, high: 1.5 }[quality]
 
 export type Beat = { time: number; strength: number; manual?: boolean }
 export type Analysis = { beats: Beat[]; bpm: number; peaks: number[]; accents: number[]; sections: number[] }

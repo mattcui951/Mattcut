@@ -1,10 +1,11 @@
 import { find, load, perform } from './commands'
-import { check, CommandError, type Values } from './commands/command'
+import { check, CommandError, type Moved, type Reading, type Values } from './commands/command'
 import { followCompound, opened } from './compounds'
 import { timed } from './editing'
-import { blank, saveProject, type Project } from './project'
+import { blank, openVersion, recordOf, saveProject, versions, type Project } from './project'
 import { currentSequence, withSequenceTime } from './sequences'
 import { protect, same, settle } from './tracks'
+import { filesOf, noVersion, type Ticket, type Versions, type Why } from './versions'
 
 /** Who made a change: the person at the screen, or a command from outside of it. */
 export type Origin = 'person' | 'command'
@@ -29,6 +30,8 @@ export type Result = {
   problems: string[]
   /** Linked items that went with their shot. */
   removed: number
+  /** Linked items that moved with their shot, by start. */
+  moved: Moved[]
   /** Where the playhead and the selection were, after undo and redo. */
   cursor?: Cursor
   /** The answer of a command that only reads. */
@@ -38,7 +41,7 @@ export type Result = {
 }
 
 const historyLimit = 40
-const unsaved = 'Unsaved · check storage'
+const unsavedStatus = 'Unsaved · check storage'
 
 /** The rules that every edit passes. Another timeline that comes to the front is not compared with the one before. */
 export function advance(previous: Project, next: Project): { project: Project; removed: number } {
@@ -46,6 +49,11 @@ export function advance(previous: Project, next: Project): { project: Project; r
   protect(previous, next)
   const { project, removed } = followCompound(previous, timed(settle(previous, next)))
   return { project: timed(project), removed }
+}
+
+export function checkRevision(expected: number | undefined, revision: number) {
+  if (expected !== undefined && expected !== revision)
+    throw new CommandError(4, `The project is at revision ${revision}, not ${expected}, so nothing was changed.`, 'Read state again.')
 }
 
 /** The open project with its history and its saving. */
@@ -58,6 +66,8 @@ export class Session {
   /** A project was opened, so it is saved from now on. */
   ready = false
   status = 'Local project'
+  /** What a person reads after a save that failed. */
+  problem = unsavedStatus
   view: View = { cursor: () => ({ time: 0, ids: [] }) }
   private past: Project[] = []
   private future: Project[] = []
@@ -69,10 +79,18 @@ export class Session {
   private commanded = 0
   private readonly listeners = new Set<() => void>()
   private saving = false
+  /** Something changed since the last save began. */
+  private unsaved = false
   private saves = 0
+  private last: Promise<unknown> = Promise.resolve()
+  private failed = false
   private stored = new Set<string>()
   private retained = new Set<string>()
-  constructor(private readonly store: (p: Project, revision: number) => Promise<void> = saveProject) {}
+  /** `keeper` keeps the states from before changes by commands. */
+  constructor(
+    private readonly store: (p: Project, revision: number, byCommand: boolean) => Promise<string | void> = saveProject,
+    private readonly keeper: Pick<Versions, 'before'> | undefined = store === saveProject ? versions : undefined,
+  ) {}
 
   subscribe = (listener: () => void) => {
     this.listeners.add(listener)
@@ -91,19 +109,20 @@ export class Session {
   endGesture() { this.gesture = 'idle' }
   get busy() { return this.gesture !== 'idle' }
 
-  private set(project: Project, origin: Origin, revision = this.revision + 1) {
+  private set(project: Project, origin: Origin, revision = this.revision + 1, save = true) {
     this.project = project
     this.revision = revision
     this.origin = origin
     this.made.set(project, ++this.changes)
     if (origin === 'command') this.commanded = this.changes
     this.tell()
+    this.unsaved ||= save
     if (this.saving) return
     this.saving = true
     // The interface moves the playhead right after a change, and the project is saved with it.
     queueMicrotask(() => {
       this.saving = false
-      this.save()
+      if (this.unsaved) this.save()
       this.freeSources()
     })
   }
@@ -114,26 +133,51 @@ export class Session {
   private withPlayhead = () => withSequenceTime(this.project, this.view.cursor().time)
   private save() {
     const save = ++this.saves, { id, upgradedFrom } = this.project
+    this.unsaved = false
     this.say('Saving…')
-    this.store(this.withPlayhead(), this.revision).then(
+    this.write().then(
       () => {
         this.stored.add(id)
         if (save === this.saves) this.say('Saved locally')
       },
       (error) => {
-        if (save === this.saves) this.say(unsaved)
+        if (save === this.saves) this.say(unsavedStatus)
         const full = error instanceof DOMException && error.name === 'QuotaExceededError'
-        if (full && upgradedFrom && !this.stored.has(id))
-          this.view.report?.(
-            'There is not enough free space to keep the original of this project. Your changes are not saved. Free some space, or save the project as a file.',
-          )
+        this.problem = unsavedStatus
+        if (full && upgradedFrom && !this.stored.has(id)) {
+          this.problem = 'There is not enough free space to keep the original of this project. Your changes are not saved. Free some space, or save the project as a file.'
+          this.view.report?.(this.problem)
+        }
       },
     )
+  }
+  private write(): Promise<unknown> {
+    const job = this.store(this.withPlayhead(), this.revision, this.origin === 'command')
+    this.last = job
+    job.then((message) => {
+      if (this.last === job) this.failed = false
+      if (message) this.view.report?.(message)
+    }, () => { if (this.last === job) this.failed = true })
+    return job
+  }
+  /** Waits until the project is stored as it is now, and tries again after a save that failed. With `always` an unchanged project is stored too. Throws the error of the save. */
+  async saved(always = false): Promise<void> {
+    do {
+      // Lets a change that was just made begin its save.
+      await undefined
+      if ((always || this.failed) && !this.unsaved) {
+        always = this.failed = false
+        this.save()
+      }
+      const { last } = this
+      await last
+      if (last === this.last && !this.saving) return
+    } while (true)
   }
   /** Saves the playhead of a project with several timelines once it rests. Returns a function that calls it off. */
   savePlayhead(): (() => void) | undefined {
     if (!this.ready || !this.project.otherSequences?.length) return
-    const timer = setTimeout(() => void this.store(this.withPlayhead(), this.revision).catch(() => this.say(unsaved)), 350)
+    const timer = setTimeout(() => void this.write().catch(() => this.say(unsavedStatus)), 350)
     return () => clearTimeout(timer)
   }
   /** Frees the files that neither the project nor its history uses. */
@@ -143,11 +187,24 @@ export class Session {
     this.retained = live
   }
 
-  open(project: Project, revision = 0) {
+  private clear() {
     this.past = []
     this.future = []
+    this.unsaved = this.failed = false
+    this.last = Promise.resolve()
+  }
+  /** Without `save` the stored project stays as it is until the first change. */
+  open(project: Project, revision = 0, save = true) {
+    this.clear()
     this.ready = true
-    this.set(opened(project), 'person', revision)
+    this.set(opened(project), 'person', revision, save)
+  }
+  /** Lets go of the project and its files. */
+  close() {
+    this.clear()
+    this.ready = false
+    this.project = blank()
+    this.freeSources()
   }
   /** Refuses an edit that was made from a project without the change of a command since. */
   private check(base: Project) {
@@ -187,28 +244,103 @@ export class Session {
   /**
    * Runs a command. Without files to read the change is there when this returns, before the promise is done.
    * `done` gets the result at once, so that the interface shows the change and what follows from it together.
+   * `rest` is waited for after the files are read, and `expected` is the revision that the project must have then.
+   * `read` gets files by their paths, and `signal` stops the command as long as nothing is changed.
    */
-  async run(name: string, values: Values = {}, origin: Origin = 'person', done?: (result: Result) => void): Promise<Result> {
-    const command = find(name), checked = check(command, values), { id: asked } = this.project, loading = load(command, checked)
+  async run(name: string, values: Values = {}, origin: Origin = 'person', done?: (result: Result) => void, { rest, expected, ...reading }: { rest?: () => Promise<void>; expected?: number } & Reading = {}): Promise<Result> {
+    const command = find(name), checked = check(command, values), { id: asked } = this.project, loading = load(command, checked, reading)
     const loaded = loading && (await loading)
-    if (this.project.id !== asked) throw new CommandError(4, 'Another project was opened meanwhile, so nothing was changed.')
-    const result: Result = { command: name, changed: false, ids: [], notes: [], problems: [], removed: 0, project: this.project, revision: this.revision }
-    if (command.history) {
-      const step = this.history(command.history === 'undo', origin)
-      if (!step) throw new CommandError(1, `Nothing to ${command.history}.`)
-      Object.assign(result, step, { changed: true })
-    } else if (command.read) result.value = command.read(this.project, this.revision)
-    else {
-      const before = this.project, { project, follow: _, ...outcome } = perform(before, command, checked, loaded)
-      result.changed = !same(before, project, 0)
-      if (result.changed && command.unrecorded) this.set(project, origin)
-      else if (result.changed) this.commit(before, project, origin, outcome.time ?? this.view.cursor().time)
-      Object.assign(result, outcome)
-    }
-    const { id, name: title } = this.project
-    Object.assign(result, { project: { id, name: title }, revision: this.revision })
-    done?.(result)
+    const result: Result = { command: name, changed: false, ids: [], notes: [], problems: [], removed: 0, moved: [], project: this.project, revision: this.revision }
+    await this.guarded({ origin, rest, expected, asked, signal: reading.signal }, () => {
+      if (command.history) {
+        const undo = command.history === 'undo', next = (undo ? this.past : this.future).at(-1)
+        if (!next) throw new CommandError(1, `Nothing to ${command.history}.`)
+        return { next, act: () => Object.assign(result, this.history(undo, origin), { changed: true }) }
+      }
+      if (command.read) return { act: () => { result.value = command.read!(this.project, this.revision) } }
+      const before = this.project, { project, follow: _, ...outcome } = perform(before, command, checked, loaded), changed = !same(before, project, 0)
+      return {
+        next: changed ? project : undefined,
+        act: () => {
+          if (changed && command.unrecorded) this.set(project, origin)
+          else if (changed) this.commit(before, project, origin, outcome.time ?? this.view.cursor().time)
+          Object.assign(result, outcome, { changed })
+        },
+      }
+    }, () => {
+      const { id, name: title } = this.project
+      Object.assign(result, { project: { id, name: title }, revision: this.revision })
+      done?.(result)
+    })
     return result
+  }
+  /** Puts a version back as one step to undo. Returns the id of the version that keeps the state before it. */
+  async restore(wanted: string, origin: Origin = 'person', { rest, expected, signal }: { rest?: () => Promise<void>; expected?: number; signal?: AbortSignal } = {}) {
+    const { id: asked } = this.project, { version, project: found } = await openVersion(asked, wanted)
+    try {
+      return await this.guarded({ origin, rest, expected, asked, signal, restored: version }, () => {
+        const before = this.project, { id, name, upgradedFrom } = before, next = { ...found, id, name, upgradedFrom }
+        return { next, act: () => this.commit(before, next, origin, currentSequence(next).playhead) }
+      })
+    } catch (error) {
+      for (const { url } of found.clips) if (url.startsWith('blob:')) URL.revokeObjectURL(url)
+      throw error
+    }
+  }
+  /**
+   * Makes a change, after the version that it needs. When the project changes while that is stored, everything begins again.
+   * `plan` says what will change, and `act` changes it at once. Returns the id of a new version.
+   */
+  private async guarded(
+    { origin, rest, expected, asked, signal, restored }: { origin: Origin; rest?: () => Promise<void>; expected?: number; asked: string; signal?: AbortSignal; restored?: string },
+    plan: () => { next?: Project; act: () => void },
+    done = () => {},
+  ): Promise<string | undefined> {
+    let ticket: Ticket | undefined, base: Project | undefined, planned: ReturnType<typeof plan> | undefined, again = false
+    try {
+      while (true) {
+        if (rest) await rest()
+        signal?.throwIfAborted()
+        if (this.project.id !== asked) throw new CommandError(4, 'Another project was opened meanwhile, so nothing was changed.')
+        checkRevision(expected, this.revision)
+        if (!ticket || base !== this.project) {
+          // A change by a person is made at once, so nothing is awaited without need.
+          if (ticket) await ticket.back()
+          ticket = undefined
+          // It can have changed while the version was taken back.
+          if (base && base !== this.project) {
+            base = undefined
+            again = false
+            continue
+          }
+          base = this.project
+          planned = plan()
+          if (planned.next && this.keeper && (origin === 'command' || restored)) {
+            const got = await this.keep(planned.next, restored ? 'restore' : 'command', again, restored)
+            if (got !== 'again') ticket = got
+            else if (again && base === this.project) throw noVersion(Error(unsavedStatus))
+            again = got === 'again'
+            continue
+          }
+        }
+        planned!.act()
+        break
+      }
+    } catch (error) {
+      await ticket?.back()
+      throw error
+    }
+    done()
+    return ticket?.made
+  }
+  /** Stores what has to stay of the project before it becomes `next`. */
+  private async keep(next: Project, why: Why, always: boolean, from?: string): Promise<Ticket | 'again'> {
+    try {
+      await this.saved(always)
+    } catch (error) {
+      throw noVersion(error)
+    }
+    return this.keeper!.before({ present: recordOf(this.project, this.revision), next: filesOf(recordOf(next, 0)), why, from })
   }
   /** Goes one step back or on. Returns where the playhead and the selection were, or nothing without a step. */
   history(undo: boolean, origin: Origin = 'person'): { cursor?: Cursor } | undefined {

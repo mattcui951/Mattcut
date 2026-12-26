@@ -23,6 +23,8 @@
         "about": "Adds videos, pictures, music and caption files to the project.",
         "details": [
           "Videos and pictures go to Media and to the end of the main track. The first music file becomes the soundtrack, and captions go on the timeline.",
+          "Captions are linked to the shots they start in while state shows text among the linked items: they move with their shot and are deleted with it, unless they are locked. So put the shots in order first.",
+          "The soundtrack ends with the last item on the timeline, also when the music is longer.",
           "Own footage takes the place of the sample project as long as nobody has edited it."
         ],
         "usage": "mattcut import <file>... [--media-only] --project <project>",
@@ -195,7 +197,8 @@
           "--to moves the earliest item to a time, and the others by as much, in whatever order they are listed. An item that lands on another one gets a new track.",
           "A move that would put an item before 0 is refused, and nothing changes.",
           "While the main track magnet is on, shots on the main track go to the nearest cut, side by side, and --by does not move them.",
-          "--track up and --track down go to the next track. A track goes together with --to, or alone to keep the time."
+          "--track up and --track down go to the next track. A track goes together with --to, or alone to keep the time.",
+          "Linked items that are not locked go along with the shot of the main track in which they start, and the answer names them. state shows which kinds are linked: text means titles and captions."
         ],
         "usage": "mattcut move --item <item>... [--to <time>] [--by <number>] [--swap <next|previous>] [--track <track|up|down>] --project <project>",
         "examples": [
@@ -249,7 +252,7 @@
         "name": "delete",
         "about": "Deletes items.",
         "details": [
-          "While the main track magnet is on, the main track closes the gap. Linked items of a deleted shot go too."
+          "While the main track magnet is on, the main track closes the gap. Linked items that start in a deleted shot are deleted too, unless they are locked. state shows which kinds are linked: text means titles and captions."
         ],
         "usage": "mattcut delete --item <item>... --project <project>",
         "examples": [
@@ -295,7 +298,10 @@
       {
         "name": "undo",
         "about": "Takes back the last step.",
-        "details": [],
+        "details": [
+          "For a project that is not open in the window, the steps are kept for 10 minutes after the last command. They end earlier when MattCut closes, when the project is opened in the window, or when commands work on more than three projects.",
+          "For the project in the window they end when it is left."
+        ],
         "usage": "mattcut undo --project <project>",
         "examples": [
           "mattcut undo --project current"
@@ -404,6 +410,341 @@
         ]
       },
       {
+        "name": "projects",
+        "about": "Lists the projects, newest first.",
+        "details": [],
+        "usage": "mattcut projects [--deleted]",
+        "examples": [
+          "mattcut projects",
+          "mattcut projects --deleted"
+        ],
+        "changes": false,
+        "parameters": [
+          {
+            "name": "deleted",
+            "type": "switch",
+            "about": "Lists the projects in Recently deleted instead."
+          }
+        ]
+      },
+      {
+        "name": "project new",
+        "about": "Makes an empty project with the settings for new projects.",
+        "details": [],
+        "usage": "mattcut project new <name> [--ratio <16:9|9:16|1:1>] [--resolution <480|720|1080|1440|2160>] [--fps <24|25|30|60>]",
+        "examples": [
+          "mattcut project new \"Summer trip\"",
+          "mattcut project new Reel --ratio 9:16"
+        ],
+        "changes": true,
+        "parameters": [
+          {
+            "name": "name",
+            "type": "text",
+            "positional": true,
+            "needed": true,
+            "min": 1,
+            "max": 80,
+            "about": "The name of the project."
+          },
+          {
+            "name": "ratio",
+            "type": "choice",
+            "choices": [
+              "16:9",
+              "9:16",
+              "1:1"
+            ],
+            "about": "The shape of the picture. Without it: the setting for new projects."
+          },
+          {
+            "name": "resolution",
+            "type": "choice",
+            "choices": [
+              480,
+              720,
+              1080,
+              1440,
+              2160
+            ],
+            "unit": "pixels",
+            "about": "The short edge of the picture. Without it: the setting for new projects."
+          },
+          {
+            "name": "fps",
+            "type": "choice",
+            "choices": [
+              24,
+              25,
+              30,
+              60
+            ],
+            "unit": "frames per second",
+            "about": "The frame rate. Without it: the setting for new projects."
+          }
+        ]
+      },
+      {
+        "name": "project open",
+        "about": "Opens the project in the MattCut window and shows the window.",
+        "details": [],
+        "usage": "mattcut project open --project <project>",
+        "examples": [
+          "mattcut project open --project \"Summer trip\""
+        ],
+        "changes": false,
+        "parameters": []
+      },
+      {
+        "name": "project duplicate",
+        "about": "Makes a copy of the project, as in the Projects dialog.",
+        "details": [],
+        "usage": "mattcut project duplicate --project <project>",
+        "examples": [
+          "mattcut project duplicate --project \"Summer trip\""
+        ],
+        "changes": true,
+        "parameters": []
+      },
+      {
+        "name": "project save",
+        "about": "Saves the project as a file.",
+        "details": [
+          "The file gets its name only when it is complete. Until then its name is 22 characters longer, so a path close to 260 characters can fail on Windows.",
+          "On a disk without hard links, such as exFAT, do not let another program write the same file at the same time. It could be replaced."
+        ],
+        "usage": "mattcut project save --out <out> [--overwrite] --project <project>",
+        "examples": [
+          "mattcut project save --project current --out trip.mattcut"
+        ],
+        "changes": false,
+        "parameters": [
+          {
+            "name": "out",
+            "type": "text",
+            "needed": true,
+            "about": "The .mattcut file to write."
+          },
+          {
+            "name": "overwrite",
+            "type": "switch",
+            "about": "Replaces a file that is there already."
+          }
+        ]
+      },
+      {
+        "name": "project load",
+        "about": "Makes a project from a .mattcut file, always as a new project.",
+        "details": [],
+        "usage": "mattcut project load <file>",
+        "examples": [
+          "mattcut project load trip.mattcut"
+        ],
+        "changes": true,
+        "parameters": [
+          {
+            "name": "file",
+            "type": "file",
+            "positional": true,
+            "needed": true,
+            "about": "The .mattcut file."
+          }
+        ]
+      },
+      {
+        "name": "project delete",
+        "about": "Moves the project to Recently deleted.",
+        "details": [
+          "With --for-good it removes one that is there already, and needs --yes."
+        ],
+        "usage": "mattcut project delete [--for-good] [--yes] --project <project>",
+        "examples": [
+          "mattcut project delete --project \"Summer trip\"",
+          "mattcut project delete --project \"Summer trip\" --for-good --yes"
+        ],
+        "changes": true,
+        "parameters": [
+          {
+            "name": "for-good",
+            "type": "switch",
+            "about": "Removes a project that is in Recently deleted already."
+          },
+          {
+            "name": "yes",
+            "type": "switch",
+            "about": "Confirms --for-good."
+          }
+        ]
+      },
+      {
+        "name": "project versions",
+        "about": "Lists the saved versions of a project.",
+        "details": [
+          "MattCut saves a version before the first change by a command. After that it saves one before a command when the project was edited in the window in between or the newest version is 24 hours old, and before every restore. The newest 3 are kept, for up to 30 days.",
+          "To keep a certain state, save it as a file with project save or make a copy with project duplicate."
+        ],
+        "usage": "mattcut project versions --project <project>",
+        "examples": [
+          "mattcut project versions --project \"Summer trip\""
+        ],
+        "changes": false,
+        "parameters": []
+      },
+      {
+        "name": "project restore",
+        "about": "Puts a saved version back.",
+        "details": [
+          "MattCut saves a version before the first change by a command. After that it saves one before a command when the project was edited in the window in between or the newest version is 24 hours old, and before every restore. The newest 3 are kept, for up to 30 days.",
+          "To keep a certain state, save it as a file with project save or make a copy with project duplicate."
+        ],
+        "usage": "mattcut project restore --version <version> --project <project>",
+        "examples": [
+          "mattcut project restore --project \"Summer trip\" --version a1b2c3d4"
+        ],
+        "changes": true,
+        "parameters": [
+          {
+            "name": "version",
+            "type": "text",
+            "needed": true,
+            "min": 1,
+            "about": "The version: its id, or the first characters of the id."
+          }
+        ]
+      },
+      {
+        "name": "project undelete",
+        "about": "Takes the project out of Recently deleted.",
+        "details": [],
+        "usage": "mattcut project undelete --project <project>",
+        "examples": [
+          "mattcut project undelete --project \"Summer trip\""
+        ],
+        "changes": true,
+        "parameters": []
+      },
+      {
+        "name": "frame",
+        "about": "Saves a picture of the project at a time.",
+        "details": [
+          "It shows the project as it will be exported, not a source. To look through a source, put it on the timeline first.",
+          "The file gets its name only when it is complete. Until then its name is 22 characters longer, so a path close to 260 characters can fail on Windows.",
+          "On a disk without hard links, such as exFAT, do not let another program write the same file at the same time. It could be replaced."
+        ],
+        "usage": "mattcut frame --at <time> --out <out> [--resolution <480|720|1080|1440|2160>] [--overwrite] --project <project>",
+        "examples": [
+          "mattcut frame --project current --at 3.5 --out look.png"
+        ],
+        "changes": false,
+        "parameters": [
+          {
+            "name": "at",
+            "type": "time",
+            "unit": "s",
+            "needed": true,
+            "about": "The time of the picture on the timeline."
+          },
+          {
+            "name": "out",
+            "type": "text",
+            "needed": true,
+            "about": "The .png or .jpg file to write."
+          },
+          {
+            "name": "resolution",
+            "type": "choice",
+            "choices": [
+              480,
+              720,
+              1080,
+              1440,
+              2160
+            ],
+            "unit": "pixels",
+            "about": "The short edge of the picture.",
+            "default": "that of the project"
+          },
+          {
+            "name": "overwrite",
+            "type": "switch",
+            "about": "Replaces a file that is there already."
+          }
+        ]
+      },
+      {
+        "name": "export",
+        "about": "Saves the project as a video or sound file.",
+        "details": [
+          "The file gets its name only when it is complete. Until then its name is 22 characters longer, so a path close to 260 characters can fail on Windows.",
+          "On a disk without hard links, such as exFAT, do not let another program write the same file at the same time. It could be replaced."
+        ],
+        "usage": "mattcut export --out <out> [--resolution <480|720|1080|1440|2160>] [--quality <auto|small|high>] [--bitrate <number>] [--encoder <automatic|graphics-card|processor>] [--overwrite] --project <project>",
+        "examples": [
+          "mattcut export --project current --out trip.mp4",
+          "mattcut export --project current --out trip.mp4 --resolution 1080 --quality high",
+          "mattcut export --project current --out trip.wav"
+        ],
+        "changes": false,
+        "parameters": [
+          {
+            "name": "out",
+            "type": "text",
+            "needed": true,
+            "about": "The .mp4, .mov, .webm or .wav file to write."
+          },
+          {
+            "name": "resolution",
+            "type": "choice",
+            "choices": [
+              480,
+              720,
+              1080,
+              1440,
+              2160
+            ],
+            "unit": "pixels",
+            "about": "The short edge of the picture.",
+            "default": "that of the project"
+          },
+          {
+            "name": "quality",
+            "type": "choice",
+            "choices": [
+              "auto",
+              "small",
+              "high"
+            ],
+            "about": "How MattCut balances file size and picture quality.",
+            "default": "auto"
+          },
+          {
+            "name": "bitrate",
+            "type": "number",
+            "whole": true,
+            "min": 100,
+            "max": 100000,
+            "unit": "kbps",
+            "about": "The bitrate of the picture in kbps."
+          },
+          {
+            "name": "encoder",
+            "type": "choice",
+            "choices": [
+              "automatic",
+              "graphics-card",
+              "processor"
+            ],
+            "about": "What encodes the picture.",
+            "default": "the one chosen in Export"
+          },
+          {
+            "name": "overwrite",
+            "type": "switch",
+            "about": "Replaces a file that is there already."
+          }
+        ]
+      },
+      {
         "name": "help",
         "about": "Shows how to work, or everything about one command.",
         "details": [],
@@ -425,10 +766,23 @@
       {
         "name": "commands",
         "about": "Lists all commands. With --json it has all their parameters.",
-        "details": [],
+        "details": [
+          "On Windows the output begins with one empty line, which JSON readers accept."
+        ],
         "usage": "mattcut commands",
         "examples": [
           "mattcut commands --json"
+        ],
+        "changes": false,
+        "parameters": []
+      },
+      {
+        "name": "quit",
+        "about": "Closes MattCut when it runs without a window.",
+        "details": [],
+        "usage": "mattcut quit",
+        "examples": [
+          "mattcut quit"
         ],
         "changes": false,
         "parameters": []
@@ -463,7 +817,7 @@
       "2": "wrong use",
       "3": "not found",
       "4": "busy, or the project changed meanwhile",
-      "5": "a file could not be read or written, or an export failed",
+      "5": "a file could not be read or written or exists already, or an export failed",
       "6": "MattCut could not start"
     }
   }

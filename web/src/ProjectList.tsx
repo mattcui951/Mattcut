@@ -1,17 +1,23 @@
-import { useRef, useState } from 'react'
-import { Check, ChevronRight, Copy, FolderOpen, Trash2, Undo2 } from 'lucide-react'
-import { deleteProject, duplicateProject, removeForGood, undelete, type Draft } from './project'
+import { Fragment, useEffect, useRef, useState } from 'react'
+import { Check, ChevronRight, Copy, FolderOpen, History, Trash2, Undo2 } from 'lucide-react'
+import { deleteProject, duplicateProject, undelete, versions, type Draft } from './project'
+import type { Version } from './versions'
 
 const nameOf = (draft: Draft) => draft.name || 'Untitled edit'
 const when = new Intl.DateTimeFormat('en', { dateStyle: 'medium', timeStyle: 'short' })
 
 /** The saved projects with what can be done to them, and those that were deleted. */
-export function ProjectList({ drafts, current, inFolder, open, leave, refresh }: {
+export function ProjectList({ drafts, current, inFolder, open, own, removeForGood, restoreVersion, leave, refresh }: {
   drafts: Draft[]
   current: string
   /** A drafts folder is connected. */
   inFolder: boolean
   open: (id: string) => void
+  /** Works on a project while no command can. */
+  own: (id: string, work: () => Promise<void>) => Promise<void>
+  removeForGood: (ids: string[]) => Promise<void>
+  /** Opens the project and puts a version back. `at` is its time as the list shows it. */
+  restoreVersion: (id: string, version: string, at: string) => Promise<void>
   /** Opens another project in place of the deleted one. */
   leave: () => Promise<void>
   refresh: () => Promise<void>
@@ -21,6 +27,11 @@ export function ProjectList({ drafts, current, inFolder, open, leave, refresh }:
   /** The deleted project that is about to go for good, or 'all' of them. */
   const [asking, ask] = useState('')
   const [busy, setBusy] = useState(false)
+  /** The projects that have versions, and the versions of the one whose list is open. */
+  const [kept, setKept] = useState(new Set<string>()), [shown, show] = useState<{ id: string; list: Version[] }>()
+  useEffect(() => {
+    void versions?.projects().then(setKept, () => {})
+  }, [drafts])
   const deleted = drafts.filter((draft) => draft.deleted), originals = drafts.filter((draft) => draft.original && !draft.deleted)
 
   async function act(work: () => Promise<unknown>, done = '') {
@@ -39,10 +50,10 @@ export function ProjectList({ drafts, current, inFolder, open, leave, refresh }:
     // The button that was pressed may be gone.
     root.current?.focus()
   }
-  const remove = async (id: string) => {
+  const remove = (id: string) => own(id, async () => {
     await deleteProject(id)
     if (id === current) await leave()
-  }
+  })
   const question = (ids: string[]) => (
     <p className="ask" role="alert">
       This cannot be undone.
@@ -55,24 +66,44 @@ export function ProjectList({ drafts, current, inFolder, open, leave, refresh }:
     </p>
   )
   const row = (draft: Draft) => {
-    const name = nameOf(draft)
+    const name = nameOf(draft), list = shown?.id === draft.id ? shown.list : undefined
     return (
-      <div key={draft.id} className="draft">
-        <button onClick={() => open(draft.id)}>
-          <FolderOpen />
-          <span>
-            {name}
-            <small>{when.format(draft.updated)}</small>
-          </span>
-          {draft.id === current ? <Check /> : <ChevronRight />}
-        </button>
-        <button title="Duplicate" aria-label={`Duplicate ${name}`} disabled={busy} onClick={() => void act(() => duplicateProject(draft.id, current))}>
-          <Copy />
-        </button>
-        <button title="Delete" aria-label={`Delete ${name}`} disabled={busy} onClick={() => void act(() => remove(draft.id), 'Moved to Recently deleted.')}>
-          <Trash2 />
-        </button>
-      </div>
+      <Fragment key={draft.id}>
+        <div className="draft">
+          <button onClick={() => open(draft.id)}>
+            <FolderOpen />
+            <span>
+              {name}
+              <small>{when.format(draft.updated)}</small>
+            </span>
+            {draft.id === current ? <Check /> : <ChevronRight />}
+          </button>
+          {kept.has(draft.id) && (
+            <button title="Versions" aria-label={`Versions of ${name}`} aria-expanded={!!list} disabled={busy}
+              onClick={() => (list ? show(undefined) : void versions!.list(draft.id).then((list) => show({ id: draft.id, list }), () => setNote('Could not complete this action.')))}>
+              <History />
+            </button>
+          )}
+          <button title="Duplicate" aria-label={`Duplicate ${name}`} disabled={busy} onClick={() => void act(() => duplicateProject(draft.id, current))}>
+            <Copy />
+          </button>
+          <button title="Delete" aria-label={`Delete ${name}`} disabled={busy} onClick={() => void act(() => remove(draft.id), 'Moved to Recently deleted.')}>
+            <Trash2 />
+          </button>
+        </div>
+        {list?.map(({ id, time, why }) => (
+          <div key={id} className="draft version">
+            <span>
+              {when.format(time)}
+              <small>{why === 'command' ? 'Before changes by command' : 'Before a restore'}</small>
+            </span>
+            <button className="soft" aria-label={`Restore ${name} of ${when.format(time)}`} disabled={busy} onClick={() => void act(() => restoreVersion(draft.id, id, when.format(time)))}>
+              <Undo2 />
+              Restore
+            </button>
+          </div>
+        ))}
+      </Fragment>
     )
   }
 
@@ -101,7 +132,7 @@ export function ProjectList({ drafts, current, inFolder, open, leave, refresh }:
               </span>
               {asking === draft.id ? question([draft.id]) : (
                 <>
-                  <button className="soft" aria-label={`Restore ${nameOf(draft)}`} disabled={busy} onClick={() => void act(() => undelete(draft.id))}>
+                  <button className="soft" aria-label={`Restore ${nameOf(draft)}`} disabled={busy} onClick={() => void act(() => own(draft.id, () => undelete(draft.id)))}>
                     <Undo2 />
                     Restore
                   </button>

@@ -1,27 +1,43 @@
 MattCut edits videos from the command line.
 
 How to work
-  1. Name the project with --project: its id, its exact name, or current for the one open in the window.
-  2. Read the project with state. The ids of items, media and tracks come from there. Their first 8 characters are enough.
-  3. Change it with the commands below. Each one is a step that undo takes back. Many steps go together with run.
-  4. Read state again to see the result.
+  1. Find a project with projects, or make one with project new.
+  2. Name it with --project: its id, its exact name, or current for the one open in the window.
+  3. Read the project with state. The ids of items, media and tracks come from there. Their first 8 characters are enough.
+  4. Bring in sources with import, which also puts them on the timeline. With --media-only videos and pictures go only into Media, and add places them.
+  5. Change it with the commands below. Each one is a step that undo takes back. Many steps go together with run.
+  6. Read state again to see the result, and look at the edit with frame, which saves a picture of any moment.
+  7. Save the finished video or sound with export.
 
 Commands
-  state           Shows the project with its tracks, items, media and markers.
-  import          Adds videos, pictures, music and caption files to the project.
-  add             Puts a source from Media on the timeline.
-  media remove    Removes a source from Media, with all its shots on the open timeline.
-  split           Cuts items in two at a time.
-  trim            Moves the start or the end of an item to a time.
-  move            Moves items in time or to another track.
-  delete          Deletes items.
-  run             Runs many commands as one step to undo, or none of them.
-  undo            Takes back the last step.
-  redo            Repeats the step that was taken back last.
-  project rename  Renames the project.
-  project set     Changes the settings of the project.
-  help            Shows how to work, or everything about one command.
-  commands        Lists all commands. With --json it has all their parameters.
+  state              Shows the project with its tracks, items, media and markers.
+  import             Adds videos, pictures, music and caption files to the project.
+  add                Puts a source from Media on the timeline.
+  media remove       Removes a source from Media, with all its shots on the open timeline.
+  split              Cuts items in two at a time.
+  trim               Moves the start or the end of an item to a time.
+  move               Moves items in time or to another track.
+  delete             Deletes items.
+  run                Runs many commands as one step to undo, or none of them.
+  undo               Takes back the last step.
+  redo               Repeats the step that was taken back last.
+  project rename     Renames the project.
+  project set        Changes the settings of the project.
+  projects           Lists the projects, newest first.
+  project new        Makes an empty project with the settings for new projects.
+  project open       Opens the project in the MattCut window and shows the window.
+  project duplicate  Makes a copy of the project, as in the Projects dialog.
+  project save       Saves the project as a file.
+  project load       Makes a project from a .mattcut file, always as a new project.
+  project delete     Moves the project to Recently deleted.
+  project versions   Lists the saved versions of a project.
+  project restore    Puts a saved version back.
+  project undelete   Takes the project out of Recently deleted.
+  frame              Saves a picture of the project at a time.
+  export             Saves the project as a video or sound file.
+  help               Shows how to work, or everything about one command.
+  commands           Lists all commands. With --json it has all their parameters.
+  quit               Closes MattCut when it runs without a window.
 
 See mattcut help <command> for its parameters and examples.
 
@@ -32,11 +48,13 @@ For every command that works on a project
 
 Times are seconds, such as 12.5, or minutes and seconds, such as 1:02.5. Ids can be shortened to 4 or more characters.
 
+On Windows the output begins with one empty line, which JSON readers accept.
+
 Exit codes
   0  done
   1  refused by an editing rule
   2  wrong use
   3  not found
   4  busy, or the project changed meanwhile
-  5  a file could not be read or written, or an export failed
+  5  a file could not be read or written or exists already, or an export failed
   6  MattCut could not start

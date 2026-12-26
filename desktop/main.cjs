@@ -2,6 +2,13 @@ const {
   app, BrowserWindow, desktopCapturer, dialog, Menu, protocol, session, shell,
 } = require('electron')
 const path = require('node:path')
+const { isClient, runClient } = require('./client.cjs')
+
+// The command line opens no page and needs nothing of the app below.
+if (isClient(process.argv)) return void runClient(app)
+
+const { openChannel } = require('./commands.cjs')
+const { Downloads, converse, letGo } = require('./files.cjs')
 const {
   appURL, scheme, matchesAppOrigin, isAppPage, canRequest, allowsRequest, allowsCheck, createAssetHandler,
 } = require('./protocol.cjs')
@@ -16,7 +23,14 @@ protocol.registerSchemesAsPrivileged([{
 }])
 
 let mainWindow
+let runInWindow
+let commandPage
+const downloads = new Downloads()
+let channel
 let updateTimer
+// Started by the command line. A normal start opens the window.
+let hidden = process.argv.includes('--hidden')
+let started = false
 const mac = process.platform === 'darwin'
 const supportsLoopback = process.platform === 'win32' || (mac && parseInt(process.getSystemVersion(), 10) >= 13)
 const developerMode = !app.isPackaged
@@ -31,10 +45,16 @@ function configureSession(ses) {
   ses.setPermissionCheckHandler((contents, permission, origin, { isMainFrame }) =>
     allowsCheck(mainWindow?.webContents, contents, permission, origin, isMainFrame))
   ses.setPermissionRequestHandler((contents, permission, callback, details) =>
-    callback(allowsRequest(mainWindow?.webContents, contents, permission, details.requestingUrl, details.isMainFrame)))
+    callback(allowsRequest(mainWindow?.webContents, contents, permission, details.requestingUrl, details.isMainFrame,
+      commandPage?.window.webContents)))
   // Without an answer the choice of the page never ends.
   ses.on('file-system-access-restricted', (_event, details, callback) => {
     explainRestricted(details).then(callback, () => callback('deny'))
+  })
+
+  // Downloads of the window ask where to save, as always.
+  ses.on('will-download', (event, item, contents) => {
+    if (contents && contents === commandPage?.window.webContents) downloads.begin(event, item)
   })
 
   ses.setDisplayMediaRequestHandler((request, callback) => {
@@ -107,7 +127,7 @@ function protectNavigation(contents, isAllowed) {
   })
 }
 
-function createWindow() {
+function createWindow(project) {
   mainWindow = new BrowserWindow({
     title: 'MattCut',
     width: 1440,
@@ -129,8 +149,68 @@ function createWindow() {
     protectNavigation(window.webContents, (target) => target === url)
   })
   protectNavigation(contents, isAppPage)
-  mainWindow.on('closed', () => { mainWindow = undefined })
-  return mainWindow.loadURL(appURL)
+  mainWindow.on('closed', () => {
+    mainWindow = undefined
+    if (!mac) channel?.windowClosed()
+  })
+  const loaded = mainWindow.loadURL(appURL + (project ? '?project=' + encodeURIComponent(project) : ''))
+  runInWindow = scriptsIn(mainWindow, loaded)
+  return loaded
+}
+
+/** Runs scripts in the page of a window once it has loaded. A script in a page that is gone never ends by itself. */
+function scriptsIn(window, loaded) {
+  const gone = new Promise((_, failed) => {
+    const fail = () => failed(Error('The page is gone.'))
+    window.once('closed', fail)
+    window.webContents.once('render-process-gone', fail)
+  })
+  gone.catch(() => {})
+  loaded.catch(() => {})
+  return (script) => Promise.race([gone, loaded.then(() => window.webContents.executeJavaScript(script))])
+}
+
+/** The page that carries out commands. Nobody sees or hears it. */
+function openCommandPage() {
+  const window = new BrowserWindow({
+    show: false, focusable: false, skipTaskbar: true, webPreferences: { ...securePreferences, backgroundThrottling: false },
+  })
+  const contents = window.webContents
+  contents.setAudioMuted(true)
+  contents.setWindowOpenHandler(() => ({ action: 'deny' }))
+  protectNavigation(contents, () => false)
+  contents.once('render-process-gone', () => window.destroy())
+  window.once('closed', () => { commandPage = undefined })
+  return { window, run: scriptsIn(window, window.loadURL(appURL + '?commands=1')) }
+}
+
+/** Carries out a command in a page, with its files and its progress. */
+const command = (contents, run, message, progress, { folder, signal }) =>
+  converse({ call: (part) => run(`mattcutCommand(${JSON.stringify(part)})`), contents, downloads, message, folder, signal, progress })
+
+function listen() {
+  return openChannel({
+    profile: app.getPath('userData'),
+    version: app.getVersion(),
+    runPage(message, progress, more) {
+      commandPage ??= openCommandPage()
+      return command(commandPage.window.webContents, commandPage.run, message, progress, more)
+    },
+    closePage: () => commandPage?.window.destroy(),
+    tidyPage: async () => commandPage && letGo(commandPage.window.webContents),
+    runWindow: async (message, progress, more) => command(mainWindow.webContents, runInWindow, message, progress, more),
+    tidyWindow: async () => mainWindow && letGo(mainWindow.webContents),
+    showWindow(project) {
+      hidden = false
+      return openWindow(project).catch((error) => {
+        reportStartupError(error)
+        throw error
+      })
+    },
+    hasWindow: () => !!mainWindow,
+    stays: () => mac && !hidden,
+    quit: () => app.quit(),
+  }).then((opened) => { channel = opened })
 }
 
 // The editor runs its own action on the timeline. Text fields, open dialogs and other windows get the text action.
@@ -198,7 +278,7 @@ function configureUpdates() {
       showMessageBox: dialog.showMessageBox,
       showErrorBox: dialog.showErrorBox,
       restart: () => {
-        app.relaunch()
+        app.relaunch({ args: process.argv.slice(1).filter((word) => word !== '--hidden') })
         app.quit()
       },
     }),
@@ -215,28 +295,47 @@ async function start() {
   const ses = session.defaultSession
   ses.protocol.handle(scheme, await createAssetHandler(root))
   configureSession(ses)
-  await createWindow()
-  configureUpdates()
+  started = true
+  // Not earlier, because macOS can send it for the start itself.
   app.on('activate', () => {
-    if (!mainWindow) void createWindow().catch(reportStartupError)
+    if (!mainWindow) showWindow()
   })
+  if (hidden) return listen()
+  // Without the channel the editor works as usual. The command line then says that MattCut could not start.
+  await Promise.all([openWindow(), listen().catch((error) => console.error('MattCut takes no commands:', error.code))])
+}
+
+async function openWindow(project) {
+  if (mainWindow) {
+    if (mainWindow.isMinimized()) mainWindow.restore()
+    mainWindow.focus()
+    return
+  }
+  app.dock?.show()
+  await createWindow(project)
+  if (!updateTimer) configureUpdates()
+}
+
+function showWindow() {
+  hidden = false
+  if (started) void openWindow().catch(reportStartupError)
 }
 
 function reportStartupError(error) {
-  dialog.showErrorBox('MattCut could not open', error.message)
+  if (!hidden) dialog.showErrorBox('MattCut could not open', error.message)
   app.quit()
 }
 
-if (app.requestSingleInstanceLock()) {
-  app.on('second-instance', () => {
-    if (!mainWindow) return
-    if (mainWindow.isMinimized()) mainWindow.restore()
-    mainWindow.focus()
+if (app.requestSingleInstanceLock({ hidden })) {
+  if (hidden) app.dock?.hide()
+  app.on('second-instance', (_event, _words, _folder, second) => {
+    if (!second?.hidden) showWindow()
   })
   app.on('window-all-closed', () => {
     if (!mac) app.quit()
   })
   app.on('before-quit', () => clearInterval(updateTimer))
+  app.on('will-quit', () => channel?.close())
   void app.whenReady().then(start).catch(reportStartupError)
 } else {
   app.quit()

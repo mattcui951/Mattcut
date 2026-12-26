@@ -57,9 +57,11 @@ const permissions = new Set([
   'clipboard-sanitized-write', 'display-capture', 'fileSystem', 'fullscreen', 'media', 'persistent-storage',
 ])
 
-/** What the page of the window may ask for. */
-function allowsRequest(page, contents, permission, origin, isMainFrame) {
-  return !!page && contents === page && isMainFrame && matchesAppOrigin(origin) && permissions.has(permission)
+/** What the page of the window may ask for. The hidden page for commands gets only its files. */
+function allowsRequest(page, contents, permission, origin, isMainFrame, commandPage) {
+  if (!contents || !isMainFrame || !matchesAppOrigin(origin)) return false
+  if (contents === page) return permissions.has(permission)
+  return contents === commandPage && permission === 'fileSystem'
 }
 
 /** Electron names no page when it asks whether a file or folder that was chosen may be used. */

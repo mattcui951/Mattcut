@@ -6,6 +6,7 @@ import { stateOf } from '../src/commands/state'
 import type { Project } from '../src/project'
 import { updateItems } from '../src/selection'
 import { Session } from '../src/session'
+import { madeUpFiles } from './made-up-files'
 import { clip, example } from './session-example'
 
 function opened(p = example()) {
@@ -19,7 +20,7 @@ function opened(p = example()) {
 }
 const settled = () => new Promise((done) => setImmediate(done))
 const file = (steps: unknown) => new File([typeof steps === 'string' ? steps : JSON.stringify(steps)], 'steps.json')
-const run = (session: Session, steps: unknown) => session.run('run', { file: file(steps) }, 'command')
+const run = (session: Session, steps: unknown) => session.run('run', { file: file(steps) }, 'command', undefined, madeUpFiles().port)
 
 test('many commands are one step, and a later one uses the results of an earlier one', async () => {
   const { session, saved } = opened({ ...example(), follow: { text: false, audio: false, overlay: false } }), before = session.project
@@ -54,7 +55,7 @@ test('steps that fail leave project, history, revision and the saved record as t
   assert.deepEqual([session.project === project, session.revision, session.canUndo, session.canRedo, saved.length], [true, revision, false, true, records])
 })
 
-test('a step that would read a file by its path is refused with a hint, and nothing changes', async () => {
+test('a step whose file cannot be read by its path is refused, and nothing changes', async () => {
   const { session, saved } = opened()
   await session.run('project set', { fps: 25 })
   await session.run('project set', { fps: 60 })
@@ -62,7 +63,7 @@ test('a step that would read a file by its path is refused with a hint, and noth
   await settled()
   const { project, revision } = session, records = saved.length, state = JSON.stringify(stateOf(project, revision))
   const error = await run(session, [{ command: 'delete', item: 'x' }, { command: 'split', all: true, at: 3 }, { command: 'import', files: 'C:/clip.mp4' }]).then(() => undefined, (one: CommandError) => one)
-  assert.deepEqual([error?.code, error?.message, error?.hint], [5, 'Step 3 (import): C:/clip.mp4 was not read.', 'Steps cannot read files yet. Import the files first, then use their ids in the steps.'])
+  assert.deepEqual([error?.code, error?.message, error?.hint, error?.problems], [5, 'Step 3 (import): C:/clip.mp4 does not exist.', undefined, ['C:/clip.mp4 does not exist.']])
   await settled()
   assert.ok(session.project === project)
   assert.equal(JSON.stringify(stateOf(session.project, session.revision)), state)

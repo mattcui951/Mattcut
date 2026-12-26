@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fullBrowsers, trackedFiles } from './full-browser.cjs'
-import { fixtures, lastApp, oldApp, root, results } from './paths'
+import { earlierApp, fixtures, lastApp, oldApp, root, results } from './paths'
 
 const ffmpeg = (...args: string[]) => execFileSync('ffmpeg', ['-v', 'error', '-y', ...args], { cwd: fixtures })
 
@@ -33,6 +33,15 @@ function buildApp(commit: string, app: string) {
     { cwd: join(source, 'web'), stdio: 'inherit' })
 }
 
+/** The same with its desktop part, whose modules are those of this version. */
+function buildDesktop(commit: string, app: string) {
+  buildApp(commit, join(app, 'web/dist'))
+  if (existsSync(join(app, 'desktop/main.cjs'))) return
+  execFileSync('git', ['archive', '--format=tar', '-o', join(app, 'desktop.tar'), commit, 'desktop'], { cwd: root })
+  execFileSync('tar', ['-xf', 'desktop.tar'], { cwd: app })
+  symlinkSync(join(root, 'desktop/node_modules'), join(app, 'desktop/node_modules'), 'junction')
+}
+
 export default function setup() {
   const found = fullBrowsers(trackedFiles())
   if (found.length) throw new Error('These lines start a full browser, which can lock the Windows account:\n' + found.join('\n'))
@@ -44,6 +53,8 @@ export default function setup() {
   buildApp('8324854', oldApp)
   // The last version whose drafts have no revision.
   buildApp('d121b45', lastApp)
+  // The last version without commands and versions.
+  buildDesktop('72374bc', earlierApp)
   if (existsSync(join(fixtures, done))) return
   mkdirSync(join(fixtures, 'folder', 'nested'), { recursive: true })
   mkdirSync(join(fixtures, 'folder', '.hidden'), { recursive: true })

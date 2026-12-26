@@ -140,10 +140,14 @@ test('two tabs do not remove each other\'s result', async ({ studio: s, page }) 
 })
 
 // 3 seconds at the 720p target plus 160 kbps of sound, times 1.1.
-for (const [what, code] of [
-  ['too little space is noticed before the export starts', 'StorageManager.prototype.estimate = async () => ({ quota: 1_000_000, usage: 900_000 })'],
-  ['a disk that fills up ends the export', 'FileSystemSyncAccessHandle.prototype.write = () => { throw new DOMException("full", "QuotaExceededError") }'],
-])
+const fullDisk = 'FileSystemSyncAccessHandle.prototype.write = () => { throw new DOMException("full", "QuotaExceededError") }'
+for (const [what, code, cause] of [
+  ['too little space is noticed before the export starts', 'StorageManager.prototype.estimate = async () => ({ quota: 4_000_000, usage: 3_000_000 })', /^MattCut can still use 1 MB\.$/],
+  ['a disk that fills up ends the export', fullDisk, /^The storage was full after 0 MB\.$/],
+  ['a write that stores less than it should ends the export', 'FileSystemSyncAccessHandle.prototype.write = () => 0', /^A write stored only 0 MB of \d+ MB\.$/],
+  ['the failure of an encoder before that is told too', `${fullDisk}; const { encode } = VideoEncoder.prototype; VideoEncoder.prototype.encode = function (...args) { if (!self.failed) { self.failed = true; throw Error("Made up.") } return encode.apply(this, args) }`,
+    /^The storage was full after 0 MB\. Before that: .*Made up\.$/],
+] as const)
   test('[STATE-11] ' + what, async ({ studio: s, page }) => {
     await patchWorker(page, code)
     await s.start('clip.mp4')
@@ -152,6 +156,7 @@ for (const [what, code] of [
     const size = Math.round(((Number(/target (\d+) kbps/.exec(tip)![1]) + 160) * 3 * 1.1) / 8000)
     await s.click('Export video')
     await expect(panel(s).getByRole('alert')).toHaveText(`Not enough free space for this export. It needs about ${size} MB.`)
+    await expect(panel(s).locator('.export-message').nth(1)).toHaveText(cause)
     await expect.poll(() => privateExports(page)).toEqual([])
   })
 
