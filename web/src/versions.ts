@@ -443,6 +443,8 @@ export class Versions {
     })
   }
   private async saved({ id, updated, revision = 0 }: SavedProject, saved: File[], byCommand: boolean, lost: Map<string, unknown>) {
+    // Not another reading of the record before, also when both were saved in the same millisecond.
+    this.known.delete(id)
     this.remember(id, updated, saved)
     try {
       const { left, removed } = await transact('readwrite', async (stores) => {

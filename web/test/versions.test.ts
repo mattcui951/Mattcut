@@ -599,3 +599,14 @@ test('versions are the same when the browser has let go of some files, and only 
     globalThis.WeakRef = Real
   }
 })
+test('two saves in the same millisecond do not mix up files with the same key', async (t) => {
+  const now = Date.now()
+  t.mock.method(Date, 'now', () => now)
+  const { page, session, id } = await setup(withFiles('same-time', 'x@1'))
+  await edit(session, both(drops('x@1'), adds('x@2')))
+  const state = await whole(page, session.project)
+  await session.run('undo', {}, 'command')
+  await session.saved()
+  const [version] = await listed(page, id)
+  assert.deepEqual(await whole(page, (await page.project.openVersion(id, version)).project), state)
+})
