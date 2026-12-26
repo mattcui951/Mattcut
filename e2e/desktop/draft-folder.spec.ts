@@ -542,3 +542,55 @@ test('[DRAFT-19] no copy is missing any more when the project is deleted', async
   expect(names(folder)).toEqual(['Teton Sunrise', 'Untitled edit'])
   chmodSync(file, 0o666)
 })
+
+test('[DRAFT-20] a linked file that is moved away while MattCut is open is named, and the copy arrives when it is back', async ({ launch, folder }) => {
+  test.setTimeout(120_000)
+  const file = join(folder, '..', 'linked.mp4'), moved = join(folder, '..', 'moved.mp4')
+  const failure = (name: string) => `Folder save failed for “${name}”. A linked file is missing: “linked.mp4”. Use Restore access or Relink folder in Media.`
+  copyFileSync(fixture('clip.mp4'), file)
+  let s = await launch()
+  await s.start()
+  await pick(s, file)
+  await s.page.locator('.linked-media summary').click()
+  await s.click('Link files')
+  await expect(s.page.locator('.linked-status')).toHaveText('Linked 1 file.')
+  await choose(s, folder)
+  await expect(status(s)).toHaveText('Draft saved to folder.')
+  await s.page.evaluate(() => {
+    const proto = FileSystemWritableFileStream.prototype, original = proto.write
+    Object.assign(window, { writeErrors: [] })
+    proto.write = function (...words) {
+      return original.apply(this, words).catch((error: Error) => {
+        ;(window as unknown as { writeErrors: string[] }).writeErrors.push(error.name)
+        throw error
+      })
+    }
+  })
+  renameSync(file, moved)
+  await rename(s, 'Away')
+  await expect(status(s)).toHaveText(failure('Away'))
+  await notSaving(s)
+  // The unit tests use the same error.
+  expect(await s.page.evaluate(() => (window as unknown as { writeErrors: string[] }).writeErrors)).toEqual(['NotFoundError'])
+  expect(names(folder)).toEqual(['Untitled edit'])
+  await s.saved()
+
+  // MattCut offers Restore access once it has opened the project without the file.
+  await s.app.close()
+  s = await launch(s.profile)
+  await expect(s.page.locator('.linked-missing')).toHaveText('1 missing')
+  await s.click('Projects')
+  await notSaving(s)
+  await expect(status(s)).toHaveText(failure('Away'))
+  await rename(s, 'Still away')
+  await expect(status(s)).toHaveText(failure('Still away'))
+  await closeProjects(s)
+  renameSync(moved, file)
+  await s.click('Restore access to linked.mp4')
+  await expect(s.page.locator('.linked-status')).toHaveText('Restored 1 linked file.')
+  await s.click('Projects')
+  await rename(s, 'Back')
+  await expect.poll(() => names(folder)).toEqual(['Back'])
+  await expect(word(s)).toHaveText('Connected')
+  await expect(status(s)).toHaveText('Draft saved to folder.')
+})

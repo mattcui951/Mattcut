@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto'
 import { test, type TestContext } from 'node:test'
 import { DraftQueue, missingCopies, saveDraftFolder, saveProblem, writeDraft, type DraftFolder } from '../src/draft-folder'
 import { packageProject } from '../src/portable'
-import { blank, type Project } from '../src/project'
+import { blank, type Media, type Project } from '../src/project'
 import { dice } from './version-orders'
 
 /** The settings in memory. `lose` names the end of a key that cannot be stored, as when MattCut is stopped before it. */
@@ -67,6 +67,7 @@ class MadeUpFolder {
   during = () => {}
   made = (_name: string) => {}
   failing?: Error
+  media: File[] = []
   time = 1000
   put(name: string, data: Blob | string, time = ++this.time) {
     this.files.set(name, { data: new Blob([data]), time })
@@ -76,6 +77,10 @@ class MadeUpFolder {
   }
   get names() {
     return [...this.files.keys()]
+  }
+  async *keys() {
+    if (this.gone) throw missing()
+    yield* this.names
   }
   async getFileHandle(name: string, { create = false } = {}) {
     if (this.gone || (!create && !this.files.has(name))) throw missing()
@@ -95,6 +100,8 @@ class MadeUpFolder {
           write: async (next: Blob) => {
             this.during()
             if (this.failing) throw this.failing
+            // Media that cannot be read are noticed only here.
+            for (const file of this.media) await firstByte(file)
             data = next
           },
           close: async () => this.put(name, data),
@@ -115,8 +122,21 @@ async function start(id: string) {
   const { signal } = new AbortController()
   const save = (name = 'One', write = writeDraft) => write(folder, { ...project, name }, signal)
   const copy = async (name = 'One') => (await packageProject({ ...project, name })).text()
-  return { made, save, copy, key: `folder/${id}` }
+  return { made, save, copy, key: `folder/${id}`, folder, project, signal }
 }
+
+const firstByte = (file: File) => file.slice(0, 1).arrayBuffer()
+/** A linked file. Once it is moved away, its bytes cannot be read, and without access there is no File at all. */
+function linked(name: string, access = true) {
+  const file = new File([name], name), slice = file.slice.bind(file)
+  const handle = { name, isSameEntry: async (other: unknown) => other === handle } as unknown as FileSystemFileHandle
+  const clip: Media = { id: name, name: 'Clip of ' + name, kind: 'video', url: '', thumb: 'data:image/jpeg;base64,', duration: 1, width: 1, height: 1, file: access ? file : undefined, linked: handle, offline: !access }
+  const away = (on: boolean) =>
+    (file.slice = on ? () => Object.assign(new Blob(), { arrayBuffer: () => Promise.reject(missing()) }) : slice)
+  return { clip, file, away }
+}
+const folderIsMissing = 'The folder is missing. Bring it back or choose another one.'
+const reasonOf = (write: Promise<unknown>) => write.then(() => 'saved', saveProblem)
 
 test('says why a copy could not be written', () => {
   const problem = (name: string) => saveProblem(new DOMException('From the browser.', name))
@@ -427,7 +447,7 @@ function madeUpMarks() {
 function queued(t: TestContext, earlier?: { store: ReturnType<typeof madeUpMarks>; states: Map<string, string> }) {
   if (!earlier) t.mock.timers.enable({ apis: ['setTimeout'] })
   const log: string[] = []
-  const fails = new Map<string, string>()
+  const fails = new Map<string, string>(), errors = new Map<string, Error>()
   const store = earlier?.store ?? madeUpMarks(), states = earlier?.states ?? new Map<string, string>()
   const during = { write: () => {} }
   const queue = new DraftQueue(
@@ -436,6 +456,7 @@ function queued(t: TestContext, earlier?: { store: ReturnType<typeof madeUpMarks
     async (_folder, { id, name }) => {
       log.push(`${id} ${name}`)
       during.write()
+      if (errors.has(id)) throw errors.get(id)
       if (fails.has(id)) throw new DOMException('From the browser.', fails.get(id))
       return undefined
     },
@@ -446,6 +467,7 @@ function queued(t: TestContext, earlier?: { store: ReturnType<typeof madeUpMarks
   return {
     queue,
     fails,
+    errors,
     store,
     states,
     during,
@@ -547,6 +569,97 @@ test('stopping ends the waiting, and other errors are reported at once', async (
   add('a', 'One', true)
   assert.deepEqual(await pass(0), ['a One', 'failed NotFoundError'])
   assert.deepEqual(await pass(60_000), [])
+})
+
+test('names a linked file that was moved away while MattCut is open, until it is back', async () => {
+  const { made, folder, project, signal } = await start('moved')
+  const { clip, file, away } = linked('holiday.mp4')
+  const save = () => reasonOf(writeDraft(folder, { ...project, clips: [clip] }, signal))
+  made.media = [file]
+  assert.equal(await save(), 'saved')
+  const [name] = made.names, before = await made.text(name)
+  away(true)
+  assert.equal(await save(), 'A linked file is missing: “holiday.mp4”. Use Restore access or Relink folder in Media.')
+  assert.equal(await made.text(name), before)
+  away(false)
+  assert.equal(await save(), 'saved')
+  assert.deepEqual(made.names, [name])
+})
+
+test('names every linked file that cannot be read or has no access, each once and in the order of the project', async () => {
+  const { made, folder, project, signal } = await start('several')
+  const a = linked('a.mp4'), b = linked('b.mp4', false), c = linked('c.mp4'), d = linked('d.mp4', false), there = linked('there.mp4')
+  const reason = (...clips: Media[]) => reasonOf(writeDraft(folder, { ...project, clips }, signal))
+  made.media = [a.file, c.file]
+  a.away(true)
+  c.away(true)
+  const end = 'Use Restore access or Relink folder in Media.'
+  assert.equal(await reason(b.clip), `A linked file is missing: “b.mp4”. ${end}`)
+  assert.equal(await reason(there.clip, a.clip, { ...a.clip, id: 'again' }), `A linked file is missing: “a.mp4”. ${end}`)
+  assert.equal(await reason(there.clip, a.clip, b.clip), `Linked files are missing: “a.mp4” and “b.mp4”. ${end}`)
+  assert.equal(await reason(c.clip, a.clip, there.clip, b.clip, c.clip), `Linked files are missing: “c.mp4”, “a.mp4” and “b.mp4”. ${end}`)
+  assert.equal(await reason(a.clip, b.clip, c.clip, d.clip), `Linked files are missing: “a.mp4”, “b.mp4” and 2 more files. ${end}`)
+  // Another file with the same name counts by itself. A link without a name takes the one of the clip.
+  assert.equal(await reason(a.clip, linked('a.mp4', false).clip), `Linked files are missing: “a.mp4” and “a.mp4”. ${end}`)
+  assert.equal(await reason({ ...linked('', false).clip, name: 'Beach' }), `A linked file is missing: “Beach”. ${end}`)
+  // By hand the message stays.
+  await assert.rejects(packageProject({ ...project, clips: [b.clip] }), { message: 'Reconnect missing files before saving a portable project.' })
+})
+
+test('says that the folder is missing only when it is, also when a linked file is missing too', async () => {
+  const { made, folder, project, signal } = await start('both')
+  const moved = linked('moved.mp4'), closed = linked('closed.mp4', false)
+  const reason = (...clips: Media[]) => reasonOf(writeDraft(folder, { ...project, clips }, signal))
+  made.media = [moved.file]
+  moved.away(true)
+  made.gone = true
+  assert.equal(await reason(), folderIsMissing)
+  assert.equal(await reason(moved.clip), folderIsMissing)
+  assert.equal(await reason(closed.clip), folderIsMissing)
+  made.gone = false
+  // A file that is not linked was moved away. The folder is there.
+  assert.equal(await reason({ ...moved.clip, linked: undefined }), 'Not there.')
+  // Other reasons stay.
+  made.media = []
+  made.failing = new DOMException('From the browser.', 'QuotaExceededError')
+  assert.equal(await reason(), 'There is not enough free space.')
+})
+
+test('a write that is stopped names no linked file', async () => {
+  const { made, folder, project } = await start('stopped')
+  const { clip, file, away } = linked('holiday.mp4')
+  made.media = [file]
+  away(true)
+  for (const when of ['during', 'keys'] as const) {
+    const stop = new AbortController()
+    made.during = () => when === 'during' && stop.abort()
+    made.keys = async function* () {
+      stop.abort()
+    }
+    await assert.rejects(writeDraft(folder, { ...project, clips: [clip] }, stop.signal), (error: Error) => error.name !== 'LinkedFileError')
+    assert.ok(stop.signal.aborted)
+  }
+})
+
+test('a missing linked file is reported at once, not tried again, and named the same after a restart', async (t) => {
+  const { folder, project, signal } = await start('mark')
+  const clips = [linked('a.mp4', false).clip, linked('b.mp4', false).clip]
+  const error = await writeDraft(folder, { ...project, clips }, signal).catch((error: Error) => error)
+  const before = queued(t)
+  before.errors.set('a', error as Error)
+  before.add('a', 'One', true)
+  assert.deepEqual(await before.pass(0), ['a One', 'failed LinkedFileError'])
+  assert.deepEqual(await before.pass(60_000), [])
+  const text = 'Folder save failed for “One”. Linked files are missing: “a.mp4” and “b.mp4”. Use Restore access or Relink folder in Media.'
+  assert.equal(missingCopies(before.queue.missing), text)
+  before.queue.stop()
+
+  const { add, pass, queue } = queued(t, before)
+  await queue.load()
+  assert.equal(missingCopies(queue.missing), text)
+  add('a', 'One', true)
+  assert.deepEqual(await pass(0), ['a One', 'saved'])
+  assert.deepEqual(queue.missing, [])
 })
 
 test('names the projects whose copies are missing, with the reason of the latest failure', () => {

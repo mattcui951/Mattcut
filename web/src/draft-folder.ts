@@ -3,6 +3,7 @@ import { storedProject, type Project } from './project'
 
 const writable = { mode: 'readwrite' } as const
 type Directory = FileSystemDirectoryHandle & {
+  keys(): AsyncIterableIterator<string>
   queryPermission(options: typeof writable): Promise<PermissionState>
   requestPermission(options: typeof writable): Promise<PermissionState>
 }
@@ -31,12 +32,19 @@ export function saveProblem(error: unknown) {
   }
 }
 
+/** Lists the first three names, or two and how many more there are. */
+function listed(names: string[], what: string) {
+  const all = names.map((name) => `“${name}”`)
+  if (all.length > 3) all.splice(2, Infinity, `${all.length - 2} more ${what}`)
+  const end = all.pop()
+  return all.length ? `${all.join(', ')} and ${end}` : end
+}
+
 /** Names the projects whose copies are missing, with the reason of the latest failure. */
 export function missingCopies(projects: { name: string; error: unknown; last: number }[]) {
-  const names = projects.map(({ name }) => `“${name || 'Untitled edit'}”`)
-  if (names.length > 3) names.splice(2, Infinity, `${names.length - 2} more projects`)
-  const end = names.pop(), latest = projects.reduce((a, b) => (b.last > a.last ? b : a))
-  return `Folder save failed for ${names.length ? names.join(', ') + ' and ' : ''}${end}. ${saveProblem(latest.error)}`.trim()
+  const names = listed(projects.map(({ name }) => name || 'Untitled edit'), 'projects')
+  const latest = projects.reduce((a, b) => (b.last > a.last ? b : a))
+  return `Folder save failed for ${names}. ${saveProblem(latest.error)}`.trim()
 }
 
 let opening: Promise<IDBDatabase> | undefined
@@ -154,8 +162,49 @@ async function isLastWrite(file: File, note?: Written) {
 /** Why a copy went to a new file: the old one was changed elsewhere, or MattCut has no note about it. */
 export type Moved = 'changed' | 'unknown'
 
+/** The names of the linked files that cannot be read, each file once. */
+async function missingLinks({ clips }: Project) {
+  const links = clips.filter((clip) => clip.linked)
+  const readable = await Promise.all(
+    links.map(({ file }) => file?.slice(0, 1).arrayBuffer().then(() => true, () => false)),
+  )
+  const missing: typeof links = []
+  for (const clip of links.filter((_, i) => !readable[i])) {
+    const known = await Promise.all(missing.map(({ linked }) => linked!.isSameEntry(clip.linked!)))
+    if (!known.includes(true)) missing.push(clip)
+  }
+  return missing.map(({ linked, name }) => linked!.name || name)
+}
+
+/** Why a write failed: a missing folder and a missing media file give the same error. */
+async function reasonOf(error: unknown, folder: DraftFolder, project: Project) {
+  try {
+    await folder.directory.keys().next()
+  } catch (error) {
+    return error
+  }
+  const names = await missingLinks(project)
+  if (names.length) {
+    const start = names.length > 1 ? 'Linked files are missing' : 'A linked file is missing'
+    // The message is stored with the mark, so it is the same after a restart.
+    const message = `${start}: ${listed(names, 'files')}. Use Restore access or Relink folder in Media.`
+    return Object.assign(Error(message), { name: 'LinkedFileError' })
+  }
+  // The folder is there, so its text would be wrong.
+  return error instanceof DOMException && error.name === 'NotFoundError' ? Error(error.message) : error
+}
+
 /** Writes a copy of the project. A file that is not MattCut's own stays as it is, and the copy goes to a new one. */
-export async function writeDraft(folder: DraftFolder, project: Project, signal: AbortSignal): Promise<Moved | undefined> {
+export async function writeDraft(folder: DraftFolder, project: Project, signal: AbortSignal) {
+  try {
+    return await writeCopy(folder, project, signal)
+  } catch (error) {
+    const reason = await reasonOf(error, folder, project)
+    throw signal.aborted ? error : reason
+  }
+}
+
+async function writeCopy(folder: DraftFolder, project: Project, signal: AbortSignal): Promise<Moved | undefined> {
   return navigator.locks.request(`mattcut-draft:${folder.id}:${project.id}`, { signal }, async () => {
     const packed = await packageProject(project)
     signal.throwIfAborted()
