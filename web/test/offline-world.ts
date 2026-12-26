@@ -355,7 +355,8 @@ export class World {
     const store = this.caches.get(name)
     const page = store?.get(root)
     const number = this.caches.get('mattcut-session')?.values().next().value?.content ?? ''
-    return !!page && store!.size === filesOf(0).length && (!this.privateSite ||
+    const every = filesOf(Number(name.slice(cacheOf(0).length - 1))).every((file) => store?.has(urlOf(file)))
+    return !!page && every && (!this.privateSite ||
       ((page.headers.get('X-MattCut-Sign-Out') ?? '') === number && Number(page.headers.get('X-MattCut-Session-Until')) > this.now))
   }
   text(name: string) {
@@ -366,9 +367,12 @@ export class World {
     return (this.updating ??= (async () => {
       const release = Number((await this.scope().fetch('offline.js')).content)
       if (release === this.active) return 'same'
+      // Without a password a page that loads index.html adds that one entry, also while an installation runs.
+      const copy = (name: string) => JSON.stringify([...(this.caches.get(name) ?? [])]
+        .filter(([url]) => url !== root + 'index.html').map(([url, r]) => [url, r.content, [...r.headers]]))
       const older = [...this.caches.keys()]
         .filter((name) => name.startsWith(prefix) && name !== cacheOf(release) && this.counts(name))
-        .map((name) => [name, this.text(name)])
+        .map((name) => [name, copy(name)])
       const closings = this.closing.size ? -1 : this.closings
       const places: Places = { free: 3, waiting: [] }
       const worker = this.start(release, places)
@@ -379,7 +383,7 @@ export class World {
       } catch {
         if (closings === this.closings)
           for (const [name, text] of older)
-            if (this.text(name) !== text) this.complaints.push('a failed installation changed ' + name)
+            if (copy(name) !== text) this.complaints.push('a failed installation changed ' + name)
         return 'failed'
       }
       this.active = release
@@ -387,6 +391,12 @@ export class World {
       await worker.send('activate').done
       return 'active'
     })().catch(() => 'failed').finally(() => { this.updating = undefined }))
+  }
+  /** The browser loses the registration of the worker and keeps the caches. The next look installs the release again. */
+  loseRegistration() {
+    if (this.updating) return
+    this.active = 0
+    this.worker = undefined
   }
   /** One request of a page for a program file. */
   load(path: string) {
@@ -454,6 +464,7 @@ export class World {
     const give = (name: string, value: unknown) => Object.defineProperty(globalThis, name, { value, configurable: true, writable: true })
     give('caches', caches)
     give('fetch', fetch)
+    give('Response', Reply)
     give('navigator', { locks, platform: 'Win32' })
     give('localStorage', { setItem: (key: string, value: string) => { this.local.set(key, value) } })
     give('location', { href: root, replace: () => { this.reloads++ } })
