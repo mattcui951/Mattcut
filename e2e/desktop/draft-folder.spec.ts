@@ -1,11 +1,12 @@
 import { execFileSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { appendFileSync, copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { results } from '../paths'
 import { expect, fixture, probe } from '../studio'
 import { test as base, type DesktopStudio } from './app'
-import { Terminal } from './terminal'
+import { choose as openProject, Terminal } from './terminal'
 
 const noCopies = 'No copies reach your drafts folder. Click the project name to see why.'
 const test = base.extend<{ folder: string }>({
@@ -432,4 +433,50 @@ test('[DRAFT-16] a change by command to the project in the window reaches the fo
   expect({ code, notes }).toEqual({ code: 0, notes: [] })
   await expect(s.page.locator('.projectname')).toHaveText('By command')
   await expect.poll(() => copies(folder)).toEqual({ [file]: 'By command' })
+})
+
+test('[DRAFT-17] a change by command to another project reaches the folder when the window opens it', async ({ app: s, folder }) => {
+  test.setTimeout(120_000)
+  const later = { code: 0, notes: ['The drafts folder is updated when the project is next opened in the MattCut window.'] }
+  /** Everything in the folder: the digest of each file by its name. */
+  const digests = () => Object.fromEntries(readdirSync(folder).map((name) =>
+    [name, createHash('sha256').update(readFileSync(join(folder, name))).digest('hex')]))
+  const fileOf = (name: string) => Object.entries(copies(folder)).find(([, project]) => project === name)![0]
+  await start(s)
+  await choose(s, folder)
+  await rename(s, 'One')
+  await expect.poll(() => names(folder)).toEqual(['One'])
+  await s.click('New project')
+  await expect(s.shots).toHaveCount(0)
+  await s.click('Projects')
+  await rename(s, 'Two')
+  await expect.poll(() => names(folder)).toEqual(['One', 'Two'])
+  await closeProjects(s)
+  await s.saved()
+  const one = fileOf('One'), two = fileOf('Two'), ids = { one: (await s.draft('One')).id as string, two: (await s.draft('Two')).id as string }
+
+  const t = new Terminal(s.profile)
+  const renameByCommand = async (name: string, id: string) => {
+    const { code, notes } = await t.ask('project', 'rename', name, '--project', id)
+    return { code, notes }
+  }
+  try {
+    let before = digests()
+    expect(Object.keys(before).sort()).toEqual([one, two].sort())
+    expect(await renameByCommand('One by command', ids.one)).toEqual(later)
+    expect(digests()).toEqual(before)
+    await openProject(s, 'One by command')
+    await expect.poll(() => copies(folder)).toEqual({ [one]: 'One by command', [two]: 'Two' })
+    await s.saved()
+    expect(digests()).toEqual({ [one]: expect.any(String), [two]: before[two] })
+
+    // The same without a window.
+    before = digests()
+    await s.app.close()
+    expect(await renameByCommand('Two by command', ids.two)).toEqual(later)
+    expect(digests()).toEqual(before)
+  } finally {
+    // The command started a hidden MattCut, which would hold the profile.
+    await t.end()
+  }
 })
