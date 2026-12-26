@@ -13,13 +13,13 @@ async function running(t, page = ({ words }) => ({ code: 0, output: words.join('
   const app = { window: false, stays: false, quits: 0, closed: 0, messages: [], profile, inWindow: [], shown: [], editor: () => undefined }
   app.channel = await openChannel({
     profile, version: '1.0.0',
-    runPage: async (message, progress) => {
+    runPage: async (message, progress, more) => {
       app.messages.push(message)
-      return page(message, progress)
+      return page(message, progress, more)
     },
-    runWindow: async (message) => {
+    runWindow: async (message, progress, more) => {
       app.inWindow.push(message)
-      return app.editor(message)
+      return app.editor(message, progress, more)
     },
     showWindow: async (project) => {
       app.window = true
@@ -298,4 +298,24 @@ test('only a command that asks for it shows the window', async (t) => {
   assert.deepEqual([app.shown, app.inWindow], [[], []])
   assert.deepEqual(JSON.parse(await send(app, message(app, { words: ['open'] }))), yes)
   assert.deepEqual([app.shown, app.inWindow], [['b'], [{ words: ['open'], show: 'b', notes: ['n'] }]])
+})
+
+test('a command hears that its client has left, in the page and in the window, and gets its folder', async (t) => {
+  for (const inWindow of [false, true]) {
+    let more
+    const work = (_, progress, given) => new Promise((done) => {
+      more = given
+      progress('Export 10 %')
+      given.signal.addEventListener('abort', () => done(yes))
+    })
+    const app = await running(t, inWindow ? () => ({ inWindow: 'a' }) : work)
+    Object.assign(app, { window: inWindow, editor: work })
+    const socket = connect(app.saved.name)
+    socket.write(message(app))
+    const [line] = await once(socket, 'data')
+    assert.deepEqual([JSON.parse(line), more.folder, more.signal.aborted], [{ progress: 'Export 10 %' }, 'C:/x', false])
+    socket.destroy()
+    await until(() => more.signal.aborted)
+    assert.equal(app.closed, 0)
+  }
 })

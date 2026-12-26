@@ -5,9 +5,14 @@ import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import type { Answer } from '../src/commands/answering'
 import { carryOut } from '../src/commands/page'
+import { Sessions } from '../src/commands/sessions'
+import { Owner } from '../src/owner'
+import { browser } from './made-up-locks'
+import { madeUpStore } from './made-up-store'
 
 const alone = { window: false, busy: false }
-const say = async (words: string[], state = alone) => await carryOut({ words, ...state }) as Answer
+const pages = browser(), sessions = new Sessions(madeUpStore(), (asked) => new Owner(asked, pages.channel(), pages.locks), async () => false)
+const say = async (words: string[], state = alone) => await carryOut({ words, ...state }, undefined, sessions) as Answer
 const saved = (name: string) => readFileSync(new URL('./saved/' + name, import.meta.url), 'utf8').replaceAll('\r\n', '\n').trimEnd()
 
 test('help and commands answer on standard output', async () => {
@@ -18,9 +23,9 @@ test('help and commands answer on standard output', async () => {
 
 test('an error is a text on standard error, and with --json an object on standard output too', async () => {
   assert.deepEqual(await say(['spilt']), { code: 2, output: '', error: 'Error: There is no command "spilt".\nDid you mean "split"?' })
-  const both = await say(['import', 'a.mp4', '--project', 'x', '--json'])
-  assert.deepEqual([both.code, both.error], [6, 'Error: This command is not ready yet.'])
-  assert.deepEqual(JSON.parse(both.output), { ok: false, command: 'import', code: 6, message: 'This command is not ready yet.' })
+  const both = await say(['state', '--project', 'current', '--json'])
+  assert.deepEqual([both.code, both.error], [3, 'Error: No project is open in a window.\nUse mattcut projects to find one.'])
+  assert.deepEqual(JSON.parse(both.output), { ok: false, command: 'state', code: 3, message: 'No project is open in a window.', hint: 'Use mattcut projects to find one.' })
   assert.equal(JSON.parse((await say(['spilt', '--json'])).output).code, 2)
   assert.equal((await say(['spilt', '--', '--json'])).output, '')
 })
@@ -32,10 +37,10 @@ test('with --json nothing outside of ASCII is written', async () => {
   assert.match(error, /中文 😀 é/)
 })
 
-test('words are checked before a command is refused as not ready', async () => {
+test('words are checked before a project is looked for', async () => {
   assert.equal((await say(['split', '--project', 'x'])).code, 2)
   assert.deepEqual(await say(['import', 'a.mp4', '-', '--project', 'x']), { code: 2, output: '', error: 'Error: import takes files by path, not from standard input.' })
-  assert.equal((await say(['import', 'a.mp4', '--project', 'x'])).code, 6)
+  assert.deepEqual(await say(['import', 'a.mp4', '--project', 'current']), { code: 3, output: '', error: 'Error: No project is open in a window.\nUse mattcut projects to find one.' })
 })
 
 test('quit closes MattCut only without a window and without another command', async () => {

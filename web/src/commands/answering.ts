@@ -1,6 +1,7 @@
 import type { Result, Session } from '../session'
 import { answer, failure, parse, type Line } from './cli'
-import { CommandError, type Values } from './command'
+import { CommandError } from './command'
+import type { Port } from './port'
 
 /** What the program prints on standard output and standard error, and the code it ends with. */
 export type Answer = { code: number; output: string; error: string; quit?: true }
@@ -26,21 +27,6 @@ export async function answered<T>(words: string[], work: (line: Line) => Promise
 
 /** Standard input as the client sent it. */
 const inputFile = (input: string) => new File([Uint8Array.from(atob(input), (letter) => letter.charCodeAt(0))], 'steps.json')
-/** Refuses what needs files from paths. */
-export async function refuseFiles({ command, values, files }: Line, input = '') {
-  const later = () => new CommandError(6, 'This command is not ready yet.')
-  if (command === 'project save') throw later()
-  const paths = files.flatMap((name) => values[name])
-  if (paths.some((path) => path !== '-')) throw later()
-  if (command !== 'run') return
-  let steps: unknown
-  try {
-    steps = JSON.parse(await inputFile(input).text())
-  } catch {
-    // The command itself says what is wrong.
-  }
-  if (Array.isArray(steps) && steps.some((step?: Values) => step?.command === 'import')) throw later()
-}
 
 /** Waits for the save of a change. The change stays, also when it could not be saved. */
 export async function save(session: Session) {
@@ -60,7 +46,7 @@ export async function made<T>(store: () => Promise<T>): Promise<T> {
 }
 export const notMade = (reason: string) => new CommandError(5, 'The project was not made. ' + reason)
 /** Carries out a command on the open project. */
-export function runIn(session: Session, { command, values, files, ifRevision }: Line, input = '', rest?: () => Promise<void>): Promise<Result> {
-  const given = files.length ? { ...values, ...Object.fromEntries(files.map((name) => [name, inputFile(input)])) } : values
-  return session.run(command, given, 'command', undefined, { rest, expected: ifRevision })
+export function runIn(session: Session, { command, values, files, ifRevision }: Line, port?: Port, input = '', rest?: () => Promise<void>): Promise<Result> {
+  const typed = files.filter((name) => values[name] === '-'), given = typed.length ? { ...values, ...Object.fromEntries(typed.map((name) => [name, inputFile(input)])) } : values
+  return session.run(command, given, 'command', undefined, { rest, expected: ifRevision, read: port?.read, signal: port?.signal })
 }

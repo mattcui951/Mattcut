@@ -8,8 +8,14 @@ declare global {
 }
 
 const hidden = isDesktop && new URLSearchParams(location.search).get('commands') === '1'
-if (hidden) window.mattcutCommand = async (message) => (await import('./commands/page')).carryOut(message)
+if (hidden) window.mattcutCommand = async (message) => {
+  const [{ converse }, { carryOut }] = await Promise.all([import('./commands/port'), import('./commands/page')])
+  return converse(message, carryOut)
+}
 else {
-  if (isDesktop) window.mattcutCommand = async (message) => (await import('./commands/window')).carryOut(message)
+  if (isDesktop) window.mattcutCommand = async (message) => {
+    const [{ converse }, { carryOut }] = await Promise.all([import('./commands/port'), import('./commands/window')])
+    return converse(message, carryOut)
+  }
   void import('./main')
 }

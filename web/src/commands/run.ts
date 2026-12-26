@@ -1,9 +1,8 @@
 import type { Project } from '../project'
-import { find, load, perform } from '.'
+import { fileOf, find, load, perform } from '.'
 import { check, codeOf, CommandError, keyFor, type Command, type Values } from './command'
 
 const stepLimit = 1000
-const noPaths = 'Steps cannot read files yet. Import the files first, then use their ids in the steps.'
 type Step = { command: Command; values: Values; as?: string }
 const reference = /^\$(\w+)(?:\[(\d+)\])?$/
 
@@ -77,9 +76,9 @@ export const run: Command = {
   examples: ['mattcut run steps.json --project current', 'mattcut run - --project current'],
   changes: true,
   parameters: [{ name: 'file', type: 'file', positional: true, needed: true, about: 'The file with the steps, or - for standard input.' }],
-  async load({ file }) {
-    const steps = readSteps(await (file as File).text()), loaded: unknown[] = []
-    for (const [index, { command, values }] of steps.entries()) loaded.push(await inStep(index, command.name, () => load(command, values, noPaths)))
+  async load({ file }, reading) {
+    const steps = readSteps(await (await fileOf(file, reading)).text()), loaded: unknown[] = []
+    for (const [index, { command, values }] of steps.entries()) loaded.push(await inStep(index, command.name, () => load(command, values, reading)))
     return { steps, loaded }
   },
   apply(p, _, { steps, loaded }: { steps: Step[]; loaded: unknown[] }) {

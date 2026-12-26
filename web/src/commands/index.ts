@@ -1,7 +1,7 @@
 import { followMain } from '../editing'
 import type { Project } from '../project'
 import { advance } from '../session'
-import { CommandError, keyFor, nearest, resolve, type Command, type Outcome, type Values } from './command'
+import { CommandError, keyFor, nearest, resolve, type Command, type Outcome, type Reading, type Values } from './command'
 import { itemCommands } from './items'
 import { mediaCommands } from './media'
 import { projectCommands } from './project'
@@ -18,10 +18,16 @@ export function find(name: string): Command {
 }
 
 /** Reads the files of a command. */
-export function load(command: Command, values: Values, hint?: string): Promise<unknown> | undefined {
+export function load(command: Command, values: Values, reading: Reading = {}): Promise<unknown> | undefined {
   for (const value of command.parameters.filter(({ type }) => type === 'file').flatMap(({ name }) => values[keyFor(name)]))
-    if (typeof value === 'string') throw new CommandError(5, `${value} was not read.`, hint)
-  return command.load?.(values)
+    if (typeof value === 'string' && !reading.read) throw new CommandError(5, `${value} was not read.`)
+  return command.load?.(values, reading)
+}
+/** The one file of a command. */
+export async function fileOf(value: File | string, { read }: Reading): Promise<File> {
+  const file = typeof value === 'string' ? (await read!([value]))[0] : value
+  if (typeof file === 'string') throw new CommandError(5, file)
+  return file
 }
 
 /** What a command makes of a project, after the linked items and all rules of an edit. */

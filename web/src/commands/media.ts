@@ -28,9 +28,10 @@ export const replacesSample = (p: Project) =>
   p.clips.length > 0 && p.clips.every((clip) => !clip.file && !clip.linked) && !mainLocked(p) && !p.overlays?.length && !p.otherSequences?.length &&
   !templateSlots(p).length && !p.segments.some((shot) => shot.locked || shot.visual || shot.speed || shot.visualKeyframes?.length)
 
+type Named = Pick<File, 'name' | 'type'>
 export type Imported = { media: Media[]; song?: Song; cues: TextCue[]; problems: string[]; songs: number }
-const isCaptions = ({ name }: File) => /\.(srt|ass|lrc|txt|vtt)$/i.test(name)
-export const isMusic = (file: File) => !isCaptions(file) && (file.type.startsWith('audio/') || /\.(wav|mp3|m4a|aac|flac|ogg)$/i.test(file.name))
+const isCaptions = ({ name }: Named) => /\.(srt|ass|lrc|txt|vtt)$/i.test(name)
+export const isMusic = (file: Named) => !isCaptions(file) && (file.type.startsWith('audio/') || /\.(wav|mp3|m4a|aac|flac|ogg)$/i.test(file.name))
 
 const importFiles: Command = {
   name: 'import',
@@ -48,29 +49,49 @@ const importFiles: Command = {
   valid({ files }) {
     if (files?.includes('-')) throw new CommandError(2, 'import takes files by path, not from standard input.')
   },
-  async load({ files, mediaOnly }): Promise<Imported> {
-    const captions = (files as File[]).filter(isCaptions), music = (files as File[]).filter(isMusic)
-    if (mediaOnly && (captions.length || music.length)) throw new CommandError(2, 'Only videos and pictures can be added with --media-only.')
-    const media: Media[] = [], cues: TextCue[] = [], problems: string[] = []
-    for (const file of (files as File[]).filter((one) => !captions.includes(one) && !music.includes(one))) {
+  async load({ files: given, mediaOnly }, { read, signal }): Promise<Imported> {
+    const paths = (given as (File | string)[]).filter((one) => typeof one === 'string'), got = paths.length ? await read!(paths) : []
+    // A file that is not there is known by its path.
+    const all = (given as (File | string)[]).map((one): { path?: string; file: File | string } => (typeof one === 'string' ? { path: one, file: got.shift()! } : { file: one }))
+    const named = all.map(({ path, file }): Named => (typeof file === 'string' ? { name: path!, type: '' } : file))
+    if (read) {
+      if (named.some(({ name }) => /\.mattcut$/i.test(name))) throw new CommandError(2, 'Use mattcut project load for a MattCut project file.')
+      if (named.filter(isMusic).length > 1) throw new CommandError(2, 'Name one music file. A project has one soundtrack.')
+    }
+    if (mediaOnly && named.some((one) => isCaptions(one) || isMusic(one))) throw new CommandError(2, 'Only videos and pictures can be added with --media-only.')
+    const files = all.flatMap(({ file }) => (typeof file === 'string' ? [] : file)), captions = files.filter(isCaptions), music = files.filter(isMusic)
+    const media: Media[] = [], cues: TextCue[] = [], problems: string[] = [], bad = new Map<File, string>()
+    const fail = (file: File, why: string) => {
+      problems.push(why)
+      bad.set(file, why)
+    }
+    for (const file of files.filter((one) => !captions.includes(one) && !music.includes(one))) {
+      if (signal?.aborted) break
       const loaded = await importMedia(file)
       if (loaded.media) media.push(loaded.media)
-      if (loaded.problem) problems.push(loaded.problem)
+      if (loaded.problem) loaded.media ? problems.push(loaded.problem) : fail(file, loaded.problem)
     }
     let song: Song | undefined
-    if (music.length) {
+    if (music.length && !signal?.aborted) {
       try {
         song = await loadSong(music[0])
       } catch {
-        problems.push(await whyNot(music[0], 'sound'))
+        fail(music[0], await whyNot(music[0], 'sound'))
       }
     }
     for (const file of captions) {
       try {
         cues.push(...(await readCaptions(file)))
       } catch {
-        problems.push(`${file.name} is ${file.size ? 'damaged or incomplete' : 'empty'}.`)
+        fail(file, `${file.name} is ${file.size ? 'damaged or incomplete' : 'empty'}.`)
       }
+    }
+    // By command all files come in, or none.
+    const why = read ? all.flatMap(({ file }) => (typeof file === 'string' ? file : bad.get(file) ?? [])) : []
+    if (why.length || signal?.aborted) {
+      for (const { url } of media) URL.revokeObjectURL(url)
+      signal?.throwIfAborted()
+      throw new CommandError(5, why.join(' '), undefined, why)
     }
     return { media, song, cues, problems, songs: music.length }
   },

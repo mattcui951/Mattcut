@@ -11,20 +11,21 @@ import { folderConnected, type DraftFolder } from '../src/draft-folder'
 import { Kept, Owner } from '../src/owner'
 import { Session } from '../src/session'
 import { browser, settled } from './made-up-locks'
+import { captions, madeUpFiles } from './made-up-files'
 import { madeUpStore } from './made-up-store'
 import { example } from './session-example'
 
 /** The hidden page and the window of one MattCut, with projects a, b, c and d. */
 function mattcut(wait?: () => Promise<void>, folder: () => Promise<DraftFolder | undefined> = async () => undefined) {
-  const store = madeUpStore(), pages = browser(wait)
+  const store = madeUpStore(), pages = browser(wait), files = madeUpFiles({ 'a.srt': captions('a.srt') })
   if (wait) store.wait = wait
   for (const id of ['d', 'c', 'b', 'a']) store.put({ ...example(), id: id.repeat(8), name: 'Project ' + id }, { revision: 5 })
   const sessions = new Sessions(store, (asked) => new Owner(asked, pages.channel(), pages.locks), () => folderConnected(folder))
   const window = new Session(store.saver()), said: (string | undefined)[] = []
   const desk = new Desk(window, (text) => said.push(text), pages.channel(), pages.locks)
-  const say = (words: string[], more: Partial<Message> = {}) => carryOut({ words, window: false, busy: false, ...more }, sessions)
+  const say = (words: string[], more: Partial<Message> = {}) => carryOut({ words, window: false, busy: false, ...more }, files.port, sessions)
   return {
-    store, pages, sessions, window, desk, said, say,
+    store, pages, files, sessions, window, desk, said, say,
     async run(...words: string[]) {
       const answer = await say([...words, '--json'])
       assert.ok('code' in answer, JSON.stringify(answer))
@@ -199,12 +200,19 @@ test('an original from before an update stays, and commands work on one copy', a
   assert.deepEqual(failed(await say(['split', '--all', '--at', '1', '--project', c])), [5, 'Error: The project was not made. No space.'])
 })
 
-test('steps from standard input work, and files wait for a later version', async () => {
-  const { say, store } = mattcut(), words = ['run', '-', '--project', a]
+test('steps come from standard input or a file, and files are read by path in the hidden page', async () => {
+  const { say, store, files } = mattcut(), words = ['run', '-', '--project', a]
   assert.equal(((await say(words, { input: steps([{ command: 'split', all: true, at: 1 }]) })) as Answer).code, 0)
   assert.equal(store.records.get(a)!.revision, 6)
-  for (const [list, input] of [[words, steps([{ command: 'import', files: ['a.mp4'] }])], [['run', 'steps.json', '--project', a]], [['import', 'a.mp4', '--project', a]], [['project', 'save', '--project', a, '--out', 'a.mattcut']], [['project', 'load', 'a.mattcut']]] as [string[], string?][])
-    assert.deepEqual(failed(await say(list, { input })), [6, 'Error: This command is not ready yet.'], list.join(' '))
+  const missing = 'a.mp4 does not exist.'
+  for (const [list, error, input] of [
+    [words, 'Step 1 (import): ' + missing, steps([{ command: 'import', files: ['a.srt', 'a.mp4'] }])],
+    [['run', 'steps.json', '--project', a], 'steps.json does not exist.'], [['import', 'a.srt', 'a.mp4', '--project', a], missing],
+  ] as [string[], string, string?][])
+    assert.deepEqual(failed(await say(list, { input })), [5, 'Error: ' + error], list.join(' '))
+  assert.equal(store.records.get(a)!.revision, 6)
+  assert.equal(((await say(['import', 'a.srt', '--project', a])) as Answer).code, 0)
+  assert.deepEqual([store.records.get(a)!.revision, store.records.get(a)!.project.texts!.length, files.log.at(-1)], [7, 3 + 1, 'read a.srt'])
   assert.equal(((await say(words, { input: btoa('no json') })) as Answer).code, 2)
 })
 

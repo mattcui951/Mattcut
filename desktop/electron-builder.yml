@@ -10,6 +10,7 @@ files:
   - performance.cjs
   - client.cjs
   - commands.cjs
+  - files.cjs
 extraResources:
   - from: ../web/dist
     to: web-dist

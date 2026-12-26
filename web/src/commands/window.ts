@@ -4,6 +4,7 @@ import { answered, busy, done, runIn, save, type Answer } from './answering'
 import { codeOf, CommandError } from './command'
 import { host } from './host'
 import type { Open } from './page'
+import type { Port } from './port'
 
 /** What the main process sends to the window. `project` is the id of the project that the command is for, and `last` says that it is not sent anywhere else. */
 export type WindowMessage =
@@ -23,7 +24,7 @@ function editor(limit: number) {
 }
 
 /** Carries out a command on the project in the window. Without an answer the project is not here any more. */
-export async function carryOut(message: WindowMessage): Promise<Answer | Open | undefined> {
+export async function carryOut(message: WindowMessage, port?: Port): Promise<Answer | Open | undefined> {
   const limit = 'show' in message ? patienceToShow : patience, began = Date.now()
   const page = await editor(limit)
   if ('ask' in message) {
@@ -53,7 +54,7 @@ export async function carryOut(message: WindowMessage): Promise<Answer | Open | 
     }
     let result: Result
     try {
-      result = await runIn(session, line, message.input, () => rest())
+      result = await runIn(session, line, port, message.input, () => rest())
     } catch (error) {
       // Another project was opened meanwhile, so nothing was changed.
       if (!message.last && codeOf(error) === 4 && session.project.id !== id) return

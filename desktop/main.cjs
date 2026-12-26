@@ -8,6 +8,7 @@ const { isClient, runClient } = require('./client.cjs')
 if (isClient(process.argv)) return void runClient(app)
 
 const { openChannel } = require('./commands.cjs')
+const { Downloads, converse } = require('./files.cjs')
 const { appURL, scheme, matchesAppOrigin, isAppPage, canRequest, createAssetHandler } = require('./protocol.cjs')
 const { createUpdateChecker, updateInterval } = require('./updates.cjs')
 const { applyPerformance, performanceMenu, readPerformance } = require('./performance.cjs')
@@ -22,6 +23,7 @@ protocol.registerSchemesAsPrivileged([{
 let mainWindow
 let runInWindow
 let commandPage
+const downloads = new Downloads()
 let channel
 let updateTimer
 // Started by the command line. A normal start opens the window.
@@ -51,6 +53,11 @@ function configureSession(ses) {
     isMainFrame && allowedPermission(contents, permission, origin))
   ses.setPermissionRequestHandler((contents, permission, callback, details) =>
     callback(details.isMainFrame && allowedPermission(contents, permission, details.requestingUrl)))
+
+  // Downloads of the window ask where to save, as always.
+  ses.on('will-download', (event, item, contents) => {
+    if (contents && contents === commandPage?.window.webContents) downloads.begin(event, item)
+  })
 
   ses.setDisplayMediaRequestHandler((request, callback) => {
     const window = mainWindow
@@ -161,18 +168,20 @@ function openCommandPage() {
   return { window, run: scriptsIn(window, window.loadURL(appURL + '?commands=1')) }
 }
 
-const commandScript = (message) => `mattcutCommand(${JSON.stringify(message)})`
+/** Carries out a command in a page, with its files and its progress. */
+const command = (contents, run, message, progress, { folder, signal }) =>
+  converse({ call: (part) => run(`mattcutCommand(${JSON.stringify(part)})`), contents, downloads, message, folder, signal, progress })
 
 function listen() {
   return openChannel({
     profile: app.getPath('userData'),
     version: app.getVersion(),
-    runPage(message) {
+    runPage(message, progress, more) {
       commandPage ??= openCommandPage()
-      return commandPage.run(commandScript(message))
+      return command(commandPage.window.webContents, commandPage.run, message, progress, more)
     },
     closePage: () => commandPage?.window.destroy(),
-    runWindow: async (message) => runInWindow(commandScript(message)),
+    runWindow: async (message, progress, more) => command(mainWindow.webContents, runInWindow, message, progress, more),
     showWindow(project) {
       hidden = false
       return openWindow(project).catch((error) => {

@@ -1,5 +1,5 @@
 import { find, load, perform } from './commands'
-import { check, CommandError, type Values } from './commands/command'
+import { check, CommandError, type Reading, type Values } from './commands/command'
 import { followCompound, opened } from './compounds'
 import { timed } from './editing'
 import { blank, saveProject, type Project } from './project'
@@ -235,11 +235,13 @@ export class Session {
    * Runs a command. Without files to read the change is there when this returns, before the promise is done.
    * `done` gets the result at once, so that the interface shows the change and what follows from it together.
    * `rest` is waited for after the files are read, and `expected` is the revision that the project must have then.
+   * `read` gets files by their paths, and `signal` stops the command as long as nothing is changed.
    */
-  async run(name: string, values: Values = {}, origin: Origin = 'person', done?: (result: Result) => void, { rest, expected }: { rest?: () => Promise<void>; expected?: number } = {}): Promise<Result> {
-    const command = find(name), checked = check(command, values), { id: asked } = this.project, loading = load(command, checked)
+  async run(name: string, values: Values = {}, origin: Origin = 'person', done?: (result: Result) => void, { rest, expected, ...reading }: { rest?: () => Promise<void>; expected?: number } & Reading = {}): Promise<Result> {
+    const command = find(name), checked = check(command, values), { id: asked } = this.project, loading = load(command, checked, reading)
     const loaded = loading && (await loading)
     if (rest) await rest()
+    reading.signal?.throwIfAborted()
     if (this.project.id !== asked) throw new CommandError(4, 'Another project was opened meanwhile, so nothing was changed.')
     checkRevision(expected, this.revision)
     const result: Result = { command: name, changed: false, ids: [], notes: [], problems: [], removed: 0, project: this.project, revision: this.revision }

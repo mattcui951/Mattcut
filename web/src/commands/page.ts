@@ -3,10 +3,11 @@ import { newProject, storedDefaults } from '../new-project'
 import { Kept, Owner } from '../owner'
 import * as saved from '../project'
 import { checkRevision } from '../session'
-import { answered, busy as busyInWindow, done, made, notMade, reasonOf, refuseFiles, runIn, save, type Answer } from './answering'
+import { answered, busy as busyInWindow, done, made, notMade, reasonOf, runIn, save, type Answer } from './answering'
 import { ascii, helpFor, type Line } from './cli'
 import { CommandError } from './command'
 import { copyOf, findProject, isOld, projectLines, type Listed } from './library'
+import type { Port } from './port'
 import { Sessions } from './sessions'
 
 /** The project in the window. Nothing in it means that the window has none yet. */
@@ -24,7 +25,7 @@ let own: Sessions | undefined
 const mine = () => (own ??= new Sessions(saved, (asked) => new Owner(asked, new BroadcastChannel('mattcut-projects'), navigator.locks), folderConnected))
 
 /** Carries out a command in the hidden page. */
-export const carryOut = (message: Message, sessions?: Sessions): Promise<Answer | Step> =>
+export const carryOut = (message: Message, port?: Port, sessions?: Sessions): Promise<Answer | Step> =>
   answered<Answer | Step>(message.words, async (line) => {
     const { command, json } = line, { window, busy } = message
     if (command === 'help' || command === 'commands') return { code: 0, output: helpFor(line), error: '' }
@@ -33,11 +34,10 @@ export const carryOut = (message: Message, sessions?: Sessions): Promise<Answer 
       if (busy) throw new CommandError(4, 'Another command is still running.')
       return { code: 0, output: json ? ascii({ ok: true, command, closed: true }) : 'MattCut was closed.', error: '', quit: true }
     }
-    await refuseFiles(line, message.input)
-    return work(line, message, sessions ?? mine())
+    return work(line, message, sessions ?? mine(), port)
   })
 
-async function work(line: Line, message: Message, sessions: Sessions): Promise<Answer | Step> {
+async function work(line: Line, message: Message, sessions: Sessions, port?: Port): Promise<Answer | Step> {
   const { command, values, project: wanted = '', ifRevision } = line, { store } = sessions, { window, open = {} } = message
   /** The answer to a command that worked on a project here. */
   const answer = async (result: Parameters<typeof done>[0]) => {
@@ -84,7 +84,7 @@ async function work(line: Line, message: Message, sessions: Sessions): Promise<A
       return { show: id, notes: [] }
     }
     try {
-      const session = await sessions.get(id), result = await runIn(session, line, message.input)
+      const session = await sessions.get(id), result = await runIn(session, line, port, message.input)
       if (result.changed) await save(session)
       return await answer(result)
     } catch (error) {
@@ -105,7 +105,7 @@ async function work(line: Line, message: Message, sessions: Sessions): Promise<A
           await made(() => session.saved(true))
           return { show: project.id, notes }
         }
-        const result = await runIn(session, line, message.input)
+        const result = await runIn(session, line, port, message.input)
         if (reads) return done(result, line)
         await sessions.adopt(session)
         kept = true

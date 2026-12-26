@@ -106,8 +106,9 @@ export function answer({ command, project, revision, value, changed, ids, notes,
 }
 /** The answer to a command that failed, and the code the program ends with. */
 export function failure(command: string | undefined, error: unknown, json: boolean) {
-  const code = codeOf(error), message = error instanceof Error ? error.message : String(error), { hint } = (error ?? {}) as { hint?: string }
-  return { code, text: json ? ascii({ ok: false, command, code, message, ...(hint && { hint }) }) : `Error: ${message}${hint ? '\n' + hint : ''}` }
+  const code = codeOf(error), message = error instanceof Error ? error.message : String(error), { hint, problems, cause } = (error ?? {}) as Partial<CommandError>
+  const why = typeof cause === 'string' ? cause : undefined
+  return { code, text: json ? ascii({ ok: false, command, code, message, ...(why && { cause: why }), ...(hint && { hint }), ...(problems && { problems }) }) : ['Error: ' + message, why, hint].filter(Boolean).join('\n') }
 }
 
 const columns = (rows: string[][]) => {
