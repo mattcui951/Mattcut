@@ -12,7 +12,8 @@ const test = base.extend<{ original: string }>({
     const context = await playwright.chromium.launchPersistentContext(profile, { ...launchOptions, viewport, baseURL, serviceWorkers: 'block' })
     await use(context)
     await context.close()
-    rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })
+    // The browser holds files a moment longer, and rmSync does not wait for that on Windows.
+    await expect(() => rmSync(profile, { recursive: true, force: true })).toPass({ timeout: 20_000 })
   },
 })
 

@@ -9,7 +9,7 @@ export async function original({}, use: (file: string) => Promise<void>) {
   const folder = realpathSync(mkdtempSync(join(results, 'original-'))), file = join(folder, 'holiday.mp4')
   copyFileSync(fixture('clip.mp4'), file)
   await use(file)
-  rmSync(folder, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })
+  await expect(() => rmSync(folder, { recursive: true, force: true })).toPass({ timeout: 20_000 })
 }
 export const changes = {
   renamed: (file: string) => renameSync(file, file.replace('holiday', 'renamed')),
