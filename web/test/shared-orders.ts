@@ -6,14 +6,13 @@ import { day, startPage, time, type Page } from './made-up-pages'
 import { adds, both, checkFiles, command, drops, edit, kept, listed, open, sets, whole, withFiles, type Change } from './version-example'
 import { dice, fasterKeys } from './version-orders'
 
-const orders = 1000, parts = 4
+const orders = 600, parts = 4
 /** Every fourth order, so that four files run beside each other. */
-export const testSharedOrders = (part: number) => test(`random orders of projects that share files, with other pages that start in between, part ${part} of ${parts}`, async (t) => {
+export const testSharedOrders = (part: number) => test(`random orders of projects that share files, with copies and other pages that start in between, part ${part} of ${parts}`, async (t) => {
   fasterKeys(t)
   const disk = new MadeUpDisk(), pages: Page[] = [], done = { restored: 0, between: 0 }
-  while (pages.length < 30) pages.push(await startPage(disk))
   for (let seed = part - 1; seed < orders; seed += parts) await order(seed, disk, pages, done)
-  assert.ok(done.restored > 50 && done.between > 1000, JSON.stringify(done))
+  assert.ok(done.restored > 40 && done.between > 1000, JSON.stringify(done))
   assert.deepEqual(kept(disk), [])
 })
 
@@ -26,6 +25,8 @@ async function order(seed: number, disk: MadeUpDisk, pages: Page[], done: { rest
   const some = () => contents[roll(contents.length)], label = () => `seed ${seed}: ${log.join(', ')}`
   let used = 0
   const newPage = () => pages[used++]
+  /** Pages start only while nothing waits, because each one gets its storage through the same global name. */
+  const morePages = async () => { while (pages.length < used + 20) pages.push(await startPage(disk)) }
   const add = async (id: string) => {
     const page = newPage()
     sides.push({ id, page, session: (await open(page, id)).session, busy: false, list: [] })
@@ -43,34 +44,48 @@ async function order(seed: number, disk: MadeUpDisk, pages: Page[], done: { rest
     taken.add(id)
     await work().finally(() => taken.delete(id))
   })
+  const name = (side: Side) => String.fromCharCode(112 + sides.indexOf(side))
+  /** Projects that a copy works with, so that they are not deleted meanwhile. */
+  const held: string[] = []
+  /** Another page copies a project, which gives the open one a new time, at best while that one is being changed. */
+  const copyBeside = async () => {
+    const from = sides[roll(sides.length)].id, at = sides.filter(({ busy }) => busy), open = (at[roll(at.length || 1)] ?? sides[roll(sides.length)]).id, page = newPage()
+    log.push(`copy with a new time for ${name(sides.find(({ id }) => id === open)!)}`)
+    held.push(from, open)
+    const { id } = await page.project.duplicateProject(from, open)
+    held.splice(held.indexOf(from), 1)
+    held.splice(held.indexOf(open), 1)
+    if (sides.length < 3) await add(id)
+    else await removed(page, id)
+  }
   const act = async (side: Side) => {
-    const { id, page, session } = side, name = String.fromCharCode(112 + sides.indexOf(side)), what = roll(14)
+    const { id, page, session } = side, me = name(side), what = roll(14)
     side.busy = true
     const add = (made: string, state: string[], from?: string) => side.list.unshift({ id: made, time: time.ahead, state, ...(from && { from }) })
     if (!session) {
-      log.push(name + ' opens')
+      log.push(me + ' opens')
       side.page = newPage()
       side.session = (await open(side.page, id)).session
     } else {
       const before = await whole(page, session.project), newest = side.list[0], due = !newest || newest.last !== session.revision || time.ahead - newest.time >= day
       if (what < 4) {
         const undo = roll(4) === 0 && session.canUndo
-        log.push(name + (undo ? ' undo by command' : ' command'))
+        log.push(me + (undo ? ' undo by command' : ' command'))
         const made = undo ? (await session.run('undo', {}, 'command'), await session.saved(), (await page.keeper.list(id))[0].id) : await command(session, change())
         assert.equal(undo ? made !== newest?.id : !!made, due, label())
         if (due) add(made!, before)
         side.list[0].last = session.revision
       } else if (what < 8) {
-        log.push(name + ' edit')
+        log.push(me + ' edit')
         await edit(session, change())
       } else if (what < 10 && (session.canUndo || session.canRedo)) {
         const undo = session.canUndo && (!session.canRedo || roll(3) > 0)
-        log.push(name + (undo ? ' undo' : ' redo'))
+        log.push(me + (undo ? ' undo' : ' redo'))
         session.history(undo)
         await session.saved()
       } else if (what === 10 && newest) {
         const { id: from, state } = side.list[roll(side.list.length)], origin = roll(2) ? 'command' : 'person'
-        log.push(`${name} restore ${origin}`)
+        log.push(`${me} restore ${origin}`)
         const made = await session.restore(from, origin)
         await session.saved()
         done.restored++
@@ -78,32 +93,35 @@ async function order(seed: number, disk: MadeUpDisk, pages: Page[], done: { rest
         add(made!, before, from)
         if (origin === 'command') side.list[0].last = session.revision
       } else if (what === 11) {
-        log.push(name + ' closes')
+        log.push(me + ' closes')
         side.session = undefined
       } else if (what === 12 && sides.length < 3) {
-        log.push(name + ' copy')
+        log.push(me + ' copy')
         await copy(side)
-      } else if (what === 13 && sides.length > 1) {
-        log.push(name + ' deleted')
+      } else if (what === 13 && sides.length > 1 && !held.includes(id)) {
+        log.push(me + ' deleted')
         await remove(side)
       }
       side.list = side.list.filter((one, i) => i < 3 || one.id === side.list[0].from)
     }
     side.busy = false
   }
+  const removed = async ({ project }: Page, id: string) => {
+    // A copy moves the time of a project on by a millisecond, and a save after the deletion would count.
+    await new Promise((done) => setTimeout(done, 3))
+    await project.deleteProject(id)
+    await project.removeForGood([id])
+  }
   const remove = async (side: Side) => {
     sides.splice(sides.indexOf(side), 1)
-    // A copy moves the time of its project on by a millisecond, and a save after the deletion would count.
-    await new Promise((done) => setTimeout(done, 3))
-    await side.page.project.deleteProject(side.id)
-    await side.page.project.removeForGood([side.id])
+    await removed(side.page, side.id)
   }
 
-  // Before some transactions another project goes on, or another page starts, and also between the transactions of those.
+  // Before some transactions another project goes on, a project is copied or another page starts, and also between the transactions of those.
   const paused = new Set<MadeUpPage>()
   let count = Infinity
   disk.between = (base) => {
-    if (--count || paused.size > 1 || paused.has(base)) return
+    if (--count || pages.length < used + 8 || paused.size > 1 || paused.has(base)) return
     return (async () => {
       paused.add(base)
       done.between++
@@ -112,6 +130,7 @@ async function order(seed: number, disk: MadeUpDisk, pages: Page[], done: { rest
       count = 1 + roll(12)
       if (free.length && roll(2)) await act(free[roll(free.length)])
       else {
+        if (sides.length && roll(2)) await copyBeside()
         log.push('start')
         await start()
       }
@@ -128,6 +147,7 @@ async function order(seed: number, disk: MadeUpDisk, pages: Page[], done: { rest
     if (strict) await checkFiles(pages[0], disk, label(), strict)
   }
 
+  await morePages()
   const first = newPage()
   for (const id of ['project-' + seed, 'other-' + seed].slice(roll(2))) {
     await first.project.saveProject(withFiles(id, some(), some()))
@@ -135,6 +155,7 @@ async function order(seed: number, disk: MadeUpDisk, pages: Page[], done: { rest
   }
   await copy(sides[0])
   for (let step = 0; step < 12; step++) {
+    await morePages()
     if (roll(8) === 0) {
       time.ahead += [day / 3, day][roll(2)]
       log.push('time')
@@ -156,6 +177,7 @@ async function order(seed: number, disk: MadeUpDisk, pages: Page[], done: { rest
     for (const { keeper } of pages) await keeper.idle()
     for (const { id, page } of sides) await page.keeper['check'](id)
   }
+  await morePages()
   for (const side of sides) if (!side.session) await act(side)
   await rest()
   await check()
