@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto'
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, utimesSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { shells, strangeName } from '../../desktop/test/shells.cjs'
+import { root } from '../paths'
 import { layers, pack, shot, small, tone } from '../project'
 import { expect, fixture, frameBytes, probe, type Draft } from '../studio'
 import type { DesktopStudio } from './app'
@@ -356,9 +357,8 @@ for (const [what, code, cause] of [
   test(`[CLI-49] an export without room says how that was found: ${what}`, async ({ app: s }, info) => {
     const t = new Terminal(s.profile), folder = folderOf(info), id = await load(t, folder, layers()), untouched = guarded(folder)
     // Puts the code in front of the export worker.
-    await s.app.evaluate(async ({ session }, code) => {
-      const { protocol } = session.defaultSession, main = process.mainModule!, path = main.require('node:path') as typeof import('node:path')
-      const assets = await main.require('./protocol.cjs').createAssetHandler(path.join(path.dirname(main.filename), '../web/dist'))
+    await s.app.evaluate(async ({ session }, [code, file, dist]) => {
+      const { protocol } = session.defaultSession, assets = await process.mainModule!.require(file).createAssetHandler(dist)
       protocol.unhandle('mattcut')
       protocol.handle('mattcut', async (request) => {
         const response: Response = await assets(request)
@@ -367,7 +367,7 @@ for (const [what, code, cause] of [
         headers.delete('Content-Length')
         return new Response(code + ';' + await response.text(), { headers })
       })
-    }, code)
+    }, [code, join(root, 'desktop/protocol.cjs'), join(root, 'web/dist')])
     const answer = await ask(t, folder, 'export', '--project', id, '--out', 'film.mp4', '--overwrite')
     expect([answer.code, answer.message, answer.cause]).toEqual([5, expect.stringMatching(/^Not enough free space for this export\. It needs about \d+ MB\.$/), cause])
     const text = await t.run(['export', '--project', id, '--out', 'film.mp4', '--overwrite'], { cwd: folder })
