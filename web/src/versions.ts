@@ -159,8 +159,8 @@ export type Ticket = { made?: string; back: () => Promise<void> }
 
 /** The versions of all projects. `read` gives a project as it is saved. */
 export class Versions {
-  /** What this page saved or opened last. */
-  private readonly known = new Map<string, { updated: number; files: File[] }>()
+  /** What this page saved or opened last. Whoever works with a project holds its files, and nobody else needs to. */
+  private readonly known = new Map<string, { updated: number; files: WeakRef<File>[] }>()
   private readonly checks = new Map<string, { stop: AbortController; job: Promise<void> }>()
   /** The browser keeps the space of a removed file as long as the page holds it. */
   private readonly contents = new Map<string, WeakRef<Blob>>()
@@ -171,8 +171,11 @@ export class Versions {
   remember(id: string, updated: number, files: File[]) {
     const known = this.known.get(id)
     // Another reading of the same record.
-    if (known?.updated === updated && known.files.length === files.length) files.forEach((file, i) => link(file, known.files[i]))
-    this.known.set(id, { updated, files })
+    if (known?.updated === updated && known.files.length === files.length) files.forEach((file, i) => {
+      const twin = known.files[i].deref()
+      if (twin) link(file, twin)
+    })
+    this.known.set(id, { updated, files: files.map((file) => new WeakRef(file)) })
   }
   /** The record got another time and nothing else. */
   touched(id: string, before: number, updated: number) {
@@ -193,7 +196,8 @@ export class Versions {
   private async present(id: string): Promise<Present | undefined> {
     const record = await this.read(id)
     if (!record) return undefined
-    const stored = filesOf(record), known = this.known.get(id), open = known?.updated === record.updated && known.files.length === stored.length ? known.files : stored
+    const stored = filesOf(record), known = this.known.get(id)
+    const open = known?.updated === record.updated && known.files.length === stored.length ? stored.map((file, i) => known.files[i].deref() ?? file) : stored
     stored.forEach((file, i) => link(file, open[i]))
     return { record, stored, open }
   }

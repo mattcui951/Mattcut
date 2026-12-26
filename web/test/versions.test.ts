@@ -553,3 +553,49 @@ test('a page that starts while another one is about to drop a file leaves the ke
   assert.deepEqual(kept(disk), ['one'])
   assert.deepEqual(await whole(page, (await page.project.openVersion(id, version)).project), before)
 })
+test('versions are the same when the browser has let go of some files, and only more is read', async () => {
+  const { WeakRef: Real } = globalThis, gone = new Set<string>()
+  const run = async (...lost: string[]) => {
+    for (const one of lost) gone.add(one)
+    const { disk, page, session, id } = await setup(withFiles('p', 'one', 'same@x', 'two@x', 'three@x')), found: unknown[] = []
+    reading.bytes.clear()
+    const look = async () => {
+      await page.keeper.idle()
+      const versions = await Promise.all((await listed(page, id)).map(async (one) => whole(page, (await page.project.openVersion(id, one)).project)))
+      found.push([versions, kept(disk), await whole(page, session.project)])
+      await checkFiles(page, disk, 'gone')
+    }
+    await command(session, sets(2))
+    await look()
+    // The project is read once more beside the session.
+    await page.project.restore(id)
+    await edit(session, drops('two@x', 'one'))
+    await look()
+    await command(session, both(drops('same@x'), adds('same@y')))
+    await look()
+    session.history(true)
+    await session.saved()
+    await look()
+    await session.restore((await listed(page, id)).at(-1)!)
+    await session.saved()
+    await look()
+    // An entry whose file is gone goes with the next one.
+    assert.ok([...page.keeper['contents'].values()].filter((one) => !one.deref()).length <= 1)
+    gone.clear()
+    return { text: JSON.stringify(found).replace(/clip-\d+/g, 'clip'), read: [...reading.bytes.values()].reduce((sum, one) => sum + one, 0), page, id }
+  }
+  globalThis.WeakRef = class<T extends object> {
+    constructor(private readonly value: T) {}
+    deref() { return gone.has((this.value as { content?: string }).content ?? '') ? undefined : this.value }
+  } as unknown as WeakRefConstructor
+  try {
+    const all = await run()
+    for (const lost of [['same@x'], ['one', 'three@x'], ['one', 'same@x', 'same@y', 'two@x', 'three@x']]) {
+      const some = await run(...lost)
+      assert.equal(some.text, all.text, lost.join())
+      assert.ok(some.read > all.read, `${lost}: ${some.read} ${all.read}`)
+    }
+  } finally {
+    globalThis.WeakRef = Real
+  }
+})
