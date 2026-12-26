@@ -56,6 +56,13 @@ async function choose(s: DesktopStudio, folder: string) {
   await s.click('Choose drafts folder')
 }
 
+/** A project with a picture. The notice about the import is gone, because the next one would be added behind it. */
+async function start(s: DesktopStudio) {
+  await s.start('quad.png')
+  await s.page.getByTitle('Dismiss').click()
+  await expect(s.notice).toHaveCount(0)
+}
+
 test('[DRAFT-06] copies arrive in a real folder, also after a restart, and open as a project', async ({ launch, folder }) => {
   let s = await launch()
   await s.start('quad.png')
@@ -86,7 +93,7 @@ test('[DRAFT-06] copies arrive in a real folder, also after a restart, and open 
 })
 
 test('[DRAFT-07] a missing folder is reported once, and saving goes on when it is back', async ({ app: s, folder }) => {
-  await s.start('quad.png')
+  await start(s)
   await choose(s, folder)
   await expect(status(s)).toHaveText('Draft saved to folder.')
   await s.page.evaluate(() => {
@@ -122,7 +129,7 @@ test('[DRAFT-07] a missing folder is reported once, and saving goes on when it i
 
 test('[DRAFT-08] a folder that may not be written to is reported', async ({ app: s, folder }) => {
   test.skip(process.platform !== 'win32', 'The rights are set with a Windows tool.')
-  await s.start('quad.png')
+  await start(s)
   // Everyone may read the folder, and nobody may make files or folders in it.
   execFileSync('icacls', [folder, '/deny', '*S-1-1-0:(OI)(CI)(WD,AD)'])
   try {
@@ -157,7 +164,7 @@ test('[DRAFT-09] a file that was changed elsewhere stays as it is', async ({ app
 })
 
 test('[DRAFT-10] a full disk is reported, and the last copy stays', async ({ app: s, folder }) => {
-  await s.start('quad.png')
+  await start(s)
   await choose(s, folder)
   await expect(status(s)).toHaveText('Draft saved to folder.')
   await s.page.evaluate(() => {
