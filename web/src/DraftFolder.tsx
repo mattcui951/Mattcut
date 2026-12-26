@@ -25,7 +25,9 @@ const movedStatus: Record<Moved, string> = {
 const copySaved = 'Draft saved to folder.'
 const isMoved = (status: string) => Object.values(movedStatus).includes(status)
 const none: ReadonlySet<string> = new Set()
+/** Without access to the folder, and in every other case. */
 const noCopies = 'No copies reach your drafts folder. Click the project name to see why.'
+const copyMissing = 'A copy is missing in your drafts folder. Click the project name to see why.'
 
 /** While the panel is `shown`, it tells about trouble itself, so the notice does not. `drafts` are the projects as the dialog lists them. */
 export function useDraftFolder(
@@ -135,13 +137,14 @@ export function useDraftFolder(
   }, [drafts])
 
   useEffect(() => {
-    if (shown) say((notice) => notice.replace(noCopies, '').trim())
+    if (shown) say((notice) => notice.replace(noCopies, '').replace(copyMissing, '').trim())
     if (!trouble) told.current = false
     // Not before the first project is open, because opening one clears the notice.
     // The queue already knows about a write that began with this very change.
     if (!ready || shown || !trouble || queue.word === 'Saving…' || told.current) return
     told.current = true
-    say((notice) => (notice ? notice + (/[.?!]$/.test(notice) ? ' ' : '. ') + noCopies : noCopies))
+    const why = noAccess ? noCopies : copyMissing
+    say((notice) => (notice ? notice + (/[.?!]$/.test(notice) ? ' ' : '. ') + why : why))
   }, [ready, shown, trouble, word])
 
   async function changeFolder() {

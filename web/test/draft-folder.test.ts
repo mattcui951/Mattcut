@@ -452,6 +452,7 @@ function queued(t: TestContext, earlier?: { store: ReturnType<typeof madeUpMarks
   const fails = new Map<string, string>(), errors = new Map<string, Error>()
   const store = earlier?.store ?? madeUpMarks(), states = earlier?.states ?? new Map<string, string>()
   const during = { write: () => {} }
+  const library = { list: async () => [...store.kept.keys()].map((id) => ({ id, deleted: false })) }
   const queue = new DraftQueue(
     (_moved, id) => (log.push('saved'), reported.push(id)),
     (error, _denied, id) => (log.push('failed ' + (error as Error).name), reported.push(id)),
@@ -464,6 +465,7 @@ function queued(t: TestContext, earlier?: { store: ReturnType<typeof madeUpMarks
     },
     async (id) => (states.has(id) ? { ...blank(), id, name: states.get(id)! } : undefined),
     store.marks,
+    () => library.list(),
   )
   queue.start({ id: 'folder' } as DraftFolder)
   return {
@@ -474,6 +476,7 @@ function queued(t: TestContext, earlier?: { store: ReturnType<typeof madeUpMarks
     store,
     states,
     during,
+    library,
     missing: () => queue.missing.map(({ id, name }) => `${id} ${name}`),
     add: (id: string, name: string, now = false) => queue.add({ ...blank(), id, name }, now),
     /** What happens in this time. */
@@ -790,6 +793,27 @@ test('a restart during the tries does not lose the failure', async (t) => {
   await queue.load()
   assert.deepEqual(missing(), ['a One'])
   assert.deepEqual(await pass(60_000), [])
+})
+
+test('a start drops the marks of projects that are deleted or gone, and keeps those of stored ones', async (t) => {
+  const before = queued(t)
+  before.fails.set('a', 'NotFoundError').set('b', 'NotFoundError').set('c', 'NotFoundError')
+  for (const [id, name] of [['a', 'Deleted'], ['b', 'Gone'], ['c', 'Stored']]) before.add(id, name, true)
+  await before.pass(0)
+  before.queue.stop()
+
+  // Nothing is dropped when it is not known what is stored.
+  const unread = queued(t, before)
+  unread.library.list = async () => { throw Error('Not readable.') }
+  await unread.queue.load()
+  assert.deepEqual(unread.missing(), ['a Deleted', 'b Gone', 'c Stored'])
+  assert.deepEqual([...unread.store.kept.keys()], ['a', 'b', 'c'])
+
+  const { library, missing, queue, store } = queued(t, before)
+  library.list = async () => [{ id: 'a', deleted: true }, { id: 'c', deleted: false }, { id: 'other', deleted: false }]
+  await queue.load()
+  assert.deepEqual(missing(), ['c Stored'])
+  assert.deepEqual([...store.kept.keys()], ['c'])
 })
 
 test('another folder gets the missing copies by itself, and stopping keeps them', async (t) => {

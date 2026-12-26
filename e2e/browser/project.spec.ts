@@ -375,6 +375,7 @@ test.describe('Drafts folder', () => {
     await expect(page.locator('.draft-folder')).toContainText('Draft saved to folder.')
     await page.reload()
     await s.idle()
+    await expect(s.notice).toHaveText('No copies reach your drafts folder. Click the project name to see why.')
     await s.click('Projects')
     await expect(page.locator('.draft-folder')).toContainText('Access needed')
     await expect(page.locator('.draft-folder-path span')).toHaveCSS('color', 'rgb(255, 145, 109)')

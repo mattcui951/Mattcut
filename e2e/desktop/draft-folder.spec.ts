@@ -8,7 +8,7 @@ import { expect, fixture, probe } from '../studio'
 import { test as base, type DesktopStudio } from './app'
 import { choose as openProject, Terminal } from './terminal'
 
-const noCopies = 'No copies reach your drafts folder. Click the project name to see why.'
+const copyMissing = 'A copy is missing in your drafts folder. Click the project name to see why.'
 const test = base.extend<{ folder: string }>({
   folder: async ({}, use) => {
     // Not in the temporary folder of the system, because Chromium gives no page a folder inside AppData.
@@ -122,7 +122,7 @@ test('[DRAFT-07] a missing folder is reported once, and saving goes on when it i
   await expect(status(s)).toHaveText('Folder save failed for “Missing”. The folder is missing. Bring it back or choose another one.')
   await notSaving(s)
   await closeProjects(s)
-  await expect(s.notice).toHaveText(noCopies)
+  await expect(s.notice).toHaveText(copyMissing)
   await expect(s.notice).toHaveCount(0, { timeout: 12_000 })
   await s.click('Projects')
   const before = await asked()
@@ -140,7 +140,7 @@ test('[DRAFT-07] a missing folder is reported once, and saving goes on when it i
   await rename(s, 'Missing again')
   await notSaving(s)
   await closeProjects(s)
-  await expect(s.notice).toHaveText(noCopies)
+  await expect(s.notice).toHaveText(copyMissing)
 })
 
 test('[DRAFT-08] a folder that may not be written to is reported', async ({ app: s, folder }) => {
@@ -153,7 +153,7 @@ test('[DRAFT-08] a folder that may not be written to is reported', async ({ app:
     await expect(status(s)).toHaveText('Folder save failed for “Untitled edit”. MattCut cannot write there. The folder may be read-only, or another program may be using the file.', { timeout: 5000 })
     await notSaving(s)
     await closeProjects(s)
-    await expect(s.notice).toHaveText(noCopies)
+    await expect(s.notice).toHaveText(copyMissing)
   } finally {
     execFileSync('icacls', [folder, '/remove:d', '*S-1-1-0'])
   }
@@ -197,7 +197,7 @@ test('[DRAFT-10] a full disk is reported, and the last copy stays', async ({ app
   await expect(status(s)).toHaveText('Folder save failed for “Too large”. There is not enough free space.')
   await notSaving(s)
   await closeProjects(s)
-  await expect(s.notice).toHaveText(noCopies)
+  await expect(s.notice).toHaveText(copyMissing)
   expect(names(folder)).toEqual(['Untitled edit'])
   await s.click('Projects')
   await s.click('Retry save')
@@ -393,7 +393,7 @@ test('[DRAFT-15] the notice does not cover the reason in the panel, and is shown
   await notSaving(s)
   await expect(s.notice).toHaveCount(0)
   await closeProjects(s)
-  await expect(s.notice).toHaveText(noCopies)
+  await expect(s.notice).toHaveText(copyMissing)
   await openByName()
   await expect(s.notice).toHaveCount(0)
   await expect(status(s)).toContainText('The folder is missing.')
@@ -414,7 +414,7 @@ test('[DRAFT-15] opening the dialog leaves another sentence of the notice', asyn
   await closeProjects(s)
   rmSync(folder, { recursive: true })
   await s.import('quad.png')
-  await expect(s.notice).toHaveText('Media imported. ' + noCopies)
+  await expect(s.notice).toHaveText('Media imported. ' + copyMissing)
   await s.click('Projects')
   await expect(s.notice).toHaveText('Media imported.')
   await expect(status(s)).toContainText('The folder is missing.')
@@ -506,7 +506,7 @@ async function oneMissing(launch: (profile?: string) => Promise<DesktopStudio>, 
 
   await s.app.close()
   s = await launch(s.profile)
-  await expect(s.notice).toHaveText(noCopies)
+  await expect(s.notice).toHaveText(copyMissing)
   await s.click('Projects')
   await notSaving(s)
   await expect(status(s)).toHaveText(failure)
@@ -542,6 +542,36 @@ test('[DRAFT-19] no copy is missing any more when the project is deleted', async
   expect(names(folder)).toEqual(['Teton Sunrise', 'Untitled edit'])
   chmodSync(file, 0o666)
 })
+
+for (const [what, forGood] of [['deleted', false], ['removed for good', true]] as const)
+  test(`[DRAFT-19] no copy is missing after a start when the project was ${what} by command`, async ({ launch, folder }) => {
+    test.skip(process.platform !== 'win32', 'Elsewhere a read-only file can be replaced.')
+    test.setTimeout(120_000)
+    const { s, file } = await oneMissing(launch, folder), { id } = await s.draft('Harbor Walk'), t = new Terminal(s.profile)
+    await closeProjects(s)
+    await s.app.close()
+    try {
+      expect((await t.ask('project', 'delete', '--project', id)).code).toBe(0)
+      if (forGood) expect((await t.ask('project', 'delete', '--project', id, '--for-good', '--yes')).code).toBe(0)
+    } finally {
+      await t.end()
+    }
+    const next = await launch(s.profile)
+    // Before the dialog opens, because its list of projects would clear the mark too.
+    await expect.poll(() => next.page.evaluate(async () => {
+      const db = await new Promise<IDBDatabase>((ok) => { const r = indexedDB.open('mattcut-draft-folder', 1); r.onsuccess = () => ok(r.result) })
+      const keys = await new Promise<IDBValidKey[]>((ok) => { const r = db.transaction('settings').objectStore('settings').getAllKeys(); r.onsuccess = () => ok(r.result) })
+      db.close()
+      return keys.filter((key) => String(key).startsWith('failed/'))
+    })).toEqual([])
+    await expect(next.notice).toHaveCount(0)
+    await next.click('Projects')
+    await expect(word(next)).toHaveText('Connected')
+    await expect(status(next)).toHaveText('Draft saved to folder.')
+    await closeProjects(next)
+    await expect(next.notice).toHaveCount(0)
+    chmodSync(file, 0o666)
+  })
 
 test('[DRAFT-20] a linked file that is moved away while MattCut is open is named, and the copy arrives when it is back', async ({ launch, folder }) => {
   test.setTimeout(120_000)

@@ -1,5 +1,5 @@
 import { headLimit, packageProject } from './portable'
-import { storedProject, type Project } from './project'
+import { projects, storedProject, type Project } from './project'
 
 const writable = { mode: 'readwrite' } as const
 type Directory = FileSystemDirectoryHandle & {
@@ -317,6 +317,7 @@ export class DraftQueue {
     private write = writeDraft,
     private stored = storedProject,
     private marks = storedMarks,
+    private list: () => Promise<{ id: string; deleted: boolean }[]> = projects,
   ) {}
 
   /** The projects whose newest copy is missing, in the order in which they failed. */
@@ -331,10 +332,16 @@ export class DraftQueue {
     return missing.every(({ id }) => this.queue.has(id) || this.current === id) ? 'Saving…' : 'Not saving'
   }
 
-  /** Takes over what failed before MattCut was started. */
+  /** Takes over what failed before MattCut was started, except for projects that were deleted or removed since. */
   async load() {
     const marks = await this.marks.all()
+    // When the list cannot be read, every mark stays.
+    const drafts = marks.length ? await this.list().catch(() => undefined) : undefined
     for (const mark of marks.sort((a, b) => a.first - b.first)) {
+      if (drafts && !drafts.some(({ id, deleted }) => id === mark.id && !deleted)) {
+        void this.marks.remove(mark.id).catch(() => {})
+        continue
+      }
       this.failures.set(mark.id, { mark, count: 0, shown: true })
       this.lastFailure = Math.max(this.lastFailure, mark.last)
     }
