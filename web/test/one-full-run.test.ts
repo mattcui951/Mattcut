@@ -3,7 +3,7 @@ import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer, type AddressInfo, type Server, type Socket } from 'node:net'
 import { tmpdir } from 'node:os'
-import { dirname, join, resolve } from 'node:path'
+import { basename, dirname, join, resolve } from 'node:path'
 import { after, afterEach, test } from 'node:test'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { isFull, lineFor, optionsWithValue, testFiles } from '../../e2e/one-full-run.cjs'
@@ -89,10 +89,18 @@ test('a relative folder also counts from the folder of the command', () => {
 test('reads the real folders', () => {
   const found = testFiles()
   assert.deepEqual(Object.keys(found), ['browser', 'desktop', 'timing'])
-  assert.deepEqual(found.desktop, [join(root, 'e2e/desktop/desktop.spec.ts')])
+  assert.ok(found.desktop.includes(join(root, 'e2e/desktop/desktop.spec.ts')) && found.desktop.length > 1)
   assert.ok(found.browser.includes(join(root, 'e2e/browser/blade.spec.ts')) && found.browser.length > 1)
   assert.ok(found.timing.includes(join(root, 'e2e/timing/drag.spec.ts')))
   assert.ok(Object.values(found).flat().every((file) => /\.spec\.ts$/.test(file as string)))
+})
+
+test('every real file of desktop by name is a full run, one alone is not', () => {
+  const found = testFiles()
+  const named = found.desktop.map((file: string) => 'desktop/' + basename(file))
+  const real = (args: string[]) => isFull(args, { e2e: join(root, 'e2e'), cwd: join(root, 'e2e'), files: found, timingLeft: never })
+  assert.equal(real(named), true)
+  for (const file of named) assert.equal(real([file]), false, file)
 })
 
 const program = join(root, 'e2e/node_modules/playwright/lib/program.js')
