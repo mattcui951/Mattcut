@@ -363,7 +363,7 @@ function configureUpdates() {
     performanceMenu({
       folder: app.getPath('userData'),
       getWindow: () => mainWindow,
-      isSaved: async () => !!mainWindow && await askPage(runInWindow).catch(() => {}) === 'saved',
+      isSaved: async () => !!mainWindow && await askPage(runInWindow, 'mattcutClosing.state()').catch(() => {}) === 'saved',
       showMessageBox: dialog.showMessageBox,
       showErrorBox: dialog.showErrorBox,
       restart: () => {

@@ -511,8 +511,10 @@ export async function restore(id: string): Promise<{ project: Project; revision:
   const p = await saved(id)
   if (!p) throw Error('That local project is unavailable.')
   versions?.remember(id, p.updated, filesOf(p))
+  const opened = await revive(p)
+  // Only now, because the files of a project from a newer version may not be readable.
   if (!sources.get(id)?.has(p.revision ?? 0)) source(id, p.revision ?? 0, await filesFrom(p))
-  return revive(p)
+  return opened
 }
 async function revive(p: Saved | BinaryDraft): Promise<{ project: Project; revision: number }> {
   const { id } = p
