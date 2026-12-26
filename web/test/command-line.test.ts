@@ -106,6 +106,13 @@ test('answers are one object, or a line with the ids and then the notes', async 
   assert.deepEqual(failure('split', Error('Unlock this item first.'), false), { code: 1, text: 'Error: This item is locked.\nUnlock it in the MattCut window and try again.' })
 })
 
+test('no help shows a limit that is not there', () => {
+  const all = [['help'], ['commands', '--json'], ...JSON.parse(helpFor(read('commands --json'))).result.commands.map(({ name }: { name: string }) => ['help', ...name.split(' ')])]
+  assert.ok(all.length > commands.length + 10)
+  for (const line of all) for (const text of [helpFor(parse(line)), helpFor(parse([...new Set([...line, '--json'])]))]) assert.doesNotMatch(text, /undefined|Infinity/, line.join(' '))
+  assert.match(helpFor(read('help project restore')), /first characters of the id\. \(needed\)\n/)
+})
+
 test('the help comes from the entries and is the same as the saved texts', () => {
   const help = (...line: string[]) => helpFor(parse(line)) + '\n', overview = help('help')
   sameAsSaved('help.txt', overview)

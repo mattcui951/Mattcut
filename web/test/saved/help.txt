@@ -56,5 +56,5 @@ Exit codes
   2  wrong use
   3  not found
   4  busy, or the project changed meanwhile
-  5  a file could not be read or written, or an export failed
+  5  a file could not be read or written or exists already, or an export failed
   6  MattCut could not start

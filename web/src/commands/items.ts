@@ -106,6 +106,7 @@ const move: Command = {
     'A move that would put an item before 0 is refused, and nothing changes.',
     'While the main track magnet is on, shots on the main track go to the nearest cut, side by side, and --by does not move them.',
     '--track up and --track down go to the next track. A track goes together with --to, or alone to keep the time.',
+    'Linked items go along with the shot of the main track in which they start, and the answer names them. state shows which kinds are linked: text means titles and captions.',
   ],
   examples: [
     'mattcut move --project current --item a1b2c3d4 --to 12.5', 'mattcut move --project current --item a1b2c3d4,e5f6a7b8 --by -0.5',
@@ -154,7 +155,7 @@ const move: Command = {
 const remove: Command = {
   name: 'delete',
   about: 'Deletes items.',
-  details: ['While the main track magnet is on, the main track closes the gap. Linked items of a deleted shot go too.'],
+  details: ['While the main track magnet is on, the main track closes the gap. Linked items that start in a deleted shot are deleted too. state shows which kinds are linked: text means titles and captions.'],
   examples: ['mattcut delete --project current --item a1b2c3d4 --item e5f6a7b8'],
   changes: true,
   parameters: [items],

@@ -24,7 +24,7 @@ const listed: (Command & { alone?: true })[] = [...commands, ...libraryCommands,
 const needsProject = ({ name }: Pick<Command, 'name'>) => !listed.find((one) => one.name === name)?.alone && !plain.some((one) => one.name === name)
 const codes = {
   0: 'done', 1: 'refused by an editing rule', 2: 'wrong use', 3: 'not found', 4: 'busy, or the project changed meanwhile',
-  5: 'a file could not be read or written, or an export failed', 6: 'MattCut could not start',
+  5: 'a file could not be read or written or exists already, or an export failed', 6: 'MattCut could not start',
 }
 
 export type Line = {
@@ -129,7 +129,7 @@ const usage = ({ name, parameters }: Pick<Command, 'name' | 'parameters'>) =>
 function parameterLine(parameter: Parameter) {
   const { about, needed, repeated, type, min, max, unit, default: without } = parameter
   const limits = type === 'number' && min !== undefined && max !== undefined && max < Number.MAX_SAFE_INTEGER ? [`${min} to ${max}${unit ? ' ' + unit : ''}`]
-    : type === 'text' && min !== undefined ? [`${min} to ${max} characters`] : unit ? [unit === 's' ? 'seconds' : unit] : []
+    : type === 'text' && min !== undefined && max !== undefined ? [`${min} to ${max} characters`] : unit ? [unit === 's' ? 'seconds' : unit] : []
   const facts = [...(needed ? ['needed'] : []), ...(repeated ? ['repeatable'] : []), ...limits, ...(without ? ['without it: ' + without] : [])]
   return [typed(parameter), about + (facts.length ? ` (${facts.join(', ')})` : '')]
 }

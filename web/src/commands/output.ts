@@ -61,7 +61,8 @@ const sizeOf = (p: Project): Resolution => p.resolution ?? 720
 const resolution: Parameter = { ...settings.resolution, default: 'that of the project' }
 
 const frame: OutputCommand = {
-  name: 'frame', about: 'Saves a picture of the project at a time.', details, examples: ['mattcut frame --project current --at 3.5 --out look.png'], changes: false,
+  name: 'frame', about: 'Saves a picture of the project at a time.',
+  details: ['It shows the project as it will be exported, not a source. To look through a source, put it on the timeline first.', ...details], examples: ['mattcut frame --project current --at 3.5 --out look.png'], changes: false,
   guide: { look: 'look at the edit with frame, which saves a picture of any moment.' },
   parameters: [
     { name: 'at', type: 'time', unit: 's', needed: true, about: 'The time of the picture on the timeline.' },

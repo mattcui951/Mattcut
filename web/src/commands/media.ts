@@ -38,6 +38,8 @@ const importFiles: Command = {
   about: 'Adds videos, pictures, music and caption files to the project.',
   details: [
     'Videos and pictures go to Media and to the end of the main track. The first music file becomes the soundtrack, and captions go on the timeline.',
+    'Captions are linked to the shots they start in while state shows text among the linked items: they move with their shot and are deleted with it. So put the shots in order first.',
+    'The soundtrack ends with the last item on the timeline, also when the music is longer.',
     'Own footage takes the place of the sample project as long as nobody has edited it.',
   ],
   guide: { fill: 'Bring in sources with import, which also puts them on the timeline. With --media-only videos and pictures go only into Media, and add places them.' },
