@@ -4,7 +4,7 @@ const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
 const test = require('node:test')
-const { Downloads, checkTarget, converse, handOver, partAge, place, readable } = require('../files.cjs')
+const { Downloads, checkTarget, converse, handOver, letGo, partAge, place, readable } = require('../files.cjs')
 const { strangeName } = require('./shells.cjs')
 
 /** A folder whose name a shell could read as code. */
@@ -121,6 +121,19 @@ test('the debugger is detached after an error, and pages get files one after ano
   const contents = page()
   assert.deepEqual(await Promise.all(['a', 'b', 'c'].map((file) => handOver(contents, 'input', [file]))), [true, true, true])
   assert.deepEqual([contents.given, contents.log], [[['a'], ['b'], ['c']], ['attach', 'detach', 'attach', 'detach', 'attach', 'detach']])
+})
+
+test('a page lets go of its files between the files it gets, and nothing comes of it when that fails', async () => {
+  const asked = [], contents = page({ fail: (name) => { asked.push(name) } }), send = contents.debugger.sendCommand
+  contents.debugger.sendCommand = async (name, values) => name === 'HeapProfiler.collectGarbage' ? void asked.push(name) : send(name, values)
+  await Promise.all([handOver(contents, 'input', ['a']), letGo(contents), handOver(contents, 'input', ['b'])])
+  assert.deepEqual([asked.indexOf('HeapProfiler.collectGarbage'), asked.length], [3, 7])
+  assert.deepEqual([contents.given, contents.log], [[['a'], ['b']], ['attach', 'detach', 'attach', 'detach', 'attach', 'detach']])
+  for (const other of [page({ tools: true }), page({ attached: true }), page({ refuses: true }), page({ fail: () => { throw Error('No.') } })]) {
+    const { attached } = other
+    await letGo(other)
+    assert.equal(other.attached, attached)
+  }
 })
 
 test('a target is refused before the work when it cannot be written', async (t) => {

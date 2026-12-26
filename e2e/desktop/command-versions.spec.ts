@@ -119,6 +119,30 @@ test('[CLI-51] a large file is stored once, whether the project or only a versio
   }
 })
 
+test('[CLI-56] commands without a pause never fill the disk with old copies', async ({ terminal: t }, info) => {
+  const file = info.outputPath('large.mp4'), box = Buffer.alloc(8), empty = 100 * 1024 * 1024
+  box.writeUInt32BE(8 + empty)
+  box.write('free', 4)
+  writeFileSync(file, Buffer.concat([readFileSync(fixture('clip.mp4')), box, randomBytes(empty)]))
+  let watching = true, most = 0
+  try {
+    const { project: { id } } = ok(await t.ask('project', 'new', 'Large')), before = size(t.profile), source = statSync(file).size / 1024 / 1024
+    const watch = (async () => {
+      for (; watching; await new Promise((done) => setTimeout(done, 100))) most = Math.max(most, size(t.profile) - before)
+    })()
+    ok(await t.ask('import', file, '--project', id))
+    for (let i = 0; i < 25; i++) ok(await t.ask('project', 'set', '--fps', ['24', '25'][i % 2], '--project', id))
+    watching = false
+    await watch
+    // The stored project, 1 GB of old copies, and three copies of the largest project.
+    expect(Math.round(most)).toBeLessThan(source + 1e9 / 1024 / 1024 + 3 * source)
+    expect(most, 'the source is stored').toBeGreaterThan(source)
+  } finally {
+    watching = false
+    rmSync(file)
+  }
+})
+
 test('[CLI-52] killed between keeping a file and saving the project, MattCut has the project and its version', async ({ launch }, info) => {
   const s = await launch(), { t, id } = await withTwo(s, info), before = await record(s, id)
   ok(await t.ask('state', '--project', id))

@@ -1,6 +1,7 @@
 // Earlier states of a project, as it was before commands changed it.
 import { CommandError, findId, reasonOf } from './commands/command'
 import { fileKey } from './file-key'
+import { pace } from './pace'
 import { isKnownCopy, isSame, link } from './same-file'
 
 export type Why = 'command' | 'restore'
@@ -319,7 +320,7 @@ export class Versions {
   /** Says no when something else was stored meanwhile. */
   private apply(id: string, { made, keep, rely, seen, leaving }: Change) {
     const stamp = () => leaving + uid()
-    return transact('readwrite', async (stores) => {
+    return pace.save(keep.reduce((sum, { content }) => sum + content.size, 0), () => transact('readwrite', async (stores) => {
       const found = new Map<string, Note>()
       for (const [key, stamp] of seen) {
         const one = await read(stores, key)
@@ -340,7 +341,7 @@ export class Versions {
       }
       for (const key of rely) stores.kept.put({ ...found.get(key), stamp: stamp() })
       return true
-    })
+    }))
   }
   private async store(id: string, plan: () => Promise<Change>): Promise<Change> {
     for (;;) {

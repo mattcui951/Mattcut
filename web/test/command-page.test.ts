@@ -5,8 +5,10 @@ import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import type { Answer } from '../src/commands/answering'
 import { carryOut } from '../src/commands/page'
+import type { Port } from '../src/commands/port'
 import { Sessions } from '../src/commands/sessions'
 import { Owner } from '../src/owner'
+import { pace } from '../src/pace'
 import { browser } from './made-up-locks'
 import { madeUpStore } from './made-up-store'
 
@@ -49,6 +51,28 @@ test('quit closes MattCut only without a window and without another command', as
   assert.deepEqual(await say(['quit'], { window: true, busy: true }), { code: 4, output: '', error: 'Error: The MattCut window is open, so MattCut was not closed.' })
   assert.deepEqual(await say(['quit'], { window: false, busy: true }), { code: 4, output: '', error: 'Error: Another command is still running.' })
   for (const words of [['quit', 'now'], ['quit', '--', '--json']]) assert.deepEqual([(await say(words)).code, (await say(words)).quit], [2, undefined])
+})
+
+test('after much was written only commands that change something wait, and a stop leaves everything as it was', async () => {
+  const { output, saved } = await say(['project', 'new', 'Held', '--json']), { project: { id } } = JSON.parse(output)
+  assert.equal(saved, undefined, 'the made-up store writes nothing')
+  await pace.save(2e9, async () => {})
+  const state = await say(['state', '--project', id])
+  assert.deepEqual([state.code, state.saved], [0, true])
+  for (const words of [['projects'], ['project', 'versions', '--project', id], ['help']]) assert.equal((await say(words)).code, 0)
+  for (const words of [['project', 'set', '--fps', '25', '--project', id], ['project', 'delete', '--project', id], ['project', 'new', 'Other']]) {
+    const stop = new AbortController(), port = { signal: stop.signal } as Port
+    let ended = false
+    const held = (carryOut({ words, ...alone }, port, sessions) as Promise<Answer>).finally(() => { ended = true })
+    await new Promise((done) => setTimeout(done, 50))
+    assert.equal(ended, false, words.join(' '))
+    // Nothing is held meanwhile, so the project can be read.
+    assert.equal((await say(['state', '--project', id])).code, 0)
+    stop.abort()
+    assert.notEqual((await held).code, 0)
+  }
+  assert.equal((await say(['state', '--project', id])).output, state.output)
+  assert.doesNotMatch((await say(['projects'])).output, /Other/)
 })
 
 test('only the desktop app has a function for commands, in the window too', () => {

@@ -8,7 +8,7 @@ const { isClient, runClient } = require('./client.cjs')
 if (isClient(process.argv)) return void runClient(app)
 
 const { openChannel } = require('./commands.cjs')
-const { Downloads, converse } = require('./files.cjs')
+const { Downloads, converse, letGo } = require('./files.cjs')
 const { appURL, scheme, matchesAppOrigin, isAppPage, canRequest, createAssetHandler } = require('./protocol.cjs')
 const { createUpdateChecker, updateInterval } = require('./updates.cjs')
 const { applyPerformance, performanceMenu, readPerformance } = require('./performance.cjs')
@@ -181,6 +181,7 @@ function listen() {
       return command(commandPage.window.webContents, commandPage.run, message, progress, more)
     },
     closePage: () => commandPage?.window.destroy(),
+    tidyPage: async () => commandPage && letGo(commandPage.window.webContents),
     runWindow: async (message, progress, more) => command(mainWindow.webContents, runInWindow, message, progress, more),
     showWindow(project) {
       hidden = false

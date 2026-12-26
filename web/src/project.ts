@@ -7,6 +7,7 @@ import { mediaForStorage, restoreMedia } from './links'
 import { footage, opened, outside } from './compounds'
 import { deletedAt, keptFor, takeBack, throwAway } from './trash'
 import { isDesktop } from './popover'
+import { pace } from './pace'
 import { filesOf, Versions, type SavedProject } from './versions'
 
 export type Media = Clip & {
@@ -324,16 +325,18 @@ export function recordOf(open: Project, revision: number): Saved & { revision: n
     })),
   }
 }
+/** The bytes of media in a record. Linked files are not in it. */
+const mediaIn = (value: Saved | BinaryDraft) => 'packed' in value ? value.packed.byteLength : [...new Set(filesOf(value))].reduce((sum, { size }) => sum + size, 0)
 async function writeProject(open: Project, revision: number, byCommand: boolean) {
   const p = outside(open), record = recordOf(open, revision)
   const base = await db()
   const store = (value: Saved | BinaryDraft) =>
-    new Promise<void>((ok, bad) => {
+    pace.save(mediaIn(value), () => new Promise<void>((ok, bad) => {
       const tx = base.transaction('projects', 'readwrite')
       tx.oncomplete = () => ok()
       tx.onabort = () => bad(tx.error)
       tx.objectStore('projects').put(value)
-    })
+    }))
   const put = (value: Saved | BinaryDraft) => versions ? versions.save(value, byCommand, () => store(value)) : store(value)
   const hasAudioFiles = (timeline: TimelineData) => timeline.audio?.length || timeline.song?.file
   const hasFiles =
@@ -430,7 +433,8 @@ export async function duplicateProject(id: string, current: string) {
   }
   const base = await db(), deleted = (await deletedAt()).get(current)
   let before = 0, after = 0
-  await new Promise<void>((ok, bad) => {
+  const last = await saved(current)
+  await pace.save(last ? mediaIn(last) : 0, () => new Promise<void>((ok, bad) => {
     const tx = base.transaction('projects', 'readwrite'), store = tx.objectStore('projects'), request = store.get(current)
     request.onsuccess = () => {
       // One more, in case the copy was saved within the same millisecond.
@@ -442,7 +446,7 @@ export async function duplicateProject(id: string, current: string) {
     }
     tx.oncomplete = () => ok()
     tx.onabort = () => bad(tx.error)
-  })
+  }))
   versions?.touched(current, before, after)
   return { id: copy.id, name: copy.name }
 }

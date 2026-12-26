@@ -10,7 +10,7 @@ const { openChannel, channelFile, idleTime, lineTime, messageLimit } = require('
 /** A MattCut without Electron. `page` answers instead of the hidden page. */
 async function running(t, page = ({ words }) => ({ code: 0, output: words.join(' '), error: '' })) {
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'mattcut-channel-'))
-  const app = { window: false, stays: false, quits: 0, closed: 0, messages: [], profile, inWindow: [], shown: [], editor: () => undefined }
+  const app = { window: false, stays: false, quits: 0, closed: 0, messages: [], profile, inWindow: [], shown: [], editor: () => undefined, tidy: () => {} }
   app.channel = await openChannel({
     profile, version: '1.0.0',
     runPage: async (message, progress, more) => {
@@ -25,7 +25,7 @@ async function running(t, page = ({ words }) => ({ code: 0, output: words.join('
       app.window = true
       app.shown.push(project)
     },
-    closePage: () => app.closed++, hasWindow: () => app.window, stays: () => app.stays, quit: () => app.quits++,
+    tidyPage: async () => app.tidy(), closePage: () => app.closed++, hasWindow: () => app.window, stays: () => app.stays, quit: () => app.quits++,
   })
   app.saved = JSON.parse(fs.readFileSync(channelFile(profile), 'utf8'))
   t.after(() => {
@@ -128,6 +128,25 @@ test('a page that is gone gives no answer, and the next command gets a new one',
   assert.equal(app.closed, 1)
   gone = false
   assert.equal(JSON.parse(await send(app, message(app))).code, 0)
+})
+
+test('after a save in the page or the window the page is tidied, which only the next command waits for', async (t) => {
+  const app = await running(t, ({ words: [word] }) => word === 'window' ? { inWindow: null } : { code: 0, output: word, error: '', ...(word === 'save' && { saved: true }) })
+  app.window = true
+  app.editor = () => ({ code: 0, output: 'done', error: '', saved: true })
+  const ends = []
+  app.tidy = () => new Promise((done) => ends.push(done))
+  const say = (word) => send(app, message(app, { words: [word] })).then(JSON.parse)
+  assert.deepEqual(await say('read'), { code: 0, output: 'read', error: '' })
+  assert.equal(ends.length, 0)
+  for (const [word, output] of [['save', 'save'], ['window', 'done']]) {
+    assert.deepEqual(await say(word), { code: 0, output, error: '' })
+    const before = app.messages.length, next = say('read')
+    await new Promise((done) => setTimeout(done, 50))
+    assert.equal(app.messages.length, before)
+    ends.pop()()
+    assert.equal((await next).output, 'read')
+  }
 })
 
 test('a client that leaves does not stop MattCut', async (t) => {

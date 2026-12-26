@@ -88,8 +88,8 @@ async function freeSpace(folder) {
 }
 
 const turns = new WeakMap()
-/** Puts files into a file input of a page. Gives false when the developer tools do not let it. */
-function handOver(contents, input, files) {
+/** Does something with the developer tools of a page. Gives false when they do not let it. */
+function withTools(contents, act) {
   const work = async () => {
     const tools = contents.debugger
     if (contents.isDevToolsOpened() || tools.isAttached()) return false
@@ -99,9 +99,7 @@ function handOver(contents, input, files) {
       return false
     }
     try {
-      const { root } = await tools.sendCommand('DOM.getDocument', { depth: 0 })
-      const { nodeId } = await tools.sendCommand('DOM.querySelector', { nodeId: root.nodeId, selector: '#' + input })
-      await tools.sendCommand('DOM.setFileInputFiles', { nodeId, files })
+      await act(tools)
       return true
     } catch (error) {
       // Opening the developer tools ends the session.
@@ -116,6 +114,14 @@ function handOver(contents, input, files) {
   turns.set(contents, job.catch(() => {}))
   return job
 }
+/** Puts files into a file input of a page. */
+const handOver = (contents, input, files) => withTools(contents, async (tools) => {
+  const { root } = await tools.sendCommand('DOM.getDocument', { depth: 0 })
+  const { nodeId } = await tools.sendCommand('DOM.querySelector', { nodeId: root.nodeId, selector: '#' + input })
+  await tools.sendCommand('DOM.setFileInputFiles', { nodeId, files })
+})
+/** Lets a page forget the files it read. Chromium keeps an old copy of a project on the disk as long as the page still has one of its files. */
+const letGo = (contents) => withTools(contents, (tools) => tools.sendCommand('HeapProfiler.collectGarbage')).catch(() => {})
 
 /** The downloads that commands have announced, by their address. */
 class Downloads {
@@ -216,4 +222,4 @@ async function converse({ call, contents, downloads, message, folder = '', signa
   }
 }
 
-module.exports = { Downloads, checkTarget, converse, handOver, partAge, place, readable }
+module.exports = { Downloads, checkTarget, converse, handOver, letGo, partAge, place, readable }

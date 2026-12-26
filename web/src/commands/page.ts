@@ -1,6 +1,7 @@
 import { folderConnected } from '../draft-folder'
 import { newProject, storedDefaults } from '../new-project'
 import { Kept, Owner } from '../owner'
+import { pace } from '../pace'
 import { unpackProject } from '../portable'
 import * as saved from '../project'
 import { checkRevision } from '../session'
@@ -71,6 +72,7 @@ async function work(line: Line, message: Message, sessions: Sessions, port?: Por
     const later = result.changed !== false && await sessions.inFolder()
     return done(later ? { ...result, notes: [...(result.notes ?? []), 'The drafts folder is updated when the project is next opened in the MattCut window.'] } : result, line)
   }
+  if (command === 'project new' || command === 'project load') await pace.wait(port?.signal)
   if (command === 'project new') {
     const { name, ...settings } = values, project = { ...newProject(storedDefaults()), ...settings, name }
     await made(() => store.saveProject(project))
@@ -131,6 +133,8 @@ async function work(line: Line, message: Message, sessions: Sessions, port?: Por
       freeFiles(project)
     }
   }
+  // Holds no project while it waits. Much can have changed after it, so the command begins again.
+  if (command !== 'state' && command !== 'project open' && await pace.wait(port?.signal)) return { ask: true, ...(command === 'project duplicate' && { save: true as const }) }
   return sessions.use(id, async () => {
     // Read again, because the commands before this one can have changed it.
     const drafts = await store.projects(), draft = findProject(id, drafts, deleted), copy = copyOf(draft, drafts)
