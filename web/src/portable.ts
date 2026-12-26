@@ -31,6 +31,8 @@ const magic = 'MattCut1'
 export const formatVersion = 3
 export const newerVersion =
   'This project was saved by a newer version of MattCut. Update MattCut to open it.'
+/** The most bytes of JSON before the files. */
+export const headLimit = 16777216
 const encoder = new TextEncoder(),
   decoder = new TextDecoder()
 type Entry = { name: string; size: number; type: string }
@@ -391,7 +393,7 @@ export async function packageProject(project: Project): Promise<Blob> {
     files: files.map(({ name, type, size }) => ({ name, type, size })),
   }
   const bytes = encoder.encode(JSON.stringify(manifest))
-  if (bytes.length > 16777216)
+  if (bytes.length > headLimit)
     throw Error('Project metadata exceeds 16 MB. Shorten the timeline before packaging.')
   const size = new DataView(new ArrayBuffer(4))
   size.setUint32(0, bytes.length)
@@ -401,7 +403,7 @@ export async function unpackProject(file: Blob): Promise<Project> {
   const head = await file.slice(0, 12).arrayBuffer()
   check(head.byteLength === 12 && decoder.decode(head.slice(0, 8)) === magic)
   const len = new DataView(head).getUint32(8)
-  check(len <= 16777216 && file.size >= len + 12)
+  check(len <= headLimit && file.size >= len + 12)
   let data: Data
   try {
     data = JSON.parse(await file.slice(12, len + 12).text())

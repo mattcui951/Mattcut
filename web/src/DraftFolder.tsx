@@ -11,10 +11,15 @@ import {
   supportsDraftFolder,
   writeDraft,
   type DraftFolder,
+  type Moved,
 } from './draft-folder'
 import './draft-folder.css'
 
-const movedStatus = 'The file in the folder was changed elsewhere, so MattCut kept it and now saves to a new file.'
+const movedStatus: Record<Moved, string> = {
+  changed: 'The file in the folder was changed elsewhere, so MattCut kept it and now saves to a new file.',
+  unknown:
+    'MattCut cannot tell whether the file in the folder was changed elsewhere, so it kept it and now saves to a new file.',
+}
 
 export function useDraftFolder(p: Project, ready: boolean, say: (message: string) => void) {
   const [folder, setFolder] = useState<DraftFolder | null>(null)
@@ -89,7 +94,9 @@ export function useDraftFolder(p: Project, ready: boolean, say: (message: string
           if (active.current !== target) continue
           setFailed(false)
           setTrouble(false)
-          setStatus((shown) => (moved || shown === movedStatus ? movedStatus : 'Draft saved to folder.'))
+          setStatus((shown) =>
+            moved ? movedStatus[moved] : Object.values(movedStatus).includes(shown) ? shown : 'Draft saved to folder.',
+          )
         } catch (error) {
           const denied =
             error instanceof DOMException &&

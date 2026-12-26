@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import { test } from 'node:test'
 import { saveDraftFolder, saveProblem, writeDraft, type DraftFolder } from '../src/draft-folder'
 import { packageProject } from '../src/portable'
@@ -114,57 +115,76 @@ test('says why a copy could not be written', () => {
   assert.equal(saveProblem(undefined), '')
 })
 
-test('writes to the same file and notes its size and time under the name', async () => {
+test('writes to the same file and notes its size, time and head under the name', async () => {
   const { made, save, copy, key } = await start('same')
-  assert.equal(await save(), false)
+  assert.equal(await save(), undefined)
   const [name] = made.names
   assert.match(name, /^One \([0-9a-f-]{36}\)\.mattcut$/)
   assert.equal(settings.get(key), name)
-  assert.equal(await save('Two'), false)
+  assert.equal(await save('Two'), undefined)
   assert.deepEqual(made.names, [name])
   assert.equal(await made.text(name), await copy('Two'))
   const { data, time } = made.files.get(name)!
-  assert.deepEqual(settings.get(key + '/written'), { size: data.size, lastModified: time })
+  const bytes = Buffer.from(await data.arrayBuffer())
+  const digest = createHash('sha256').update(bytes.subarray(0, 12 + bytes.readUInt32BE(8))).digest('hex')
+  assert.deepEqual(settings.get(key + '/written'), { size: data.size, lastModified: time, digest })
 })
 
 for (const [what, change] of [
-  ['size', (made, name) => made.put(name, 'Changed elsewhere', made.files.get(name)!.time)],
-  ['time', (made, name) => made.put(name, made.files.get(name)!.data)],
-] as [string, (made: MadeUpFolder, name: string) => void][])
-  test(`keeps a file with another ${what} and goes on in a new one`, async () => {
+  ['another size', async (made, name) => made.put(name, 'Changed elsewhere', made.files.get(name)!.time)],
+  ['the same size and another scene', async (made, name, copy) => made.put(name, await copy('Eno'))],
+] as [string, (made: MadeUpFolder, name: string, copy: (name: string) => Promise<string>) => Promise<void>][])
+  test(`keeps a file with ${what} and goes on in a new one`, async () => {
     const { made, save, copy, key } = await start('foreign ' + what)
     await save()
     const [name] = made.names
-    change(made, name)
+    await change(made, name, copy)
     const before = await made.text(name)
-    assert.equal(await save('Two'), true)
+    assert.equal(await save('Two'), 'changed')
     assert.equal(await made.text(name), before)
     assert.equal(made.names.length, 2)
     assert.equal(settings.get(key), made.names[1])
     assert.equal(await made.text(made.names[1]), await copy('Two'))
-    assert.equal(await save('Three'), false)
+    assert.equal(await save('Three'), undefined)
     assert.equal(made.names.length, 2)
     assert.equal(await made.text(made.names[1]), await copy('Three'))
   })
+
+test('goes on in the same file when only its time changes, ten times in a row', async () => {
+  const { made, save, copy } = await start('time')
+  await save('Save 0')
+  const [name] = made.names
+  for (let i = 1; i <= 10; i++) {
+    made.put(name, made.files.get(name)!.data)
+    // The time can also change while MattCut writes.
+    made.during = () => made.put(name, made.files.get(name)!.data)
+    assert.equal(await save('Save ' + i), undefined)
+    assert.deepEqual(made.names, [name])
+    assert.equal(await made.text(name), await copy('Save ' + i))
+  }
+})
 
 test('goes on in a file with another time that already has these contents', async () => {
   const { made, save, copy } = await start('contents')
   await save()
   const [name] = made.names
   made.put(name, await copy('Two'))
-  assert.equal(await save('Two'), false)
-  assert.equal(await save('Three'), false)
+  assert.equal(await save('Two'), undefined)
+  assert.equal(await save('Three'), undefined)
   assert.deepEqual(made.names, [name])
 })
 
 test('finds a difference behind the first piece', async () => {
-  const { made, save } = await start('pieces')
+  const { made, save, key } = await start('pieces')
   // A name longer than a piece, so that only the bytes behind the first piece differ.
   const long = 'x'.repeat(5 * 1024 * 1024)
   await save(long + 'a')
   const [name] = made.names
-  made.put(name, made.files.get(name)!.data)
-  assert.equal(await save(long + 'b'), true)
+  settings.delete(key + '/written')
+  assert.equal(await save(long + 'a'), undefined)
+  settings.delete(key + '/written')
+  assert.equal(await save(long + 'b'), 'unknown')
+  assert.equal(name, made.names[0])
   assert.equal(made.names.length, 2)
 })
 
@@ -173,7 +193,7 @@ test('writes a file again that is gone', async () => {
   await save()
   const [name] = made.names
   made.files.clear()
-  assert.equal(await save('Two'), false)
+  assert.equal(await save('Two'), undefined)
   assert.deepEqual(made.names, [name])
   assert.equal(await made.text(name), await copy('Two'))
 })
@@ -183,7 +203,7 @@ test('keeps a file without a note', async () => {
   await save()
   const [name] = made.names
   settings.delete(key + '/written')
-  assert.equal(await save('Two'), true)
+  assert.equal(await save('Two'), 'unknown')
   assert.equal(await made.text(name), await copy())
   assert.equal(made.names.length, 2)
 })
@@ -196,7 +216,7 @@ test('keeps a file that is changed while MattCut writes', async () => {
     made.during = () => {}
     made.put(name, 'Changed elsewhere')
   }
-  assert.equal(await save('Two'), true)
+  assert.equal(await save('Two'), 'changed')
   assert.equal(await made.text(name), 'Changed elsewhere')
   assert.equal(await made.text(made.names[1]), await copy('Two'))
 })
@@ -207,7 +227,7 @@ test('keeps a file that somebody else makes at the same moment', async () => {
     made.made = () => {}
     made.put(name, 'Made elsewhere')
   }
-  assert.equal(await save(), true)
+  assert.equal(await save(), 'unknown')
   assert.equal(await made.text(made.names[0]), 'Made elsewhere')
   assert.equal(await made.text(made.names[1]), await copy())
 })
@@ -217,7 +237,7 @@ test('a failed write is repeated in the same file', async () => {
   made.failing = new DOMException('Full.', 'QuotaExceededError')
   await assert.rejects(save(), { name: 'QuotaExceededError' })
   made.failing = undefined
-  assert.equal(await save(), false)
+  assert.equal(await save(), undefined)
   assert.equal(made.names.length, 1)
   made.failing = Error('Full.')
   await assert.rejects(save('Two'))
@@ -226,7 +246,7 @@ test('a failed write is repeated in the same file', async () => {
   await assert.rejects(save('Two'), { name: 'NotFoundError' })
   made.gone = false
   made.failing = undefined
-  assert.equal(await save('Two'), false)
+  assert.equal(await save('Two'), undefined)
   assert.equal(made.names.length, 1)
 })
 
@@ -239,13 +259,13 @@ test('when MattCut is stopped before the note, nothing is lost and at most one m
   lose = ''
   assert.equal(await made.text(name), await copy('Two'))
   // The same contents again go on in the file.
-  assert.equal(await save('Two'), false)
+  assert.equal(await save('Two'), undefined)
   lose = '/written'
   await assert.rejects(save('Three'))
   lose = ''
-  assert.equal(await save('Four'), true)
+  assert.equal(await save('Four'), 'changed')
   assert.equal(await made.text(name), await copy('Three'))
-  assert.equal(await save('Five'), false)
+  assert.equal(await save('Five'), undefined)
   assert.equal(made.names.length, 2)
   assert.equal(await made.text(made.names[1]), await copy('Five'))
 })
@@ -255,6 +275,6 @@ test('a second window writes the same project to the same file', async () => {
   const second = (await import('../src/draft-folder' + '.ts?second')) as typeof import('../src/draft-folder')
   assert.notEqual(second.writeDraft, writeDraft)
   const results = await Promise.all([save('One'), save('Two', second.writeDraft), save('Three'), save('Four', second.writeDraft)])
-  assert.deepEqual(results, [false, false, false, false])
+  assert.deepEqual(results, [undefined, undefined, undefined, undefined])
   assert.equal(made.names.length, 1)
 })

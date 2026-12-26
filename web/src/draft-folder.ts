@@ -1,4 +1,4 @@
-import { packageProject } from './portable'
+import { headLimit, packageProject } from './portable'
 import type { Project } from './project'
 
 const writable = { mode: 'readwrite' } as const
@@ -111,31 +111,51 @@ async function sameContents(one: Blob, other: Blob, signal: AbortSignal) {
 }
 
 /** What MattCut notes about a file after writing it, to see later whether it was changed elsewhere. */
-type Written = { size: number; lastModified: number }
-const written = ({ size, lastModified }: File): Written => ({ size, lastModified })
+type Written = { size: number; lastModified: number; digest?: string }
+const written = ({ size, lastModified }: File, digest?: string): Written => ({ size, lastModified, digest })
 
-/** Writes a copy of the project. Gives true when the file was changed elsewhere, so that the copy went to a new one. */
-export async function writeDraft(folder: DraftFolder, project: Project, signal: AbortSignal): Promise<boolean> {
+/** The SHA-256 of the head of a package: its first 12 bytes and the scene with the list of the files. */
+async function headDigest(file: Blob) {
+  const start = await file.slice(0, 12).arrayBuffer()
+  const length = start.byteLength < 12 ? 0 : new DataView(start).getUint32(8)
+  if (length > headLimit) return ''
+  const digest = await crypto.subtle.digest('SHA-256', await file.slice(0, 12 + length).arrayBuffer())
+  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('')
+}
+
+/** On some drives and in cloud folders the time of a file changes by itself. The head then tells whose file it is. */
+async function isLastWrite(file: File, note?: Written) {
+  if (file.size !== note?.size) return false
+  return file.lastModified === note.lastModified || (await headDigest(file).catch(() => '')) === note.digest
+}
+
+/** Why a copy went to a new file: the old one was changed elsewhere, or MattCut has no note about it. */
+export type Moved = 'changed' | 'unknown'
+
+/** Writes a copy of the project. A file that is not MattCut's own stays as it is, and the copy goes to a new one. */
+export async function writeDraft(folder: DraftFolder, project: Project, signal: AbortSignal): Promise<Moved | undefined> {
   return navigator.locks.request(`mattcut-draft:${folder.id}:${project.id}`, { signal }, async () => {
     const packed = await packageProject(project)
     signal.throwIfAborted()
     if ((await readDraftFolder())?.id !== folder.id) throw Error('Folder settings have changed.')
     const key = `${folder.id}/${project.id}`
     const isForeign = async (file: File, note?: Written) =>
-      (file.size !== note?.size || file.lastModified !== note.lastModified) &&
-      !(await sameContents(file, packed, signal))
+      !(await isLastWrite(file, note)) && !(await sameContents(file, packed, signal))
     let name = (await setting<string>(key)) ?? (await newFileName(folder, project, key))
-    for (let moved = false; ; moved = true, name = await newFileName(folder, project, key)) {
+    for (let moved: Moved | undefined; ; name = await newFileName(folder, project, key)) {
       signal.throwIfAborted()
       let note = await setting<Written>(key + '/written')
       const found = await fileIn(folder, name)
-      if (found && (await isForeign(found, note))) continue
+      if (found && (await isForeign(found, note))) {
+        moved = note ? 'changed' : 'unknown'
+        continue
+      }
       signal.throwIfAborted()
       const handle = await folder.directory.getFileHandle(name, { create: true })
       const before = found ?? (await handle.getFile())
       // A write that fails leaves the new file empty. With its note the next one still takes it for MattCut's own.
-      if (!found && !before.size) await store(key + '/written', written(before))
-      if (found || !before.size) note = written(before)
+      if (!found && !before.size) await store(key + '/written', (note = written(before, await headDigest(before))))
+      if (found) note = written(found, note?.digest)
       const stream = await handle.createWritable()
       try {
         signal.throwIfAborted()
@@ -145,6 +165,7 @@ export async function writeDraft(folder: DraftFolder, project: Project, signal: 
         const now = await fileIn(folder, name)
         if (now && (await isForeign(now, note))) {
           await stream.abort()
+          moved = note ? 'changed' : 'unknown'
           continue
         }
         signal.throwIfAborted()
@@ -154,7 +175,7 @@ export async function writeDraft(folder: DraftFolder, project: Project, signal: 
         throw error
       }
       // When MattCut is stopped before this, the next write keeps the file and makes another one.
-      await store(key + '/written', written(await handle.getFile()))
+      await store(key + '/written', written(await handle.getFile(), await headDigest(packed)))
       return moved
     }
   })
