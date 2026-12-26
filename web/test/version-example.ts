@@ -60,16 +60,17 @@ export const both = (...changes: Change[]): Change => (p) => changes.reduce((now
 export const kept = (disk: MadeUpDisk) => disk.rows('mattcut-versions', 'files').map(({ content }) => (content as ReturnType<typeof madeUpFile>).content).sort()
 export const listed = async (page: Page, id: string) => (await page.keeper.list(id)).map((one) => one.id)
 
-/** No file is kept that nobody needs: a version points to it, and the project does not have it, or has two of its key. */
-export async function checkFiles(page: Page, disk: MadeUpDisk, label: string) {
+/** No file is kept that nobody needs: a version points to it, and the project does not have it, or has two of its key. With `strict` that is no reason. */
+export async function checkFiles(page: Page, disk: MadeUpDisk, label: string, strict = false) {
   const versions = disk.rows('mattcut-versions', 'versions')
   const notes = disk.rows('mattcut-versions', 'kept'), files = disk.rows('mattcut-versions', 'files')
   assert.deepEqual(files.map(({ key }) => key).sort(), notes.map(({ key }) => key).sort(), `${label}: a file without its note`)
+  for (const { key, projects, stamps } of notes) assert.deepEqual(Object.keys(stamps).sort(), projects.toSorted(), `${label}: the stamps of ${key}`)
   for (const { key, projects } of notes) for (const id of projects) {
     const { content } = files.find((one) => one.key === key)!
     assert.ok(versions.some((one) => one.project === id && JSON.stringify(one.record).includes(`"key":"${key}"`)), `${label}: nobody needs ${key}`)
     const record = disk.rows('mattcut-studio', 'projects').find((one) => one.id === id)!
     const alike = [...new Set(page.versions.filesOf(record as never).map((file) => (file as unknown as { content: string }).content))].filter((one) => one.split('@')[0] === (content as { content: string }).content.split('@')[0])
-    assert.ok(alike.length > 1 || alike[0] !== (content as { content: string }).content, `${label}: the project has ${key} itself`)
+    assert.ok(strict ? !alike.includes((content as { content: string }).content) : alike.length > 1 || alike[0] !== (content as { content: string }).content, `${label}: the project has ${key} itself`)
   }
 }

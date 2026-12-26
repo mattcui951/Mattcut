@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict'
-import { test } from 'node:test'
+import { test, type TestContext } from 'node:test'
 import { MadeUpDisk } from './made-up-indexeddb'
 import { alone, day, startPage, time, type Page } from './made-up-pages'
 import { adds, both, checkFiles, command, drops, edit, kept, listed, open, sets, whole, withFiles, type Change } from './version-example'
 
 /** The same numbers for the same seed. */
-function dice(seed: number) {
+export function dice(seed: number) {
   return (sides: number) => {
     seed = (seed + 0x6d2b79f5) | 0
     let t = Math.imul(seed ^ (seed >>> 15), 1 | seed)
@@ -13,13 +13,16 @@ function dice(seed: number) {
     return ((t ^ (t >>> 14)) >>> 0) % sides
   }
 }
-const orders = 2000, parts = 4
-/** Every fourth order, so that four files run beside each other. */
-export const testOrders = (part: number) => test(`random orders of commands, edits, undo, restores, restarts and time, part ${part} of ${parts}`, async (t) => {
-  // The key of a file goes over a megabyte. The start of each of its 16 pieces is enough for these files.
+/** The key of a file goes over a megabyte. The start of each of its 16 pieces is enough for these files. */
+export function fasterKeys(t: TestContext) {
   const { digest } = crypto.subtle
   t.mock.method(crypto.subtle, 'digest', (name: string, data: Uint8Array) =>
     digest.call(crypto.subtle, name, Buffer.concat(Array.from({ length: 16 }, (_, i) => data.subarray(i && 8 + i * 65_536, 100 + i * 65_536)))))
+}
+const orders = 2000, parts = 4
+/** Every fourth order, so that four files run beside each other. */
+export const testOrders = (part: number) => test(`random orders of commands, edits, undo, restores, restarts and time, part ${part} of ${parts}`, async (t) => {
+  fasterKeys(t)
   const disk = new MadeUpDisk(), pages = [await startPage(disk)]
   let restored = 0
   for (let seed = part - 1; seed < orders; seed += parts) restored += await order(seed, disk, pages)
