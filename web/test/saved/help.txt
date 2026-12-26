@@ -4,7 +4,7 @@ How to work
   1. Find a project with projects, or make one with project new.
   2. Name it with --project: its id, its exact name, or current for the one open in the window.
   3. Read the project with state. The ids of items, media and tracks come from there. Their first 8 characters are enough.
-  4. Bring in sources with import, and put them on the timeline with add.
+  4. Bring in sources with import, which also puts them on the timeline. With --media-only videos and pictures go only into Media, and add places them.
   5. Change it with the commands below. Each one is a step that undo takes back. Many steps go together with run.
   6. Read state again to see the result, and look at the edit with frame, which saves a picture of any moment.
   7. Save the finished video or sound with export.

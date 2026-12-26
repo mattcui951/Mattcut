@@ -40,7 +40,7 @@ const importFiles: Command = {
     'Videos and pictures go to Media and to the end of the main track. The first music file becomes the soundtrack, and captions go on the timeline.',
     'Own footage takes the place of the sample project as long as nobody has edited it.',
   ],
-  guide: { fill: 'Bring in sources with import, and put them on the timeline with add.' },
+  guide: { fill: 'Bring in sources with import, which also puts them on the timeline. With --media-only videos and pictures go only into Media, and add places them.' },
   examples: ['mattcut import intro.mp4 photo.jpg --project current', 'mattcut import song.mp3 lyrics.lrc --project current'],
   changes: true,
   parameters: [
