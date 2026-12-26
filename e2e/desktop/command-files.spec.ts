@@ -8,7 +8,7 @@ import { root } from '../paths'
 import { layers, pack, shot, small, tone } from '../project'
 import { expect, fixture, frameBytes, probe, type Draft } from '../studio'
 import type { DesktopStudio } from './app'
-import { alive, commandPage, hidden, lines, Terminal, test } from './terminal'
+import { alive, hidden, inHidden, lines, Terminal, test } from './terminal'
 
 test.setTimeout(180_000)
 
@@ -39,10 +39,6 @@ async function load(t: Terminal, folder: string, data: Buffer) {
 const long = () => layers({ resolution: 2160, fps: 60 })
 /** Forty seconds, so that an export goes on for much longer than another one waits for it. */
 const longer = () => layers({ resolution: 2160, fps: 60, segments: [shot('m1', 'clip', 0, 3), shot('m2', 'quad', 3, 6), shot('m3', 'brown', 6, 40)] })
-/** Runs a script in the hidden page, which stands beside the window. */
-const inHidden = <T>(s: DesktopStudio, script: string) => s.app.evaluate(({ BrowserWindow }, [url, code]) =>
-  BrowserWindow.getAllWindows().find((one) => one.webContents.getURL() === url)!.webContents.executeJavaScript(code), [commandPage, script]) as Promise<T>
-
 /** The mean difference of two pictures, which export-worker.spec.ts allows to be 6. */
 function difference(one: Buffer, other: Buffer) {
   expect(one.length).toBe(other.length)

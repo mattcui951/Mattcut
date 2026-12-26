@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { runIn, shells } from '../../desktop/test/shells.cjs'
 import { root } from '../paths'
 import { expect } from '../studio'
-import { electronPath, test as base } from './app'
+import { electronPath, test as base, type DesktopStudio } from './app'
 
 export type Result = { code: number; stdout: string; stderr: string }
 // Commands answer with many different results.
@@ -95,3 +95,33 @@ export const test = base.extend<{ terminal: Terminal }>({
     await expect(() => rmSync(terminal.profile, { recursive: true, force: true })).toPass({ timeout: 20_000 })
   },
 })
+
+/** Runs a script in the hidden page, which stands beside the window. */
+export const inHidden = <T>(s: DesktopStudio, script: string) => s.app.evaluate(({ BrowserWindow }, [url, code]) =>
+  BrowserWindow.getAllWindows().find((one) => one.webContents.getURL() === url)!.webContents.executeJavaScript(code), [commandPage, script]) as Promise<T>
+/** The whole record of a project, with the bytes of its files, as one text. */
+export const record = (s: DesktopStudio, id: string) => s.page.evaluate(async (id) => {
+  const db = await new Promise<IDBDatabase>((ok) => { const r = indexedDB.open('mattcut-studio', 1); r.onsuccess = () => ok(r.result) })
+  const value = await new Promise((ok) => { const r = db.transaction('projects').objectStore('projects').get(id); r.onsuccess = () => ok(r.result) })
+  db.close()
+  const digest = async (bytes: BufferSource) => [...new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))].join()
+  const plain = async (one: unknown): Promise<unknown> => {
+    if (one instanceof File) return [one.name, one.type, one.lastModified, one.size, await digest(await one.arrayBuffer())]
+    if (one instanceof ArrayBuffer || ArrayBuffer.isView(one)) return [one.constructor.name, one.byteLength, await digest(one as ArrayBuffer)]
+    if (Array.isArray(one)) return Promise.all(one.map(plain))
+    if (one && typeof one === 'object') return Promise.all(Object.entries(one).map(async ([key, part]) => [key, await plain(part)]))
+    return one === undefined ? 'undefined' : one
+  }
+  return JSON.stringify(await plain(value))
+}, id)
+export async function rename(s: DesktopStudio, name: string) {
+  await s.click('Projects')
+  await s.page.getByLabel('Project name').fill(name)
+  await s.expectDraft((draft) => draft.name, name)
+  await s.saved()
+  await s.page.keyboard.press('Escape')
+}
+export async function choose(s: DesktopStudio, name: string) {
+  await s.click('Projects')
+  await s.page.locator('.projects > .recent').first().getByRole('button', { name: new RegExp('^' + name) }).click()
+}

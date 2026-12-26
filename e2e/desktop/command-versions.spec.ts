@@ -1,0 +1,246 @@
+import { _electron, type TestInfo } from '@playwright/test'
+import { randomBytes } from 'node:crypto'
+import { mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { earlierApp, root } from '../paths'
+import { layers, openProject } from '../project'
+import { expect, fixture, type Draft } from '../studio'
+import { DesktopStudio, electronPath } from './app'
+import { alive, choose, inHidden, lines, record, rename, Terminal, test } from './terminal'
+
+test.setTimeout(180_000)
+
+const ok = <T extends { code: number }>(answer: T) => {
+  expect(answer).toMatchObject({ code: 0 })
+  return answer
+}
+const versions = async (t: Terminal, id: string): Promise<{ id: string; why: string }[]> => ok(await t.ask('project', 'versions', '--project', id)).result.versions
+const state = async (t: Terminal, id: string) => ok(await t.ask('state', '--project', id)).result
+const media = async (t: Terminal, id: string): Promise<Draft[]> => (await state(t, id)).media
+/** The record with the bytes of its files, without what every save changes. */
+const content = async (s: DesktopStudio, id: string) => {
+  const { updated: _, revision: __, ...rest } = JSON.parse(await record(s, id))
+  return rest
+}
+/** How many files are kept for versions. */
+const kept = (s: DesktopStudio) => s.page.evaluate(async () => {
+  const db = await new Promise<IDBDatabase>((ok) => { const r = indexedDB.open('mattcut-versions', 1); r.onsuccess = () => ok(r.result) })
+  const count = await new Promise<number>((ok) => { const r = db.transaction('files').objectStore('files').count(); r.onsuccess = () => ok(r.result) })
+  db.close()
+  return count
+})
+/** The size of a folder in MB. Files can go while it is read. */
+function size(folder: string): number {
+  let sum = 0
+  for (const entry of readdirSync(folder, { recursive: true, withFileTypes: true })) {
+    try {
+      if (entry.isFile()) sum += statSync(join(entry.parentPath, entry.name)).size
+    } catch {
+      continue
+    }
+  }
+  return sum / 1024 / 1024
+}
+/** `One` with three sources is saved, and the empty project `Two` is open. */
+async function withTwo(s: DesktopStudio, info: TestInfo) {
+  await s.open()
+  await openProject(s, info, layers())
+  await rename(s, 'One')
+  const { id } = await s.draft('One')
+  await s.click('Projects')
+  await s.click('New project')
+  await expect(s.shots).toHaveCount(0)
+  await rename(s, 'Two')
+  return { t: new Terminal(s.profile), id: id as string }
+}
+/** Changes `One` by command, so that it has a version with a source that it does not have any more. */
+async function drop(t: Terminal, id: string) {
+  const [{ id: first }] = (await media(t, id)).filter(({ name }) => name === 'quad.png')
+  ok(await t.ask('media', 'remove', '--media', first, '--project', id))
+  const [version, ...others] = await versions(t, id)
+  expect([version.why, others]).toEqual(['command', []])
+  return version.id
+}
+
+test('[CLI-51] a large file is stored once, whether the project or only a version needs it, and its space comes back', async ({ terminal: t }, info) => {
+  const file = info.outputPath('large.mp4'), box = Buffer.alloc(8), now = () => size(t.profile), empty = 100 * 1024 * 1024
+  // A box that every player skips makes the video 100 MB larger.
+  box.writeUInt32BE(8 + empty)
+  box.write('free', 4)
+  writeFileSync(file, Buffer.concat([readFileSync(fixture('clip.mp4')), box, randomBytes(empty)]))
+  try {
+    const { project: { id: first } } = ok(await t.ask('project', 'new', 'Large')), before = now()
+    ok(await t.ask('import', file, '--project', first))
+    // A duplicate has no versions.
+    const { project: { id } } = ok(await t.ask('project', 'duplicate', '--project', first))
+    ok(await t.ask('project', 'delete', '--project', first, '--for-good', '--yes'))
+    const once = expect.poll(() => Math.round(now() - before), { timeout: 60_000, message: 'MB of the profile with the file once' })
+    await once.toBeLessThan(130)
+    expect(await versions(t, id)).toEqual([])
+    ok(await t.ask('project', 'set', '--fps', '25', '--project', id))
+    const [version, ...others] = await versions(t, id), made = now() - before
+    expect(others).toEqual([])
+    expect([made > 100, made < 130], `${made} MB after a version was made`).toEqual([true, true])
+    const [{ id: large }] = await media(t, id)
+    ok(await t.ask('media', 'remove', '--media', large, '--project', id))
+    await expect.poll(() => Math.round(now() - before), { timeout: 60_000, message: 'MB after the source was removed' }).toBeLessThan(130)
+    expect(now() - before).toBeGreaterThan(100)
+    ok(await t.ask('project', 'restore', '--version', version.id, '--project', id))
+    expect(await media(t, id)).toMatchObject([{ name: 'large.mp4' }])
+    ok(await t.ask('undo', '--project', id))
+    ok(await t.ask('project', 'delete', '--project', id, '--for-good', '--yes'))
+    await expect.poll(() => Math.round(now() - before), { timeout: 60_000, message: 'MB after the last version is gone' }).toBeLessThan(30)
+  } finally {
+    rmSync(file)
+  }
+})
+
+test('[CLI-52] killed between keeping a file and saving the project, MattCut has the project and its version', async ({ launch }, info) => {
+  const s = await launch(), { t, id } = await withTwo(s, info), before = await record(s, id)
+  ok(await t.ask('state', '--project', id))
+  // The hidden page saves the project no more, and says when it is about to.
+  await inHidden(s, `(() => {
+    const { transaction } = IDBDatabase.prototype
+    IDBDatabase.prototype.transaction = function (names, mode, ...more) {
+      if (this.name !== 'mattcut-studio' || mode !== 'readwrite') return transaction.call(this, names, mode, ...more)
+      window.held = true
+      return { objectStore: () => ({ put() {} }) }
+    }
+  })()`)
+  const [{ id: quad }] = (await media(t, id)).filter(({ name }) => name === 'quad.png')
+  const running = t.run(['media', 'remove', '--media', quad, '--project', id])
+  await expect.poll(() => inHidden(s, '!!window.held')).toBe(true)
+  expect([await kept(s), await record(s, id)]).toEqual([1, before])
+  const { pid } = t.channel()
+  process.kill(pid)
+  await expect.poll(() => alive(pid)).toBe(false)
+  expect((await running).code).toBe(4)
+
+  const next = await launch(s.profile), [version, ...others] = await versions(t, id)
+  expect([await record(next, id), version.why, others]).toEqual([before, 'command', []])
+  // The project has the file itself, so the kept one goes.
+  await expect.poll(() => kept(next)).toBe(0)
+  ok(await t.ask('media', 'remove', '--media', quad, '--project', id))
+  expect((await media(t, id)).map(({ name }) => name)).not.toContain('quad.png')
+  ok(await t.ask('project', 'restore', '--version', version.id, '--project', id))
+  const { updated: _, revision: __, ...rest } = JSON.parse(before)
+  expect(await content(next, id)).toEqual(rest)
+})
+
+test('[CLI-53] Versions in the Projects dialog puts a version back, and Undo takes it away', async ({ app: s }, info) => {
+  const { t, id } = await withTwo(s, info), before = await content(s, id)
+  await drop(t, id)
+  const after = await content(s, id)
+  await s.click('Projects')
+  const list = s.page.locator('.projects > .recent').first(), shown = s.button('Versions of One')
+  await expect(list.getByTitle('Versions')).toHaveCount(1)
+  expect(await list.locator('.draft', { hasText: 'One' }).getByRole('button').evaluateAll((all) => all.slice(1).map((one) => one.getAttribute('title')))).toEqual(['Versions', 'Duplicate', 'Delete'])
+  await shown.press('Enter')
+  await expect(shown).toHaveAttribute('aria-expanded', 'true')
+  await expect(list).toContainText('Before changes by command')
+  const restore = s.button(/^Restore One of /), at = (await restore.getAttribute('aria-label'))!.slice('Restore One of '.length)
+  await s.page.keyboard.press('Tab')
+  await s.page.keyboard.press('Tab')
+  await s.page.keyboard.press('Tab')
+  await expect(restore).toBeFocused()
+  await s.page.keyboard.press('Enter')
+  await expect(s.dialog('Projects')).toHaveCount(0)
+  await expect(s.notice).toContainText(`Version of ${at} restored. Undo takes it back.`)
+  await expect(s.shots).toHaveCount(3)
+  await s.saved()
+  expect(await content(s, id)).toEqual(before)
+  expect((await versions(t, id)).map(({ why }) => why)).toEqual(['restore', 'command'])
+  await s.page.getByTitle('Undo (Ctrl+Z)').click()
+  await expect(s.shots).toHaveCount(2)
+  await s.saved()
+  expect(await content(s, id)).toEqual(after)
+
+  // The same in the project that is open now, with the list closed again first.
+  await s.click('Projects')
+  await shown.click()
+  await expect(list).toContainText('Before a restore')
+  await shown.click()
+  await expect(restore).toHaveCount(0)
+  await shown.click()
+  await restore.last().click()
+  await expect(s.shots).toHaveCount(3)
+  await s.saved()
+  expect(await content(s, id)).toEqual(before)
+})
+
+test('[CLI-54] project restore puts a version back without a window and in it, and undo takes it away', async ({ app: s }, info) => {
+  const { t, id } = await withTwo(s, info), before = await content(s, id), version = await drop(t, id), after = await content(s, id)
+  const text = await t.run(['project', 'versions', '--project', 'One'])
+  expect(lines(text.stdout)).toMatch(new RegExp(`^${version.slice(0, 8)}  \\d{4}-\\d\\d-\\d\\d \\d\\d:\\d\\d  before changes by command  10 s\n$`))
+  const { notes, project } = ok(await t.ask('project', 'restore', '--version', version.slice(0, 8), '--project', id))
+  expect([project, notes]).toEqual([{ id, name: 'One' }, [`The state before this is kept as version ${(await versions(t, id))[0].id}.`]])
+  expect(await content(s, id)).toEqual(before)
+  ok(await t.ask('undo', '--project', id))
+  expect(await content(s, id)).toEqual(after)
+  expect(t.channel().pid).toBe(s.app.process().pid)
+  await choose(s, 'One')
+  await expect(s.shots).toHaveCount(2)
+  ok(await t.ask('project', 'restore', '--version', version, '--project', 'current'))
+  await expect(s.shots).toHaveCount(3)
+  await s.saved()
+  expect(await content(s, id)).toEqual(before)
+  await s.page.getByTitle('Undo (Ctrl+Z)').click()
+  await expect(s.shots).toHaveCount(2)
+  await s.saved()
+  expect(await content(s, id)).toEqual(after)
+})
+
+/** The last MattCut without commands, with a profile that is there already. */
+async function launchEarlier(profile: string) {
+  const { ELECTRON_RUN_AS_NODE: _, ...env } = process.env as Record<string, string>
+  const app = await _electron.launch({ executablePath: electronPath, args: ['-r', join(root, 'e2e/electron-mocks.cjs'), join(earlierApp, 'desktop'), '--user-data-dir=' + profile, '--disable-background-networking', '--mute-audio'], env })
+  const s = new DesktopStudio(app, await app.firstWindow(), profile)
+  s.page.setDefaultTimeout(8000)
+  expect(await app.evaluate(({ app: a }) => a.getPath('userData')), 'uses the temporary folder').toBe(profile)
+  await s.idle()
+  return s
+}
+test('[CLI-55] a project goes from a MattCut without versions to this one, back and here again, and keeps its version', async ({ launch }, info) => {
+  const profile = realpathSync(mkdtempSync(join(tmpdir(), 'mattcut-e2e-'))), open: DesktopStudio[] = []
+  try {
+    const first = await launchEarlier(profile)
+    open.push(first)
+    await first.open()
+    await openProject(first, info, layers())
+    await rename(first, 'One')
+    const { id } = await first.draft('One'), before = await content(first, id)
+    await first.app.close()
+
+    const here = await launch(profile), t = new Terminal(profile)
+    open.push(here)
+    await expect(here.shots).toHaveCount(3)
+    expect(await content(here, id)).toEqual(before)
+    const version = await drop(t, id)
+    await expect(here.shots).toHaveCount(2)
+    await here.saved()
+    const after = await content(here, id)
+    await here.app.close()
+
+    const again = await launchEarlier(profile)
+    open.push(again)
+    await expect(again.shots).toHaveCount(2)
+    expect(await content(again, id)).toEqual(after)
+    await again.page.getByLabel('Canvas aspect ratio').selectOption('1:1')
+    await again.expectDraft((draft) => draft.ratio, '1:1')
+    await again.saved()
+    await again.app.close()
+
+    const back = await launch(profile)
+    open.push(back)
+    await expect(back.page.getByLabel('Canvas aspect ratio')).toHaveValue('1:1')
+    expect((await versions(t, id)).map((one) => one.id)).toEqual([version])
+    ok(await t.ask('project', 'restore', '--version', version, '--project', id))
+    await expect(back.shots).toHaveCount(3)
+    await back.saved()
+    expect(await content(back, id)).toEqual(before)
+  } finally {
+    for (const s of open) await s.app.close().catch(() => {})
+    rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })
+  }
+})
