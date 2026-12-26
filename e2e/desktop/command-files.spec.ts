@@ -141,8 +141,9 @@ test('[CLI-37] a frame is the picture of the exported video at that time', async
   for (const [at, name] of [['0', 'first 帧.png'], ['1.5', 'b.PNG'], ['0:02.9', 'c.jpg'], ['5.234', 'd.png'], ['9.999', 'last.jpg']]) {
     const frame = ok(await ask(t, folder, 'frame', '--project', id, '--at', at, '--out', name)), file = join(folder, name)
     expect(frame.result).toMatchObject({ path: file, width: 1280, height: 720 })
-    const time = Math.min(Math.floor((Number(at.replace('0:0', '')) + 0.0005) * 30), 299)
-    expect(difference(frameBytes(file, 0), frameBytes(result.path, (time + 0.25) / 30)), at).toBeLessThanOrEqual(6)
+    const index = Math.min(Math.floor((Number(at.replace('0:0', '')) + 0.0005) * 30), 299)
+    // ffmpeg gives the first frame that is not before the time.
+    expect(difference(frameBytes(file), frameBytes(result.path, Math.max(0, index - 0.25) / 30)), at).toBeLessThanOrEqual(6)
   }
   ok(await ask(t, folder, 'frame', '--project', id, '--at', '1', '--out', 'small.png', '--resolution', '480'))
   expect(probe(join(folder, 'small.png'))).toMatchObject({ height: 480 })
@@ -201,7 +202,7 @@ test('[CLI-40] a project is saved as a file and loaded as a new one, also over a
   const [before, after] = [await state(t, id), await state(t, loaded.id)]
   expect({ ...after, id: '', revision: 0 }).toEqual({ ...before, id: '', revision: 0 })
   for (const [one, name] of [[id, 'a.png'], [loaded.id, 'b.png']]) ok(await ask(t, folder, 'frame', '--project', one, '--at', '1', '--out', name))
-  expect(difference(frameBytes(join(folder, 'a.png'), 0), frameBytes(join(folder, 'b.png'), 0))).toBeLessThan(0.01)
+  expect(difference(frameBytes(join(folder, 'a.png')), frameBytes(join(folder, 'b.png')))).toBeLessThan(0.01)
   writeFileSync(join(folder, 'bad.mattcut'), 'nothing')
   const count = (await t.ask('projects')).result.projects.length, bad = await ask(t, folder, 'project', 'load', 'bad.mattcut')
   expect([bad.code, (await t.ask('projects')).result.projects.length]).toEqual([5, count])
