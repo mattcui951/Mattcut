@@ -87,7 +87,7 @@ test('versions of the project in the window are listed here, and put back there'
   assert.deepEqual(await say(`project restore --version ${id} --project project-1`, more), { inWindow: 'project-1' })
   assert.deepEqual(await say(`project restore --version ${id} --project current`, more), { inWindow: null })
   const { host } = await window.load<Commands['host']>('commands/host'), { carryOut } = await window.load<Commands['window']>('commands/window')
-  host.attach({ session: there.session, busy: () => false, open: async () => {} })
+  host.attach({ session: there.session, busy: () => false, open: async () => {}, settle: () => {}, mayClose: async () => true })
   await edit(there.session, adds('two'))
   const answer = await carryOut({ words: ['project', 'restore', '--version', id, '--project', 'current'], project: null, last: true }) as Answer
   assert.deepEqual([answer.code, there.session.project.clips.length, there.session.project.stillSeconds, there.session.origin], [0, 3, undefined, 'command'])

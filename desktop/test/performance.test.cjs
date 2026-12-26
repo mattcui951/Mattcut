@@ -8,11 +8,12 @@ const { applyPerformance, performanceMenu, readPerformance } = require('../perfo
 const both = { graphicsCard: true, videoDecoding: true }
 /** Runs with a folder of its own and a menu whose question gets the given answers. */
 function withMenu(t, ...answers) {
+  const page = { saved: true }
   const folder = mkdtempSync(join(tmpdir(), 'mattcut-performance-')), asked = [], errors = []
   t.after(() => rmSync(folder, { recursive: true, force: true }))
   let restarts = 0
   const { submenu } = performanceMenu({
-    folder, getWindow: () => undefined,
+    folder, getWindow: () => undefined, isSaved: async () => page.saved,
     showMessageBox: async (_, options) => {
       asked.push(options)
       return { response: answers.shift() }
@@ -27,7 +28,7 @@ function withMenu(t, ...answers) {
     item.checked = !item.checked
     return item.click(item)
   }
-  return { folder, submenu, asked, errors, click, restarts: () => restarts }
+  return { page, folder, submenu, asked, errors, click, restarts: () => restarts }
 }
 
 test('a missing or damaged file turns both on', (t) => {
@@ -53,7 +54,7 @@ test('what is off reaches Electron before it is ready', () => {
 })
 
 test('Restart now saves and restarts, Later only saves, Cancel puts the check back', async (t) => {
-  const { folder, submenu: [card, decoding], asked, click, restarts } = withMenu(t, 2, 1, 0)
+  const { page, folder, submenu: [card, decoding], asked, click, restarts } = withMenu(t, 2, 1, 0, 2)
   assert.deepEqual([card.checked, decoding.checked, decoding.enabled], [true, true, true])
   await click(card)
   assert.deepEqual([card.checked, decoding.enabled, restarts()], [true, true, 0])
@@ -67,6 +68,9 @@ test('Restart now saves and restarts, Later only saves, Cancel puts the check ba
   for (const { message, detail, buttons } of asked) assert.deepEqual([message, detail, buttons], [
     'MattCut has to restart for this.', 'A running export or recording stops. Your project is saved.', ['Restart now', 'Later', 'Cancel'],
   ])
+  page.saved = false
+  await click(card)
+  assert.equal(asked.at(-1).detail, 'A running export or recording stops.')
 })
 
 test('a choice that cannot be saved is reported and taken back', async (t) => {

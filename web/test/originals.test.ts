@@ -262,7 +262,7 @@ test('an edit and the window that comes to the front try again at once, and the 
 test('a full disk is tried again only by an edit and the window, not by the clock', async (t) => {
   const { state, session, after } = await failing(t, new DOMException('Full.', 'QuotaExceededError'))
   const text = 'There is not enough free space, so your last changes are not saved. Free some space, or save the project as a file on another drive.'
-  assert.deepEqual([session.trouble, await after(600_000)], [{ text, reason: text, asFile: true }, 1])
+  assert.deepEqual([session.trouble, await after(600_000)], [{ text, reason: 'There is not enough free space. Free some space, or save the project as a file on another drive.', asFile: true }, 1])
   await assert.rejects(session.saved(), { message: text })
   session.retry()
   await settled()
@@ -286,6 +286,7 @@ test('the texts name each file once', () => {
   assert.equal(noProjectFile(notFound([a])), 'The project file was not made, because “a.mp4” cannot be found. Put the file back, or remove it from the project.')
   assert.equal(noProjectFile(notFound([a, b])), 'The project file was not made, because “a.mp4” and “b.mp4” cannot be found. Put the files back, or remove them from the project.')
   assert.equal(losesChanges('Trip'), 'Your last changes in “Trip” are not saved. If you open another project now, they are lost.')
+  assert.equal(losesChanges('Trip', 'log out'), 'Your last changes in “Trip” are not saved. If you log out now, they are lost.')
 })
 
 test('a project file has the stored copies, or is not made', async () => {

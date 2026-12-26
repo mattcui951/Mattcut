@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react'
-import { isDesktop, privateSite, releasePage, signOut, subscribeUpdates, updateReady } from './updates'
+import { flushSync } from 'react-dom'
+import { beforeReload, isDesktop, privateSite, releasePage, signOut, subscribeUpdates, updateReady } from './updates'
 import {
   ArrowUpRight,
   Check,
@@ -36,7 +37,7 @@ import { ExportPanel } from './ExportPanel'
 import { LinkedMedia } from './LinkedMedia'
 import { Capture } from './Capture'
 import { useDraftFolder } from './DraftFolder'
-import { LeaveDialog } from './LeaveDialog'
+import { LeaveDialog, type Leaving } from './LeaveDialog'
 import { noProjectFile, notDuplicated, notSaved } from './not-saved'
 import { forProjectFile } from './originals'
 import { followMain, patchShot, stepLayer } from './editing'
@@ -131,8 +132,12 @@ export default function App() {
   const ready = useSyncExternalStore(session.subscribe, () => session.ready)
   const saved = useSyncExternalStore(session.subscribe, () => session.status)
   const trouble = useSyncExternalStore(session.subscribe, () => session.trouble)
-  /** Ends the question about changes that could not be saved. */
-  const [answer, setAnswer] = useState<(lose?: boolean) => void>()
+  /** The open questions about changes that are not saved. The one before the window closes can come on top of another. */
+  const [questions, setQuestions] = useState<{ way: Leaving; done: (lose?: boolean) => void }[]>([])
+  const closing = useRef<Promise<boolean>>(undefined)
+  /** The page goes now, and the person wants that without the last changes. */
+  const givenUp = useRef(false)
+  const [loggingOut, setLoggingOut] = useState(false)
   // Selected items in the order they were selected. The last one is the primary item, which the panels edit.
   const [ids, setIds] = useState<string[]>([]),
     [tool, setTool] = useState('Clip'),
@@ -301,14 +306,35 @@ export default function App() {
       showPanel(allItems(next).find((item) => item.id === chosen.at(-1)))
     }).catch(error)
   }
-  /** Saves the open project before another one opens. When that fails the person decides. Says whether the changes are given up. */
-  async function mayLeave(): Promise<boolean> {
+  const ask = (way: Leaving) => new Promise<boolean | undefined>((done) => setQuestions((all) => [...all, { way, done }]))
+    .finally(() => setQuestions((all) => all.filter((one) => one.way !== way)))
+  /** Saves the open project before another one opens or a person logs out. When that fails the person decides. Says whether the changes are given up. */
+  async function mayLeave(way: 'open' | 'logout' = 'open'): Promise<boolean> {
     if (!session.ready || (await session.saved().then(() => true, () => false))) return false
-    const lose = await new Promise<boolean | undefined>((done) => setAnswer(() => done))
-    setAnswer(undefined)
+    const lose = await ask(way)
     // The project stays, and there is nothing to say.
     if (lose === undefined) throw Error('')
     return lose
+  }
+  /** Makes at once an edit of what is one already for the person: a number still being typed, and the angle switches of a playback. */
+  const settle = useRef(() => {})
+  settle.current = () => {
+    if (document.activeElement instanceof HTMLInputElement) document.activeElement.blur()
+    if (playing && switches.length) flushSync(stop)
+  }
+  /** Saves the open project before the window closes, and says whether it may. A question that came for a moment would only flicker. */
+  const mayClose = () => (closing.current ??= Promise.race([session.saved().then(() => true, () => false), new Promise<void>((late) => setTimeout(late, 300))])
+    .then(async (saved) => saved || (await ask('close')) !== undefined)
+    .finally(() => { closing.current = undefined }))
+  async function logOut() {
+    setLoggingOut(true)
+    try {
+      const lose = await mayLeave('logout')
+      await signOut(() => { givenUp.current = lose })
+    } catch (e) {
+      error(e)
+    }
+    setLoggingOut(false)
   }
   /** Saves the open project, or throws what the notice says. */
   const saveNow = () => session.saved().catch((e) => { throw session.trouble ? Error(session.trouble.text) : e })
@@ -375,7 +401,8 @@ export default function App() {
     // The desktop app was started for this project.
     const asked = desk && new URLSearchParams(location.search).get('project')
     if (asked) window.history.replaceState(null, '', location.pathname)
-    if (desk) host.attach({ session, busy: () => desk.busy || pressed.current || !!working.current, open: (id) => openAsked.current(id) })
+    if (desk) host.attach({ session, busy: () => desk.busy || pressed.current || !!working.current, open: (id) => openAsked.current(id), settle: () => settle.current(), mayClose })
+    beforeReload(() => (settle.current(), session.saved()).catch(() => session.until((state) => state === 'saved')))
     void run('Opening your studio…', async () => {
       try {
         const last = asked ?? (await latestDraft().catch(() => undefined))?.id
@@ -395,6 +422,16 @@ export default function App() {
       if (message) say((shown) => (shown ? shown + ' ' + message : message))
     })
     void removeExpired(removeAll).catch(() => {}).then(startVersions).catch(() => {})
+  }, [])
+  useEffect(() => {
+    // In the desktop app this would keep the window open without a word.
+    if (isDesktop) return
+    const keep = (e: BeforeUnloadEvent) => {
+      settle.current()
+      if (session.saveState !== 'saved' && !givenUp.current) e.preventDefault()
+    }
+    addEventListener('beforeunload', keep)
+    return () => removeEventListener('beforeunload', keep)
   }, [])
   const read = (id: string, lose?: boolean) => (desk ? desk.read(id, restore, lose) : restore(id))
   async function openDraft(id: string, panel?: typeof modal, may = mayLeave) {
@@ -1623,8 +1660,8 @@ export default function App() {
                         <div className="version-ready">
                           <button
                             className="soft"
-                            disabled={!!busy || saved === 'Saving…'}
-                            onClick={() => void signOut().catch(error)}
+                            disabled={!!busy || loggingOut}
+                            onClick={() => void logOut()}
                           >
                             Log out
                           </button>
@@ -1712,7 +1749,7 @@ export default function App() {
           </section>
         </div>
       )}
-      {answer && <LeaveDialog name={p.name || 'Untitled edit'} reason={trouble?.reason} save={saveNow} saveFile={saveFile} done={answer} />}
+      {questions.map(({ way, done }) => <LeaveDialog key={way} way={way} name={p.name || 'Untitled edit'} session={session} saveFile={saveFile} done={done} />)}
       {(busy || drag) && (
         <div className="shade wait">
           {busy ? (

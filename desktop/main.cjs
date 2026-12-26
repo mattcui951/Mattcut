@@ -2,6 +2,7 @@ const {
   app, BrowserWindow, desktopCapturer, dialog, Menu, protocol, session, shell,
 } = require('electron')
 const path = require('node:path')
+const { setTimeout: delay } = require('node:timers/promises')
 const { isClient, runClient } = require('./client.cjs')
 
 // The command line opens no page and needs nothing of the app below.
@@ -31,6 +32,15 @@ let updateTimer
 // Started by the command line. A normal start opens the window.
 let hidden = process.argv.includes('--hidden')
 let started = false
+// What the page said last about its saves: 'saved', 'saving' or 'failed'.
+let saveState
+// The page has nothing left to save, or the person gave it up, so the window may close.
+let mayClose = false
+let quitting = false
+let restarting = false
+let asking = false
+let waiting = false
+const answerTime = 5000
 const mac = process.platform === 'darwin'
 const supportsLoopback = process.platform === 'win32' || (mac && parseInt(process.getSystemVersion(), 10) >= 13)
 const developerMode = !app.isPackaged
@@ -149,13 +159,82 @@ function createWindow(project) {
     protectNavigation(window.webContents, (target) => target === url)
   })
   protectNavigation(contents, isAppPage)
+  mayClose = false
+  mainWindow.on('close', (event) => {
+    if (mayClose) return
+    event.preventDefault()
+    void leave()
+  })
+  // Windows signs out or shuts down. Only a save that waits or runs holds that back.
+  mainWindow.on('query-session-end', (event) => {
+    if (saveState !== 'saving') return
+    event.preventDefault()
+    quitting = true
+    void leave()
+  })
+  contents.on('did-finish-load', () => void followSaves(contents))
   mainWindow.on('closed', () => {
-    mainWindow = undefined
+    mainWindow = saveState = undefined
     if (!mac) channel?.windowClosed()
   })
   const loaded = mainWindow.loadURL(appURL + (project ? '?project=' + encodeURIComponent(project) : ''))
   runInWindow = scriptsIn(mainWindow, loaded)
   return loaded
+}
+
+async function followSaves(contents) {
+  try {
+    for (let known = null; ;) saveState = known = await contents.executeJavaScript(`mattcutClosing.next(${JSON.stringify(known)})`)
+  } catch {
+    // The page is gone.
+  }
+}
+
+/** What the page says about its saves, or nothing when it is silent. */
+const askPage = (run) => Promise.race([run('mattcutClosing.state()'), delay(answerTime, undefined, { ref: false })])
+
+/** Closes the window, or quits when that was asked, once the page has saved everything. The page asks the person when that takes long or fails. */
+async function leave() {
+  if (asking) return
+  asking = true
+  const window = mainWindow, run = runInWindow
+  let gone = false, may
+  try {
+    while (!(may = await askPage(run))) {
+      const { response } = await dialog.showMessageBox(window, {
+        type: 'warning',
+        message: 'MattCut is not answering.',
+        detail: 'If you close it now, your last changes may be lost.',
+        buttons: ['Wait', 'Close anyway'],
+        defaultId: 0,
+        cancelId: 0,
+        noLink: true,
+      })
+      if (response !== 1) continue
+      gone = true
+      break
+    }
+  } catch {
+    gone = true
+  }
+  asking = false
+  if (!gone && may !== 'saved') {
+    // The page has its question already. That it answers now was all there was to learn.
+    if (waiting) return
+    waiting = true
+    may = await run('mattcutClosing.mayClose()').catch(() => { gone = true })
+    waiting = false
+    if (!gone && !may) {
+      quitting = restarting = false
+      return
+    }
+  }
+  if (window.isDestroyed()) return
+  mayClose = true
+  // A page that does not answer cannot close its window.
+  if (gone) window.destroy()
+  if (quitting) app.quit()
+  else if (!gone) window.close()
 }
 
 /** Runs scripts in the page of a window once it has loaded. A script in a page that is gone never ends by itself. */
@@ -275,10 +354,11 @@ function configureUpdates() {
     performanceMenu({
       folder: app.getPath('userData'),
       getWindow: () => mainWindow,
+      isSaved: async () => !!mainWindow && await askPage(runInWindow).catch(() => {}) === 'saved',
       showMessageBox: dialog.showMessageBox,
       showErrorBox: dialog.showErrorBox,
       restart: () => {
-        app.relaunch({ args: process.argv.slice(1).filter((word) => word !== '--hidden') })
+        restarting = true
         app.quit()
       },
     }),
@@ -334,8 +414,18 @@ if (app.requestSingleInstanceLock({ hidden })) {
   app.on('window-all-closed', () => {
     if (!mac) app.quit()
   })
-  app.on('before-quit', () => clearInterval(updateTimer))
-  app.on('will-quit', () => channel?.close())
+  app.on('before-quit', (event) => {
+    if (mainWindow && !mayClose) {
+      event.preventDefault()
+      quitting = true
+      return void leave()
+    }
+    clearInterval(updateTimer)
+  })
+  app.on('will-quit', () => {
+    channel?.close()
+    if (restarting) app.relaunch({ args: process.argv.slice(1).filter((word) => word !== '--hidden') })
+  })
   void app.whenReady().then(start).catch(reportStartupError)
 } else {
   app.quit()

@@ -21,7 +21,7 @@ test('before the editor is there, or has a project, the window has none', async 
   const asked = carryOut({ ask: true })
   t.mock.timers.tick(5000)
   assert.deepEqual(await asked, {})
-  host.attach({ session, busy: () => state.busy, open: (id) => open(id) })
+  host.attach({ session, busy: () => state.busy, open: (id) => open(id), settle: () => {}, mayClose: async () => true })
   assert.deepEqual(await carryOut({ ask: true }), {})
 })
 

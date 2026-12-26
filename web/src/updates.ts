@@ -47,7 +47,8 @@ async function endSession() {
   if (old === undefined) await storeNumber(number).catch(() => {})
 }
 
-export async function signOut() {
+/** `leaving` is called right before the page goes. */
+export async function signOut(leaving = () => {}) {
   // Without locks there is no offline worker either. Both need a secure page.
   await (navigator.locks ? navigator.locks.request(sessions, endSession) : endSession())
   try {
@@ -55,8 +56,13 @@ export async function signOut() {
   } catch {
     // A browser can deny local storage even when session cookies are enabled.
   }
+  leaving()
   location.replace(location.href)
 }
+
+/** What this tab has to finish before it reloads because another one has logged out. */
+let finish = async (): Promise<unknown> => undefined
+export const beforeReload = (work: typeof finish) => { finish = work }
 
 let registration: ServiceWorkerRegistration | undefined
 let pending: Promise<void> | undefined
@@ -106,7 +112,7 @@ export function checkForUpdates() {
 export function monitorUpdates() {
   if (privateSite) {
     window.addEventListener('storage', (event) => {
-      if (event.key === 'mattcut-logout') location.reload()
+      if (event.key === 'mattcut-logout') void finish().then(() => location.reload())
     })
     window.addEventListener('pageshow', (event) => {
       if (event.persisted) location.reload()

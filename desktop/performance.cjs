@@ -27,8 +27,8 @@ function applyPerformance(app, { graphicsCard, videoDecoding }) {
   if (!graphicsCard || !videoDecoding) app.commandLine.appendSwitch('disable-accelerated-video-decode')
 }
 
-/** The Performance menu. Each change asks when to restart. */
-function performanceMenu({ folder, getWindow, showMessageBox, showErrorBox, restart }) {
+/** The Performance menu. `isSaved` says whether the open project is saved as it is. Each change asks when to restart. */
+function performanceMenu({ folder, getWindow, isSaved, showMessageBox, showErrorBox, restart }) {
   let choice = readPerformance(folder)
   const entry = (key, label) => ({
     id: key,
@@ -38,11 +38,12 @@ function performanceMenu({ folder, getWindow, showMessageBox, showErrorBox, rest
     enabled: key !== 'videoDecoding' || choice.graphicsCard,
     async click(item) {
       const next = { ...choice, [key]: !choice[key] }
+      const saved = await isSaved()
       const { response } = await showMessageBox(getWindow(), {
         type: 'question',
         title: 'Performance',
         message: 'MattCut has to restart for this.',
-        detail: 'A running export or recording stops. Your project is saved.',
+        detail: 'A running export or recording stops.' + (saved ? ' Your project is saved.' : ''),
         buttons: ['Restart now', 'Later', 'Cancel'],
         defaultId: 0,
         cancelId: 2,

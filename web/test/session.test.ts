@@ -186,13 +186,51 @@ test('a resting playhead is saved after 350 ms without a new revision, and only 
   assert.deepEqual([currentSequence(saved.at(-1)!.project).playhead, saved.at(-1)!.revision], [2, session.revision])
 })
 
+test('the state of the saves counts one that waits, goes on or failed, but not a resting playhead', async (t) => {
+  let end: { done: () => void; fail: (error: Error) => void } | undefined
+  const { session } = opened(createSequence(example(), 'Second', 0), () => new Promise<void>((done, fail) => { end = { done, fail } }))
+  const states: string[] = []
+  session.subscribe(() => { if (states.at(-1) !== session.saveState) states.push(session.saveState) })
+  await settled()
+  end!.done()
+  await settled()
+  assert.equal(session.saveState, 'saved')
+  change(session, 'one')
+  assert.equal(session.saveState, 'saving', 'at once, before the save begins')
+  await settled()
+  const first = end!, saved = session.until((state) => state === 'saved')
+  change(session, 'two')
+  await settled()
+  first.done()
+  await settled()
+  assert.equal(session.saveState, 'saving', 'the second change waits')
+  end!.fail(Error('broken'))
+  await settled()
+  assert.equal(session.saveState, 'failed')
+  session.retry()
+  assert.equal(session.saveState, 'saving')
+  await settled()
+  end!.done()
+  assert.equal(await saved, 'saved')
+
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  session.savePlayhead()
+  assert.equal(session.saveState, 'saved')
+  t.mock.timers.tick(350)
+  assert.deepEqual([session.saveState, states.at(-1)], ['saving', 'saving'])
+  await settled()
+  end!.done()
+  await settled()
+  assert.equal(session.saveState, 'saved')
+})
+
 test('a save that fails shows it, and says more when the original of an old draft has no room', async () => {
   let failure: Error | undefined = new DOMException('full', 'QuotaExceededError')
   const { session } = opened({ ...example(), upgradedFrom: 'old' }, () => (failure ? Promise.reject(failure) : Promise.resolve()))
   await settled()
   assert.equal(session.status, 'Not saved')
   const original = 'There is not enough free space to keep the original of this project. Your changes are not saved. Free some space, or save the project as a file.'
-  assert.deepEqual(session.trouble, { text: original, reason: original, asFile: true })
+  assert.deepEqual(session.trouble, { text: original, reason: original.replace(' Your changes are not saved.', ''), asFile: true })
   failure = undefined
   change(session, 'saved')
   await settled()
@@ -201,7 +239,7 @@ test('a save that fails shows it, and says more when the original of an old draf
   change(session, 'again')
   await settled()
   const space = 'There is not enough free space, so your last changes are not saved. Free some space, or save the project as a file on another drive.'
-  assert.deepEqual([session.status, session.trouble], ['Not saved', { text: space, reason: space, asFile: true }])
+  assert.deepEqual([session.status, session.trouble], ['Not saved', { text: space, reason: space.replace(', so your last changes are not saved', ''), asFile: true }])
 })
 
 test('an earlier save that ends late does not change the status', async () => {

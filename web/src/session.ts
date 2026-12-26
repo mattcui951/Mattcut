@@ -62,6 +62,7 @@ export function checkRevision(expected: number | undefined, revision: number) {
     throw new CommandError(4, `The project is at revision ${revision}, not ${expected}, so nothing was changed.`, 'Read state again.')
 }
 
+export type SaveState = 'saved' | 'saving' | 'failed'
 /** The open project with its history and its saving. */
 export class Session {
   project = blank()
@@ -88,6 +89,8 @@ export class Session {
   /** Something changed since the last save began. */
   private unsaved = false
   private last: Promise<unknown> = Promise.resolve()
+  /** A save goes on. */
+  private running = false
   private failed = false
   private stored = new Set<string>()
   /** How often the save failed since the last one that worked, and the timer of the next try. */
@@ -142,6 +145,20 @@ export class Session {
     this.status = status
     this.tell()
   }
+  /** Whether the project is stored as it is now, or a save waits or goes on, or the last one failed. */
+  get saveState(): SaveState { return this.unsaved || this.running ? 'saving' : this.failed ? 'failed' : 'saved' }
+  /** Waits until the state of the saves is as asked. */
+  until(asked: (state: SaveState) => boolean): Promise<SaveState> {
+    return new Promise((done) => {
+      const look = () => {
+        if (!asked(this.saveState)) return
+        stop()
+        done(this.saveState)
+      }
+      const stop = this.subscribe(look)
+      look()
+    })
+  }
   private withPlayhead = () => withSequenceTime(this.project, this.view.cursor().time)
   private save() {
     this.unsaved = false
@@ -151,22 +168,26 @@ export class Session {
   private write() {
     clearTimeout(this.timer)
     this.failed = false
+    this.running = true
+    this.tell()
     const { id } = this.project, job = this.put(id, this.last)
     this.last = job
     job.then((message) => {
       if (message) this.view.report?.(message)
       this.stored.add(id)
       if (this.last !== job) return
+      this.running = false
       this.tries = 0
       this.trouble = undefined
       this.say('Saved locally')
     }, (error) => {
       if (this.last !== job) return
+      this.running = false
       this.failed = true
       const full = isFull(error), { upgradedFrom } = this.project
       const space = upgradedFrom && !this.stored.has(id) ? noSpaceForOriginal : noSpace
       this.trouble = {
-        ...(full ? { text: space, reason: space } : error instanceof MissingFiles ? { text: error.message, reason: error.reason } : keepsTrying),
+        ...(full ? space : error instanceof MissingFiles ? { text: error.message, reason: error.reason } : keepsTrying),
         asFile: !(error instanceof MissingFiles),
       }
       // Space does not come back by itself.
@@ -254,7 +275,7 @@ export class Session {
       try {
         await last
       } catch (error) {
-        throw isFull(error) ? Error(this.trouble?.text ?? noSpace) : error
+        throw isFull(error) ? Error(this.trouble?.text ?? noSpace.text) : error
       }
       if (last === this.last && !this.saving) return
     } while (true)
@@ -275,7 +296,7 @@ export class Session {
   private clear() {
     this.past = []
     this.future = []
-    this.unsaved = this.failed = false
+    this.unsaved = this.running = this.failed = false
     this.last = Promise.resolve()
     clearTimeout(this.timer)
     this.tries = 0

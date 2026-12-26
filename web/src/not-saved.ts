@@ -13,15 +13,27 @@ function listed(files: File[]) {
 const once = (files: File[]) => files.filter((file, i) => files.findIndex((other) => sameFile(file, other)) === i)
 
 export const notSaved = 'Not saved'
+const room = 'Free some space, or save the project as a file'
 const trying = 'MattCut keeps trying. To be safe, save the project as a file.'
 const unsaved = 'Your last changes are not saved.'
 /** `text` stands alone. `reason` is for a place that has said already that the changes are not saved. */
 export const keepsTrying = { text: `${unsaved} ${trying}`, reason: trying }
-export const noSpace = 'There is not enough free space, so your last changes are not saved. Free some space, or save the project as a file on another drive.'
-export const noSpaceForOriginal = 'There is not enough free space to keep the original of this project. Your changes are not saved. Free some space, or save the project as a file.'
+export const noSpace = {
+  text: `There is not enough free space, so your last changes are not saved. ${room} on another drive.`,
+  reason: `There is not enough free space. ${room} on another drive.`,
+}
+const original = 'There is not enough free space to keep the original of this project.'
+export const noSpaceForOriginal = { text: `${original} Your changes are not saved. ${room}.`, reason: `${original} ${room}.` }
 export const notDuplicated = 'The project was not duplicated, because your last changes are not saved.'
 export const stillNotSaved = (reason: string) => `Still not saved. ${reason}`
-export const losesChanges = (name: string) => `Your last changes in “${name}” are not saved. If you open another project now, they are lost.`
+export const losesChanges = (name: string, act = 'open another project') => `Your last changes in “${name}” are not saved. If you ${act} now, they are lost.`
+/** The question of the desktop app before it closes. */
+export const closing = {
+  saving: 'Saving your project',
+  byItself: 'MattCut closes by itself when everything is saved.',
+  failed: unsaved.slice(0, -1),
+  lost: 'If you close now, they are lost.',
+}
 
 /** The originals of these files cannot be read any more, and MattCut has no copy of them. */
 export class MissingFiles extends Error {
