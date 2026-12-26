@@ -48,6 +48,42 @@ npm --prefix web run preview
 
 Serve the contents of `web/dist` at `/mattcut/` over HTTPS or localhost. Use the MIME types for JavaScript modules and WebAssembly, including for .mjs and .wasm files. If you set a Content Security Policy, follow the [Safari worker hosting instructions](web/README.md#hosting-the-caption-workers). The production build enables offline caching. No application server, login or API key is required.
 
+## Edit from the command line
+
+People and AI agents can edit with commands, on projects that MattCut has saved on this computer. MattCut may be open or closed. Without a window it runs hidden, and ends by itself 10 minutes after the last command or at once with `quit`.
+
+For now the command runs from the project folder. The installers do not set it up yet. The macOS part has not been tried on a Mac yet. After `npm --prefix web ci` run
+
+```sh
+npm --prefix desktop ci
+npm --prefix web run build
+```
+
+Then on Windows run
+
+```bat
+desktop\bin\mattcut help
+```
+
+On macOS and in Git Bash run
+
+```sh
+desktop/bin/mattcut help
+```
+
+The examples here and in the help write `mattcut` for this path.
+
+```sh
+mattcut project new "Summer trip"
+mattcut import beach.mp4 --media-only --project "Summer trip"
+mattcut state --project "Summer trip"
+mattcut add --media a1b2c3d4 --from 2 --to 5.5 --project "Summer trip"
+mattcut frame --at 1.5 --out look.png --project "Summer trip"
+mattcut export --out trip.mp4 --project "Summer trip"
+```
+
+`state` shows the id that `add` needs. `mattcut help <command>` explains each command, and `--json` gives an answer for programs. To add a command, see [The session and its commands](web/README.md#the-session-and-its-commands).
+
 ## Privacy and limitations
 
 The browser requests static files and model weights on demand. Project media, voice analysis and caption text stay on the device. Extra language pairs may use the browser's on-device translator and its language packs. The editor has no cloud sync. Keep a portable backup before clearing site data.

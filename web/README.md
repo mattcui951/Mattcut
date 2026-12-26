@@ -115,6 +115,7 @@ Projects from earlier versions are upgraded in a copy when you open them. The or
 ## Organize projects
 
 - **Projects** lists every draft with its last change. **Duplicate** beside a draft saves a copy without opening it. **Delete** moves it to **Recently deleted**, where it can be restored for 30 days. **Delete forever** and **Empty** free the storage at once. Files in a drafts folder and saved .mattcut files are never deleted. A deleted draft that is still open in another tab comes back when that tab saves it.
+- Before commands change a project, the desktop app keeps the earlier state, the newest 3 for up to 30 days. **Versions** in the Projects dialog lists them, and **Restore** puts one back, which Undo takes back.
 
 - Open **Projects** to start from a template. Replace the shots and adjust framing in each slot. Click the timeline name to create, duplicate, rename, switch or delete timelines that share the media bin.
 - **Media > Linked media** can reference local originals without copying them into browser storage. Restore permission or relink moved files from a folder. MattCut checks the file contents before accepting a match.
@@ -175,6 +176,8 @@ MattCut loads static assets, sample footage and media code from the site. Import
 
 Drafts use IndexedDB. Clearing site data, storage eviction or running out of quota can remove or prevent saves. Watch the save indicator and keep project backups. Browser and device codecs determine media compatibility. H.264 MP4, JPEG, PNG, WAV and MP3 are good starting formats. The preview and export draw with WebGL 2, so graphics acceleration must be available. Export runs in a background worker and writes the video to the browser's private storage, so it needs free disk space for the whole file. The browser can limit that space. The file is removed when you close the export panel, or at the next start if the page was closed first. Where private storage is unavailable, the encoded video stays in memory. The app always holds decoded audio in memory, so very long edits can exceed browser limits. WebKit on Windows is suitable for testing layout and timeline logic but lacks Web Audio and video encoders. Native macOS Safari export has not been verified.
 
+When a command writes a file, these limits apply. The file gets its name only when it is complete. Until then its name is 22 characters longer, so a path close to 260 characters can fail on Windows. On a disk without hard links, such as exFAT, do not let another program write the same file at the same time. It could be replaced. The file passes through the Downloads folder for a moment while it is written.
+
 Speaker labels apply to the current timeline. Translation applies to caption text only.
 
 ## Develop and verify
@@ -232,6 +235,10 @@ Edits that also have a name on the command line are entries in `src/commands`. B
 3. Write `apply` without side effects. It gets the project and the values and returns the new project with the ids it made or changed. Files are read before that in `load`, which does not see the project. Refuse with an `Error` for a rule of editing, or a `CommandError` with a code for wrong use.
 4. Call it from the interface with `act` in `src/App.tsx`, which only sets the selection, the panel, the playhead and the message.
 5. Test it in `test/commands.test.ts`. The help and the state are compared with the texts in `test/saved`. After a change that is meant, run the tests once with `UPDATE_SAVED=1` and read the difference in git.
+
+A command that works on the library goes into `libraryCommands` in `src/commands/library.ts`, and `src/commands/page.ts` carries it out. Test it in `test/library.test.ts`.
+A command that writes a file goes into `outputCommands` in `src/commands/output.ts`, has `write` in place of `apply` and takes the shared `details`. Test it in `test/output.test.ts`.
+`test/command-line.test.ts` compares both kinds with `test/saved/commands.json`.
 
 ### Hosting the caption workers
 
