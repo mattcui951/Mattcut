@@ -1,7 +1,7 @@
 // Finished pictures of the timeline, rendered ahead in parts. A part counts only while everything that it shows is the same.
 import { useEffect, useSyncExternalStore } from 'react'
 import { addJobs, cacheState, isHeld, openCache, wantFiles } from './cache'
-import { fileKey, knownKey } from './copies'
+import { fileKey, knownKey } from './file-key'
 import { exportScene } from './export-client'
 import { defaultVideoBitrate, type Clip, type Resolution, type Scene } from './model'
 import { clock, type Media, type Project } from './project'

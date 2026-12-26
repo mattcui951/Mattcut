@@ -6,6 +6,8 @@ import { mainTrack, tolerance, upgradeTimeline, type OldTimeline } from './track
 import { mediaForStorage, restoreMedia } from './links'
 import { footage, opened, outside } from './compounds'
 import { deletedAt, keptFor, takeBack, throwAway } from './trash'
+import { isDesktop } from './popover'
+import { filesOf, Versions, type SavedProject } from './versions'
 
 export type Media = Clip & {
   file?: File
@@ -273,27 +275,30 @@ function db() {
 }
 // Keep only the latest pending edit per draft. Some browser profiles support
 // IndexedDB but reject Blob and File values. They can store a binary project.
-const saves = new Map<string, Promise<void>>()
-const queued = new Map<string, { project: Project; revision: number }>()
+const saves = new Map<string, Promise<string | undefined>>()
+const queued = new Map<string, { project: Project; revision: number; byCommand: boolean }>()
 let binaryOnly = false
 /** Projects deleted here. A late save must not bring them back. */
 const gone = new Set<string>()
-export async function saveProject(p: Project, revision = 0): Promise<void> {
+/** Stores a project. `byCommand` says who made its last change. Returns what a person should know. */
+export async function saveProject(p: Project, revision = 0, byCommand = false): Promise<string | undefined> {
   if (gone.has(p.id)) return
-  queued.set(p.id, { project: p, revision })
+  queued.set(p.id, { project: p, revision, byCommand })
   const running = saves.get(p.id)
   if (running) return running
   const write = async () => {
+    let message: string | undefined
     try {
       while (queued.has(p.id)) {
         const next = queued.get(p.id)!
         queued.delete(p.id)
         try {
-          await writeProject(next.project, next.revision)
+          message = (await writeProject(next.project, next.revision, next.byCommand)) ?? message
         } catch (e) {
           if (!queued.has(p.id)) throw e
         }
       }
+      return message
     } finally {
       saves.delete(p.id)
     }
@@ -303,10 +308,10 @@ export async function saveProject(p: Project, revision = 0): Promise<void> {
   return job
 }
 type BinaryDraft = DraftInfo & { packed: ArrayBuffer }
-async function writeProject(open: Project, revision: number) {
+/** A project as it is stored. */
+export function recordOf(open: Project, revision: number): Saved & { revision: number } {
   const p = outside(open)
-  const base = await db()
-  const record: Saved = {
+  return {
     ...p,
     clips: p.clips.map(mediaForStorage),
     updated: Date.now(),
@@ -318,13 +323,18 @@ async function writeProject(open: Project, revision: number) {
       timeline: { ...timeline, song: saveSong(timeline.song) },
     })),
   }
-  const put = (value: Saved | BinaryDraft) =>
+}
+async function writeProject(open: Project, revision: number, byCommand: boolean) {
+  const p = outside(open), record = recordOf(open, revision)
+  const base = await db()
+  const store = (value: Saved | BinaryDraft) =>
     new Promise<void>((ok, bad) => {
       const tx = base.transaction('projects', 'readwrite')
       tx.oncomplete = () => ok()
       tx.onabort = () => bad(tx.error)
       tx.objectStore('projects').put(value)
     })
+  const put = (value: Saved | BinaryDraft) => versions ? versions.save(value, byCommand, () => store(value)) : store(value)
   const hasAudioFiles = (timeline: TimelineData) => timeline.audio?.length || timeline.song?.file
   const hasFiles =
     p.clips.some((c) => c.file) ||
@@ -340,8 +350,9 @@ async function writeProject(open: Project, revision: number) {
   }
   const packed = await (await packageProject(p)).arrayBuffer()
   const { id, name, updated, upgradedFrom } = record
-  await put({ id, name, updated, upgradedFrom, formatVersion, revision, packed })
+  const message = await put({ id, name, updated, upgradedFrom, formatVersion, revision, packed })
   binaryOnly = true
+  return message
 }
 export async function projects() {
   await Promise.allSettled(saves.values())
@@ -389,14 +400,18 @@ export async function removeForGood(ids: string[]) {
   const base = await db(), trash = await deletedAt()
   for (const id of ids) {
     await stopSaving(id)
+    let removed = false
     await new Promise<void>((ok, bad) => {
       const tx = base.transaction('projects', 'readwrite'), store = tx.objectStore('projects'), request = store.get(id)
       request.onsuccess = () => {
         if (request.result && isDeleted(request.result, trash.get(id))) store.delete(id)
+        removed = !request.result || isDeleted(request.result, trash.get(id))
       }
       tx.oncomplete = () => ok()
       tx.onabort = () => bad(tx.error)
     })
+    // What stays behind goes when MattCut starts.
+    if (removed) await versions?.forget(id).catch(() => {})
     await takeBack(id)
   }
 }
@@ -414,28 +429,53 @@ export async function duplicateProject(id: string, current: string) {
     for (const { url } of p.clips) if (url.startsWith('blob:')) URL.revokeObjectURL(url)
   }
   const base = await db(), deleted = (await deletedAt()).get(current)
+  let before = 0, after = 0
   await new Promise<void>((ok, bad) => {
     const tx = base.transaction('projects', 'readwrite'), store = tx.objectStore('projects'), request = store.get(current)
     request.onsuccess = () => {
       // One more, in case the copy was saved within the same millisecond.
-      if (request.result && !isDeleted(request.result, deleted)) store.put({ ...request.result, updated: Date.now() + 1 })
+      if (!request.result || isDeleted(request.result, deleted)) return
+      const updated = Date.now() + 1
+      store.put({ ...request.result, updated })
+      before = request.result.updated
+      after = updated
     }
     tx.oncomplete = () => ok()
     tx.onabort = () => bad(tx.error)
   })
+  versions?.touched(current, before, after)
   return { id: copy.id, name: copy.name }
+}
+async function saved(id: string) {
+  const base = await db()
+  return new Promise<Saved | BinaryDraft | undefined>((ok, bad) => {
+    const req = base.transaction('projects').objectStore('projects').get(id)
+    req.onsuccess = () => ok(req.result)
+    req.onerror = () => bad(req.error)
+  })
+}
+/** The states from before changes by commands. The website has none. */
+export const versions = isDesktop ? new Versions(saved) : undefined
+/** Removes what is too old or not needed any more. Comes when MattCut starts, and leaves out a project that a page has open. */
+export async function startVersions() {
+  await versions?.start((id, work) => navigator.locks.request('mattcut-project:' + id, { ifAvailable: true }, (lock) => (lock ? work() : undefined)))
+}
+/** The project as a version has it, and the id of that version. */
+export async function openVersion(id: string, wanted: string) {
+  const { version, record } = await versions!.open(id, wanted)
+  return { version, project: (await revive({ ...record, id } as Saved | BinaryDraft)).project }
 }
 /** A draft from before the update opens as an upgraded copy. Its own record is never written again. */
 export async function restore(id: string): Promise<{ project: Project; revision: number }> {
   // What is opened is not deleted, or another tab brought it back.
   gone.delete(id)
-  const base = await db()
-  const p = await new Promise<Saved | BinaryDraft | undefined>((ok, bad) => {
-    const req = base.transaction('projects').objectStore('projects').get(id)
-    req.onsuccess = () => ok(req.result)
-    req.onerror = () => bad(req.error)
-  })
+  const p = await saved(id)
   if (!p) throw Error('That local project is unavailable.')
+  versions?.remember(id, p.updated, filesOf(p))
+  return revive(p)
+}
+async function revive(p: Saved | BinaryDraft): Promise<{ project: Project; revision: number }> {
+  const { id } = p
   if ((p.formatVersion ?? 0) > formatVersion) throw Error(newerVersion)
   const old = !p.formatVersion
   const origin = old ? { id: uid(), upgradedFrom: id } : { id, upgradedFrom: p.upgradedFrom }

@@ -2,36 +2,9 @@
 import { useEffect, useRef } from 'react'
 import { addJobs, cacheState, openCache, wantFiles, type CacheState } from './cache'
 import { useStoredChoice } from './choice'
+import { fileKey, knownKey } from './file-key'
 import type { Clip } from './model'
 import type { Media, Project } from './project'
-
-const pieces = 16
-const pieceSize = 64 * 1024
-const keys = new WeakMap<File, Promise<string>>()
-const known = new WeakMap<File, string>()
-
-/** Tells a file by its size and pieces of its content, so that the same video in two projects counts as one. */
-async function hash(file: File) {
-  const data = new Uint8Array(8 + pieces * pieceSize)
-  new DataView(data.buffer).setBigUint64(0, BigInt(file.size))
-  await Promise.all(Array.from({ length: pieces }, async (_, i) => {
-    const from = Math.round((Math.max(0, file.size - pieceSize) * i) / (pieces - 1))
-    data.set(new Uint8Array(await file.slice(from, from + pieceSize).arrayBuffer()), 8 + i * pieceSize)
-  }))
-  const digest = await crypto.subtle.digest('SHA-256', data)
-  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('')
-}
-export function fileKey(file: File) {
-  let key = keys.get(file)
-  if (!key) {
-    key = hash(file)
-    keys.set(file, key)
-    key.then((value) => known.set(file, value), () => keys.delete(file))
-  }
-  return key
-}
-/** The key of a file that was read before. */
-export const knownKey = (file: File) => known.get(file)
 
 const shortEdge = ({ width, height }: Clip) => Math.min(width, height)
 export const canCopy = (clip: Media): clip is Media & { file: File } => clip.kind === 'video' && !!clip.file && !clip.offline && shortEdge(clip) > 540
@@ -41,7 +14,7 @@ export const isLarge = (clip: Media) =>
 
 /** The name of the copy of a video in the store, whether it was made or not. */
 export function copyName(clip: Media) {
-  const key = canCopy(clip) && known.get(clip.file)
+  const key = canCopy(clip) && knownKey(clip.file)
   return key ? 'copy-' + key : undefined
 }
 export const hasCopy = ({ entries }: CacheState, clip: Media) => entries.has(copyName(clip) ?? '')

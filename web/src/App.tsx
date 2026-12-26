@@ -65,6 +65,7 @@ import {
   projects,
   recut,
   removeExpired,
+  startVersions,
   removeForGood,
   restore,
   saveProject,
@@ -363,7 +364,7 @@ export default function App() {
       early.current = undefined
       if (message) say((shown) => (shown ? shown + ' ' + message : message))
     })
-    void removeExpired(removeAll).catch(() => {})
+    void removeExpired(removeAll).catch(() => {}).then(startVersions).catch(() => {})
   }, [])
   const read = (id: string) => (desk ? desk.read(id, restore) : restore(id))
   async function openDraft(id: string) {
