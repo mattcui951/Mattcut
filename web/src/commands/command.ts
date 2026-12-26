@@ -15,6 +15,8 @@ export class CommandError extends Error {
 /** Every other error comes from the editing functions, so a rule refused the edit. */
 export const codeOf = (error: unknown): Code => (error instanceof CommandError ? error.code : 1)
 
+export const reasonOf = (error: unknown) => (error instanceof Error ? error.message : String(error))
+
 export type Parameter = {
   /** As typed on the command line, without the dashes. */
   name: string

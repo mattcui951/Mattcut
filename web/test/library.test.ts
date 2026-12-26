@@ -399,3 +399,58 @@ test('commands that meet a handover each happen once, in 500 random orders', asy
   assert.equal(went.waited, 500, 'the window waits for the hidden page in each round')
   assert.ok(went.page > 100 && went.window > 100 && went.during > 400, JSON.stringify(went))
 })
+
+test('a project is saved as a file and comes back as a new project', async () => {
+  const { run, store, files } = mattcut(), save = ['project', 'save', '--project', a, '--out', 'sub/中文 a.MATTCUT']
+  store.records.get(a)!.project.clips = []
+  store.records.get(a)!.project.segments = []
+  store.records.get(a)!.project.overlays = []
+  const before = store.saves, answer = await run(...save), blob = files.written.get('sub/中文 a.MATTCUT')!
+  assert.deepEqual([answer.code, answer.result, answer.revision, store.saves], [0, { path: 'C:/x/sub/中文 a.MATTCUT', bytes: blob.size }, 5, before])
+  assert.deepEqual([(await run(...save)).message, (await run(...save, '--overwrite')).code], ['sub/中文 a.MATTCUT exists already.', 0])
+  assert.deepEqual((await run('project', 'save', '--project', a, '--out', 'a.zip')).message, '--out needs a file that ends in .mattcut.')
+  files.at['a.mattcut'] = new File([blob], 'a.mattcut')
+  const loaded = await run('project', 'load', 'a.mattcut'), again = await run('project', 'load', 'a.mattcut')
+  assert.deepEqual([loaded.code, loaded.project.name, loaded.revision], [0, 'Project a', 0])
+  assert.equal(new Set([a, loaded.project.id, again.project.id]).size, 3)
+  assert.deepEqual(store.records.get(loaded.project.id)!.project.texts!.map(({ text }) => text), store.records.get(a)!.project.texts!.map(({ text }) => text))
+  files.at['bad.mattcut'] = new File(['nothing'], 'bad.mattcut')
+  const count = store.records.size, bad = await run('project', 'load', 'bad.mattcut')
+  assert.deepEqual([bad.code, (await run('project', 'load', 'none.mattcut')).message, store.records.size], [5, 'none.mattcut does not exist.', count])
+  store.full = true
+  assert.deepEqual([(await run('project', 'load', 'a.mattcut')).message, store.records.size], ['The project was not made. No space.', count])
+})
+
+test('the target is checked before the work, and missing sources are all named', async () => {
+  const { run, store, files } = mattcut(), { project } = store.records.get(a)!
+  project.clips = project.clips.map((clip) => ({ ...clip, linked: {} as FileSystemFileHandle, offline: true }))
+  const answer = await run('project', 'save', '--project', a, '--out', 'a.mattcut')
+  assert.deepEqual([answer.code, answer.message, answer.hint], [5, 'These sources are missing: video.mp4, photo.png.', 'Open the project in MattCut and relink them in Media.'])
+  assert.deepEqual([files.log, (await run('project', 'save', '--project', 'none', '--out', 'b.mattcut')).code, files.log.length], [['target a.mattcut'], 3, 1])
+})
+
+test('a file is written from the project as it is saved, with the change of the last command', async () => {
+  const { run, store } = mattcut()
+  store.records.get(a)!.project.clips = []
+  await run('project', 'rename', 'New', '--project', a)
+  const { project, revision } = await run('project', 'save', '--project', a, '--out', 'a.mattcut')
+  assert.deepEqual([project.name, revision], ['New', 6])
+  assert.deepEqual((await run('project', 'save', '--project', a, '--out', 'b.mattcut', '--if-revision', '5')).code, 4)
+  store.records.get(b)!.old = true
+  store.records.get(b)!.project.clips = []
+  const copy = await run('project', 'save', '--project', b, '--out', 'b.mattcut')
+  assert.deepEqual([copy.code, copy.notes, store.records.get(copy.project.id)!.project.upgradedFrom], [0, [`The project is from an older version, so a copy was made. Its id is ${copy.project.id}.`], b])
+  assert.equal((await run('project', 'save', '--project', b, '--out', 'c.mattcut')).hint, copy.project.id)
+})
+
+test('the window saves its project first when a file is written from it', async () => {
+  const { say, files } = mattcut(), save = (project: string) => ['project', 'save', '--project', project, '--out', 'a.mattcut'], at = (open: object) => ({ window: true, open })
+  assert.deepEqual(await say(save('current'), { window: true }), { ask: true, save: true, project: null })
+  assert.deepEqual(await say(save('Project b'), { window: true }), { ask: true, save: true, project: b })
+  assert.deepEqual(failed(await say(save('current'), at({ id: a, busy: true }))), [4, 'Error: MattCut is busy in the window. Try again in a moment.'])
+  assert.deepEqual(failed(await say(save(a), at({ id: a, unsaved: 'No space.' }))), [5, 'Error: The project could not be saved in the window. No space.'])
+  assert.deepEqual(files.log, [])
+  await say(save('current'), at({ id: a }))
+  await say(save(b), at({ id: a, busy: true }))
+  assert.deepEqual(files.log, ['target a.mattcut', 'target a.mattcut'])
+})

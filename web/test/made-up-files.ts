@@ -21,6 +21,6 @@ export function madeUpFiles(files: Record<string, File | string> = {}) {
       written.set(out, blob)
     },
   }
-  return { port, stop, written, log }
+  return { port, stop, written, log, at: files }
 }
 export const captions = (name: string, text = 'One') => new File([`1\n00:00:01,000 --> 00:00:02,000\n${text}\n`], name)

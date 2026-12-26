@@ -1,5 +1,5 @@
 import type { Result } from '../session'
-import { commands, find } from '.'
+import { commands } from '.'
 import { check, codeOf, CommandError, keyFor, nearest, shown, type Command, type Parameter, type Values } from './command'
 import { libraryCommands } from './library'
 import { short } from './state'
@@ -101,7 +101,7 @@ export const ascii = (value: unknown) => JSON.stringify(value).replace(/[^\0-\x7
 export function answer({ command, project, revision, value, changed, ids, notes, problems, removed }: Result, json: boolean): string {
   const all = [...problems, ...notes, ...(removed ? [`Removed ${removed} linked ${removed === 1 ? 'item' : 'items'}.`] : [])]
   if (json) return ascii({ ok: true, command, project, revision, result: value ?? { changed, ids }, notes: all })
-  const done = value !== undefined ? find(command).text!(value) : command === 'project open' ? 'The project is open in the window.' : !changed ? 'Nothing changed.' : `Done: ${command}${ids.length ? '  ' + ids.map(short).join(', ') : ''}`
+  const done = value !== undefined ? listed.find(({ name }) => name === command)!.text!(value) : command === 'project open' ? 'The project is open in the window.' : !changed ? 'Nothing changed.' : `Done: ${command}${ids.length ? '  ' + ids.map(short).join(', ') : ''}`
   return [done, ...all].join('\n')
 }
 /** The answer to a command that failed, and the code the program ends with. */

@@ -1,24 +1,28 @@
 import { folderConnected } from '../draft-folder'
 import { newProject, storedDefaults } from '../new-project'
 import { Kept, Owner } from '../owner'
+import { unpackProject } from '../portable'
 import * as saved from '../project'
 import { checkRevision } from '../session'
-import { answered, busy as busyInWindow, done, made, notMade, reasonOf, runIn, save, type Answer } from './answering'
+import { answered, busy as busyInWindow, done, made, notMade, runIn, save, type Answer } from './answering'
 import { ascii, helpFor, type Line } from './cli'
-import { CommandError } from './command'
+import { CommandError, reasonOf } from './command'
+import { fileOf } from '.'
 import { copyOf, findProject, isOld, projectLines, type Listed } from './library'
+import { outputNamed } from './output'
 import type { Port } from './port'
 import { Sessions } from './sessions'
+import type { Ask } from './window'
 
 /** The project in the window. Nothing in it means that the window has none yet. */
-export type Open = { id?: string; name?: string; unsaved?: string }
+export type Open = { id?: string; name?: string; unsaved?: string; busy?: true }
 /**
  * The words of a command line, and what the main process knows: is the window open, and does another command run?
  * `open` is what the window answered when it was asked. `input` is standard input in Base64.
  */
 export type Message = { words: string[]; window: boolean; busy: boolean; input?: string; open?: Open }
 /** What the main process does before there is an answer: ask the window, run the command there, or show a project there. */
-export type Step = { ask: true; save?: true } | { inWindow: string | null } | { show: string; notes: string[] }
+export type Step = Ask | { inWindow: string | null } | { show: string; notes: string[] }
 
 const openInWindow = () => new CommandError(1, 'This project is open in the window. Open another one there first.')
 let own: Sessions | undefined
@@ -37,6 +41,23 @@ export const carryOut = (message: Message, port?: Port, sessions?: Sessions): Pr
     return work(line, message, sessions ?? mine(), port)
   })
 
+const isCopyOf = (id: string) => new CommandError(1, 'This is the original from before an update, which stays as it is.', id)
+const copyNote = (id: string) => `The project is from an older version, so a copy was made. Its id is ${id}.`
+function freeFiles({ clips }: saved.Project) {
+  for (const { url } of clips) if (url.startsWith('blob:')) URL.revokeObjectURL(url)
+}
+/** The project as it is saved now, with files of its own, so that nothing that happens later touches it. */
+async function savedProject(id: string, sessions: Sessions, notes: string[]) {
+  const { store } = sessions, drafts = await store.projects(), draft = findProject(id, drafts), copy = copyOf(draft, drafts)
+  if (copy) throw isCopyOf(copy.id)
+  if (sessions.has(id)) await save(await sessions.get(id))
+  if (!isOld(draft)) return store.restore(id)
+  const { project, revision } = await store.restore(id)
+  await sessions.adopt(sessions.make(project, revision))
+  notes.push(copyNote(project.id))
+  return store.restore(project.id)
+}
+
 async function work(line: Line, message: Message, sessions: Sessions, port?: Port): Promise<Answer | Step> {
   const { command, values, project: wanted = '', ifRevision } = line, { store } = sessions, { window, open = {} } = message
   /** The answer to a command that worked on a project here. */
@@ -49,6 +70,18 @@ async function work(line: Line, message: Message, sessions: Sessions, port?: Por
     await made(() => store.saveProject(project))
     return answer({ command, project, revision: 0, ids: [project.id] })
   }
+  if (command === 'project load') {
+    const file = await fileOf(values.file, port!), project = await unpackProject(file).catch((error) => { throw new CommandError(5, reasonOf(error)) })
+    try {
+      port!.signal.throwIfAborted()
+      await made(() => store.saveProject(project))
+      return await answer({ command, project, revision: 0, ids: [project.id] })
+    } finally {
+      freeFiles(project)
+    }
+  }
+  const output = outputNamed(command)
+  if (window && !message.open && output) return { ask: true, save: true, project: wanted === 'current' ? null : findProject(wanted, await store.projects()).id }
   if (window && !message.open) return { ask: true, ...(command === 'project duplicate' && { save: true as const }) }
   if (command === 'projects') {
     const drafts = (await store.projects()).filter(({ deleted }) => deleted === !!values.deleted)
@@ -61,7 +94,7 @@ async function work(line: Line, message: Message, sessions: Sessions, port?: Por
   let id: string
   if (wanted === 'current' && !deleted) {
     if (!window) throw new CommandError(3, 'No project is open in a window.', 'Use mattcut projects to find one.')
-    if (!inLibrary && command !== 'project open') return { inWindow: null }
+    if (!inLibrary && !output && command !== 'project open') return { inWindow: null }
     if (!open.id) throw busyInWindow()
     id = open.id
   } else id = wanted === open.id && !deleted ? wanted : findProject(wanted, await store.projects(), deleted).id
@@ -69,14 +102,28 @@ async function work(line: Line, message: Message, sessions: Sessions, port?: Por
   if (id === open.id) {
     if (command === 'project delete') throw openInWindow()
     if (command === 'project open') return { show: id, notes: [] }
-    if (!inLibrary) return { inWindow: id }
+    if (output) {
+      if (open.busy) throw busyInWindow()
+      if (open.unsaved !== undefined) throw new CommandError(5, 'The project could not be saved in the window. ' + open.unsaved)
+    } else if (!inLibrary) return { inWindow: id }
     if (open.unsaved !== undefined) throw notMade(open.unsaved)
+  }
+  if (output) {
+    const path = await port!.target(values.out, values.overwrite), notes: string[] = []
+    const { project, revision } = await sessions.use(id, () => savedProject(id, sessions, notes))
+    try {
+      checkRevision(ifRevision, revision)
+      const value = await output.write(project, values, path, port!, (note) => void notes.push(note))
+      return done({ command, project, revision, value, notes }, line)
+    } finally {
+      freeFiles(project)
+    }
   }
   return sessions.use(id, async () => {
     // Read again, because the commands before this one can have changed it.
     const drafts = await store.projects(), draft = findProject(id, drafts, deleted), copy = copyOf(draft, drafts)
     if (inLibrary) return change(id)
-    if (copy) throw new CommandError(1, 'This is the original from before an update, which stays as it is.', copy.id)
+    if (copy) throw isCopyOf(copy.id)
     if (isOld(draft)) return withCopy()
     if (command === 'project open') {
       const session = sessions.has(id) ? await sessions.get(id) : undefined
@@ -99,7 +146,7 @@ async function work(line: Line, message: Message, sessions: Sessions, port?: Por
       const session = sessions.make(reads ? { ...project, id, upgradedFrom: undefined } : project, revision)
       let kept = false
       try {
-        const notes = [`The project is from an older version, so a copy was made. Its id is ${project.id}.`]
+        const notes = [copyNote(project.id)]
         if (command === 'project open') {
           checkRevision(ifRevision, session.revision)
           await made(() => session.saved(true))

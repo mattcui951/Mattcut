@@ -1,5 +1,6 @@
 import type { Draft } from '../project'
 import { CommandError, findId, type Command } from './command'
+import { projectSave } from './output'
 import { nameLimit, settings } from './project'
 import { short } from './state'
 
@@ -30,13 +31,7 @@ export const libraryCommands: LibraryCommand[] = [
   },
   { name: 'project open', about: 'Opens the project in the MattCut window and shows the window.', examples: ['mattcut project open --project "Summer trip"'], changes: false, parameters: [] },
   { name: 'project duplicate', about: 'Makes a copy of the project, as in the Projects dialog.', examples: ['mattcut project duplicate --project "Summer trip"'], changes: true, parameters: [] },
-  {
-    name: 'project save', about: 'Saves the project as a file.', examples: ['mattcut project save --project current --out trip.mattcut'], changes: false,
-    parameters: [
-      { name: 'out', type: 'text', needed: true, about: 'The .mattcut file to write.' },
-      { name: 'overwrite', type: 'switch', about: 'Replaces a file that is there already.' },
-    ],
-  },
+  projectSave,
   {
     name: 'project load', about: 'Makes a project from a .mattcut file, always as a new project.', examples: ['mattcut project load trip.mattcut'], changes: true, alone: true,
     parameters: [{ name: 'file', type: 'file', positional: true, needed: true, about: 'The .mattcut file.' }],

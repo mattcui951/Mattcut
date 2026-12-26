@@ -1,13 +1,12 @@
 import type { Result, Session } from '../session'
 import { answer, failure, parse, type Line } from './cli'
-import { CommandError } from './command'
+import { CommandError, reasonOf } from './command'
 import type { Port } from './port'
 
 /** What the program prints on standard output and standard error, and the code it ends with. */
 export type Answer = { code: number; output: string; error: string; quit?: true }
 
 export const busy = () => new CommandError(4, 'MattCut is busy in the window. Try again in a moment.')
-export const reasonOf = (error: unknown) => (error instanceof Error ? error.message : String(error))
 export const done = ({ project: { id, name }, ...result }: Pick<Result, 'command' | 'project' | 'revision'> & Partial<Result>, { json }: Line): Answer =>
   ({ code: 0, output: answer({ changed: true, ids: [], notes: [], problems: [], removed: 0, project: { id, name }, ...result }, json), error: '' })
 

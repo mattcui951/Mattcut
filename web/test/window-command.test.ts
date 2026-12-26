@@ -119,3 +119,24 @@ test('project open opens it once and tells why it could not', async () => {
     ok: true, command: 'project open', project: { id: 'other', name: 'Example' }, revision: 0, result: { changed: false, ids: [] }, notes: [],
   })
 })
+
+test('before a file is written the window saves only the project that is wanted, and not during a drag', async (t) => {
+  session.open(example(), 3)
+  await settled()
+  const mine = { id: 'project-1', name: 'Example' }
+  state.full = true
+  session.rename('Example')
+  assert.deepEqual(await carryOut({ ask: true, save: true, project: 'other' }), mine)
+  for (const project of [null, 'project-1']) assert.deepEqual(await carryOut({ ask: true, save: true, project }), { ...mine, unsaved: 'No space.' })
+  state.full = false
+  assert.deepEqual(await carryOut({ ask: true, save: true, project: null }), { ...mine, unsaved: undefined })
+  session.startGesture()
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] })
+  const asked = carryOut({ ask: true, save: true, project: null })
+  for (let i = 0; i <= 250; i++) {
+    await settled()
+    t.mock.timers.tick(20)
+  }
+  assert.deepEqual(await asked, { ...mine, busy: true })
+  session.endGesture()
+})
