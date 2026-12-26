@@ -193,10 +193,11 @@ test('[CLI-10] a command runs beside the open window in a page without React, ri
 })
 
 test('[CLI-11] standard input is read only for run, and up to 20 MB', async ({ terminal: t }) => {
-  const words = ['run', '-', '--project', 'x']
-  const large = await t.run(words, { input: 'x'.repeat(20e6 + 1) })
+  const large = await t.run(['run', '-', '--project', 'x'], { input: 'x'.repeat(20e6 + 1) })
   expect([large.code, lines(large.stderr), existsSync(t.file)]).toEqual([2, 'Error: The text on standard input is larger than 20 MB.\n', false])
-  expect((await t.run(words, { input: 'x'.repeat(20e6) })).code).toBe(2)
+  // All of it arrives, and is not JSON.
+  const { project } = await t.ask('project', 'new', 'Large'), steps = await t.run(['run', '-', '--project', project.id], { input: 'x'.repeat(20e6) })
+  expect([steps.code, steps.stderr]).toEqual([2, expect.stringContaining('The steps are not valid JSON.')])
   const files = await t.run(['import', '-', '--project', 'x'], { input: 'x' })
   expect([files.code, lines(files.stderr)]).toEqual([2, 'Error: import takes files by path, not from standard input.\n'])
 })

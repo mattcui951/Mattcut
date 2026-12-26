@@ -19,9 +19,9 @@ async function holdRun(s: DesktopStudio) {
     let reads = 0
     window.held = false
     window.letGo = new Promise((go) => { window.go = go })
-    // The page looks at the steps once before it opens the project.
+    // The page looks at the steps before it asks the window and once more after that. Only then it opens the project.
     Blob.prototype.text = async function () {
-      if (++reads === 2) {
+      if (++reads === 3) {
         window.held = true
         await window.letGo
         Blob.prototype.text = text
@@ -142,7 +142,8 @@ test('[CLI-13] state changes no byte of the record, and an original from before 
   await putOld(s, 'old-1')
   const old = await record(s, 'old-1')
   expect((await t.ask('state', '--project', 'old-1')).project).toEqual({ id: 'old-1', name: 'Old' })
-  expect((await t.ask('projects')).result.projects).toHaveLength(3)
+  // The sample from the first start is one of them.
+  expect((await t.ask('projects')).result.projects.map(({ name }: Draft) => name)).toEqual(['One', 'Two', 'Teton Sunrise', 'Old'])
   const changed = await t.ask('split', '--all', '--at', '1', '--project', 'old-1'), { id } = changed.project
   expect(changed.notes).toContain(`The project is from an older version, so a copy was made. Its id is ${id}.`)
   const again = await t.ask('state', '--project', 'old-1')
@@ -163,7 +164,7 @@ test('[CLI-14] a change by command shows at once in the window as one step', asy
   await expect(s.shots).toHaveCount(3)
   ok(await t.ask('redo', '--project', one.slice(0, 8)))
   await expect(s.shots).toHaveCount(4)
-  expect((await t.ask('projects')).result.projects.map(({ name, open }: Draft) => [name, open])).toEqual([['One', true], ['Two', false]])
+  expect((await t.ask('projects')).result.projects.map(({ name, open }: Draft) => [name, open])).toEqual([['One', true], ['Two', false], ['Teton Sunrise', false]])
   const refused = await t.ask('project', 'delete', '--project', 'One')
   expect([refused.code, refused.message]).toEqual([1, 'This project is open in the window. Open another one there first.'])
 })
