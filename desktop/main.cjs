@@ -183,6 +183,7 @@ function listen() {
     closePage: () => commandPage?.window.destroy(),
     tidyPage: async () => commandPage && letGo(commandPage.window.webContents),
     runWindow: async (message, progress, more) => command(mainWindow.webContents, runInWindow, message, progress, more),
+    tidyWindow: async () => mainWindow && letGo(mainWindow.webContents),
     showWindow(project) {
       hidden = false
       return openWindow(project).catch((error) => {

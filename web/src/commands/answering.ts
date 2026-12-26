@@ -1,10 +1,9 @@
-import { pace } from '../pace'
 import type { Result, Session } from '../session'
 import { answer, failure, parse, type Line } from './cli'
 import { CommandError, reasonOf } from './command'
 import type { Port } from './port'
 
-/** What the program prints on standard output and standard error, and the code it ends with. `saved` tells the main process that something was saved. */
+/** What the program prints on standard output and standard error, and the code it ends with. `saved` tells the main process that the command saved a project. */
 export type Answer = { code: number; output: string; error: string; quit?: true; saved?: true }
 
 export const busy = () => new CommandError(4, 'MattCut is busy in the window. Try again in a moment.')
@@ -13,10 +12,6 @@ export const done = ({ project: { id, name }, ...result }: Pick<Result, 'command
 
 /** Reads the words and carries them out. Every error becomes an answer, so that a wrong command never ends another one. */
 export async function answered<T>(words: string[], work: (line: Line) => Promise<T> | T): Promise<T | Answer> {
-  const reply = await carriedOut(words, work)
-  return reply && pace.take() ? { ...reply, saved: true } : reply
-}
-async function carriedOut<T>(words: string[], work: (line: Line) => Promise<T> | T): Promise<T | Answer> {
   const end = words.indexOf('--'), json = words.slice(0, end < 0 ? undefined : end).includes('--json')
   let command: string | undefined
   try {

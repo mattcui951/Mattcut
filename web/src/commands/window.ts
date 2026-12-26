@@ -1,4 +1,5 @@
 import { Kept } from '../owner'
+import { pace } from '../pace'
 import { checkRevision, type Result } from '../session'
 import { answered, busy, done, runIn, save, type Answer } from './answering'
 import { codeOf, CommandError } from './command'
@@ -53,6 +54,7 @@ export async function carryOut(message: WindowMessage, port?: Port): Promise<Ans
   return answered<Answer | undefined>(message.words, async (line) => {
     if (!page) throw busy()
     const { session } = page
+    if (!('show' in message) && line.command !== 'state') await pace.wait(port?.signal)
     const rest = (end = Date.now() + patience) => quiet(page, end)
     await rest('show' in message ? began + limit : undefined)
     if ('show' in message) {
@@ -73,7 +75,8 @@ export async function carryOut(message: WindowMessage, port?: Port): Promise<Ans
       if (!message.last && codeOf(error) === 4 && session.project.id !== id) return
       throw error
     }
-    if (result.changed) await save(session)
-    return done(result, line)
+    if (!result.changed) return done(result, line)
+    await save(session)
+    return { ...done(result, line), saved: true }
   })
 }

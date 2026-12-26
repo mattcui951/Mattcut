@@ -25,7 +25,7 @@ async function running(t, page = ({ words }) => ({ code: 0, output: words.join('
       app.window = true
       app.shown.push(project)
     },
-    tidyPage: async () => app.tidy(), closePage: () => app.closed++, hasWindow: () => app.window, stays: () => app.stays, quit: () => app.quits++,
+    tidyPage: async () => app.tidy('page'), tidyWindow: async () => app.tidy('window'), closePage: () => app.closed++, hasWindow: () => app.window, stays: () => app.stays, quit: () => app.quits++,
   })
   app.saved = JSON.parse(fs.readFileSync(channelFile(profile), 'utf8'))
   t.after(() => {
@@ -135,16 +135,17 @@ test('after a save in the page or the window the page is tidied, which only the 
   app.window = true
   app.editor = () => ({ code: 0, output: 'done', error: '', saved: true })
   const ends = []
-  app.tidy = () => new Promise((done) => ends.push(done))
+  app.tidy = (what) => new Promise((done) => ends.push([what, done]))
   const say = (word) => send(app, message(app, { words: [word] })).then(JSON.parse)
   assert.deepEqual(await say('read'), { code: 0, output: 'read', error: '' })
   assert.equal(ends.length, 0)
-  for (const [word, output] of [['save', 'save'], ['window', 'done']]) {
+  for (const [word, output, what] of [['save', 'save', ['page']], ['window', 'done', ['page', 'window']]]) {
     assert.deepEqual(await say(word), { code: 0, output, error: '' })
     const before = app.messages.length, next = say('read')
     await new Promise((done) => setTimeout(done, 50))
     assert.equal(app.messages.length, before)
-    ends.pop()()
+    assert.deepEqual(ends.map(([one]) => one), what)
+    for (const [, done] of ends.splice(0)) done()
     assert.equal((await next).output, 'read')
   }
 })

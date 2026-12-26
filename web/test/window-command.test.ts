@@ -3,7 +3,9 @@ import { test } from 'node:test'
 import type { Answer } from '../src/commands/answering'
 import { host } from '../src/commands/host'
 import { carryOut } from '../src/commands/window'
+import type { Port } from '../src/commands/port'
 import { Kept } from '../src/owner'
+import { pace } from '../src/pace'
 import { Session } from '../src/session'
 import { example } from './session-example'
 
@@ -41,6 +43,26 @@ test('a command is one step and saved before the answer', async () => {
   assert.deepEqual([session.canUndo, session.project.segments.length], [false, 3])
   assert.equal((await send(['run', '-', '--project', 'current'], { input: btoa('[{"command":"split","all":true,"at":1}]') }) as Answer).code, 0)
   assert.equal(session.revision, 6)
+})
+
+test('after much was written a command waits, but not state and not a person', async () => {
+  session.open(example(), 3)
+  await pace.save(2e9, async () => {})
+  const stop = new AbortController(), before = saves.length
+  let ended = false
+  const held = (carryOut({ words: ['project', 'rename', 'Held', '--project', 'current'], project: null, last: false }, { signal: stop.signal } as Port) as Promise<Answer>).finally(() => { ended = true })
+  const { code, saved } = await send(['state', '--project', 'current']) as Answer
+  // A save of a person is not one of the command.
+  assert.deepEqual([code, saved], [0, undefined])
+  session.rename('By hand')
+  await session.saved()
+  assert.deepEqual([session.project.name, saves.length, ended], ['By hand', before + 1, false])
+  stop.abort()
+  assert.notEqual((await held).code, 0)
+  assert.equal(session.project.name, 'By hand')
+  // The sum of this page stays for a moment, so the others begin after the pause.
+  await pace.wait()
+  assert.equal((await send(['project', 'rename', 'After', '--project', 'current']) as Answer).saved, true)
 })
 
 test('a command waits for a drag and for the waiting text, at most 5 seconds', async (t) => {

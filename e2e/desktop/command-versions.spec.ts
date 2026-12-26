@@ -50,6 +50,14 @@ function size(folder: string): number {
   }
   return sum / 1024 / 1024
 }
+/** Writes a video that a box, which every player skips, makes 100 MB larger. Gives its size in MB. */
+function large(file: string) {
+  const box = Buffer.alloc(8), empty = 100 * 1024 * 1024
+  box.writeUInt32BE(8 + empty)
+  box.write('free', 4)
+  writeFileSync(file, Buffer.concat([readFileSync(fixture('clip.mp4')), box, randomBytes(empty)]))
+  return statSync(file).size / 1024 / 1024
+}
 /** `One` with three sources is saved, and the empty project `Two` is open. */
 async function withTwo(s: DesktopStudio, info: TestInfo) {
   await s.open()
@@ -72,11 +80,8 @@ async function drop(t: Terminal, id: string) {
 }
 
 test('[CLI-51] a large file is stored once, whether the project or only a version needs it, and its space comes back', async ({ terminal: t }, info) => {
-  const file = info.outputPath('large.mp4'), box = Buffer.alloc(8), now = () => size(t.profile), empty = 100 * 1024 * 1024
-  // A box that every player skips makes the video 100 MB larger.
-  box.writeUInt32BE(8 + empty)
-  box.write('free', 4)
-  writeFileSync(file, Buffer.concat([readFileSync(fixture('clip.mp4')), box, randomBytes(empty)]))
+  const file = info.outputPath('large.mp4'), now = () => size(t.profile)
+  large(file)
   /**
    * Every save writes the files of a project anew, and Chromium removes the old copies when it likes, at the latest at the next start.
    * So MattCut ends and starts again before the profile is measured. Before that it says how many contents the versions keep.
@@ -119,19 +124,17 @@ test('[CLI-51] a large file is stored once, whether the project or only a versio
   }
 })
 
-test('[CLI-56] commands without a pause never fill the disk with old copies', async ({ terminal: t }, info) => {
-  const file = info.outputPath('large.mp4'), box = Buffer.alloc(8), empty = 100 * 1024 * 1024
-  box.writeUInt32BE(8 + empty)
-  box.write('free', 4)
-  writeFileSync(file, Buffer.concat([readFileSync(fixture('clip.mp4')), box, randomBytes(empty)]))
+/** Imports a source of 100 MB into a new project, lets `work` do its commands, and checks that old copies never take more than the limit. */
+async function withinLimit(t: Terminal, info: TestInfo, work: () => Promise<void>) {
+  const file = info.outputPath('large.mp4'), source = large(file)
   let watching = true, most = 0
   try {
-    const { project: { id } } = ok(await t.ask('project', 'new', 'Large')), before = size(t.profile), source = statSync(file).size / 1024 / 1024
-    const watch = (async () => {
+    ok(await t.ask('project', 'new', 'Large'))
+    const before = size(t.profile), watch = (async () => {
       for (; watching; await new Promise((done) => setTimeout(done, 100))) most = Math.max(most, size(t.profile) - before)
     })()
-    ok(await t.ask('import', file, '--project', id))
-    for (let i = 0; i < 25; i++) ok(await t.ask('project', 'set', '--fps', ['24', '25'][i % 2], '--project', id))
+    ok(await t.ask('import', file, '--project', 'Large'))
+    await work()
     watching = false
     await watch
     // The stored project, 1 GB of old copies, and three copies of the largest project.
@@ -141,6 +144,38 @@ test('[CLI-56] commands without a pause never fill the disk with old copies', as
     watching = false
     rmSync(file)
   }
+}
+const setRate = (t: Terminal, i: number) => t.ask('project', 'set', '--fps', ['24', '25'][i % 2], '--project', 'Large')
+
+test('[CLI-56] commands without a pause never fill the disk with old copies', async ({ terminal: t }, info) => {
+  await withinLimit(t, info, async () => {
+    for (let i = 0; i < 25; i++) ok(await setRate(t, i))
+  })
+})
+
+test('[CLI-57] commands for the project in the window do not either, and a person never waits for them', async ({ app: s }, info) => {
+  await s.open()
+  const t = new Terminal(s.profile)
+  await withinLimit(t, info, async () => {
+    await choose(s, 'Large')
+    await expect(s.shots).toHaveCount(1)
+    let began = 0, done = 0
+    const commands = (async () => {
+      for (; done < 25; done++) {
+        began = Date.now()
+        ok(await setRate(t, done))
+      }
+    })()
+    commands.catch(() => {})
+    // A command that is held back takes longer than any other.
+    await expect.poll(() => Date.now() - began, { timeout: 30_000 }).toBeGreaterThan(1500)
+    const held = done
+    await s.page.getByLabel('Canvas aspect ratio').selectOption('1:1')
+    await s.expectDraft((draft) => draft.ratio, '1:1')
+    expect(done, 'the command still waits').toBe(held)
+    await commands
+    await s.expectDraft((draft) => [draft.ratio, draft.fps], ['1:1', 24])
+  })
 })
 
 test('[CLI-52] killed between keeping a file and saving the project, MattCut has the project and its version', async ({ launch }, info) => {

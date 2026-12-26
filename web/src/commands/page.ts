@@ -36,8 +36,8 @@ function mine() {
 }
 
 /** Carries out a command in the hidden page. */
-export const carryOut = (message: Message, port?: Port, sessions?: Sessions): Promise<Answer | Step> =>
-  answered<Answer | Step>(message.words, async (line) => {
+export async function carryOut(message: Message, port?: Port, sessions?: Sessions): Promise<Answer | Step> {
+  const reply = await answered<Answer | Step>(message.words, async (line) => {
     const { command, json } = line, { window, busy } = message
     if (command === 'help' || command === 'commands') return { code: 0, output: helpFor(line), error: '' }
     if (command === 'quit') {
@@ -47,6 +47,8 @@ export const carryOut = (message: Message, port?: Port, sessions?: Sessions): Pr
     }
     return work(line, message, sessions ?? mine(), port)
   })
+  return pace.take() ? { ...reply, saved: true } : reply
+}
 
 const isCopyOf = (id: string) => new CommandError(1, 'This is the original from before an update, which stays as it is.', id)
 const copyNote = (id: string) => `The project is from an older version, so a copy was made. Its id is ${id}.`

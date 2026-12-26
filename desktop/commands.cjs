@@ -44,12 +44,12 @@ function openMessage(line, key) {
 /**
  * Opens the channel and writes its name and key into the profile.
  * `runPage` carries out a command in the hidden page and reports its progress. It throws only when that page is gone or could not load,
- * because the page answers every other error itself. `closePage` closes the page if there is one, and `tidyPage` lets it forget files after a save.
+ * because the page answers every other error itself. `closePage` closes the page if there is one, and `tidyPage` lets it forget files after a save. `tidyWindow` does so in the window.
  * Both get the folder of the command and a signal, which stops a command whose client has left.
  * `runWindow` does the same in the window, and `showWindow` shows the window. A new one opens with the project of the id.
  * `stays` says whether MattCut goes on without a window, as an app on macOS does after its window was closed.
  */
-async function openChannel({ profile, version, runPage, closePage, tidyPage, runWindow, showWindow, hasWindow, stays, quit }) {
+async function openChannel({ profile, version, runPage, closePage, tidyPage, runWindow, tidyWindow, showWindow, hasWindow, stays, quit }) {
   const file = channelFile(profile), id = randomBytes(16).toString('hex'), key = Buffer.from(randomBytes(32).toString('hex'))
   const name = process.platform === 'win32' ? `\\\\.\\pipe\\mattcut-${id}` : path.join(os.tmpdir(), `mattcut-${id}.sock`)
   let running = 0, ending = false, quitting = false, idle, tidying
@@ -71,11 +71,11 @@ async function openChannel({ profile, version, runPage, closePage, tidyPage, run
       if (!hasWindow() && !stays()) quit()
     }, idleTime)
   }
-  /** After a save. The answer does not wait for it, but the next command does. */
-  function tidied(reply) {
+  /** After a command that saved. The answer does not wait for it, but the next command does. */
+  function tidied(reply, inWindow) {
     if (!reply?.saved) return reply
     const { saved, ...rest } = reply
-    tidying = tidyPage()
+    tidying = Promise.all([tidyPage(), inWindow && tidyWindow()])
     return rest
   }
   async function inPage(message, progress, more) {
@@ -88,7 +88,7 @@ async function openChannel({ profile, version, runPage, closePage, tidyPage, run
     }
   }
   async function carryOut(message, progress, signal) {
-    const more = { folder: message.folder, signal }, inWindow = async (request) => tidied(await runWindow(request, progress, more))
+    const more = { folder: message.folder, signal }, inWindow = async (request) => tidied(await runWindow(request, progress, more), true)
     let open, last = false
     for (;;) {
       const { quit: asked, ask, inWindow: project, show, ...answer } = await inPage({ ...message, window: hasWindow(), busy: running > 1, ...(open && { open }) }, progress, more)
