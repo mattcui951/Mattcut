@@ -386,6 +386,19 @@ export default function App() {
     if (!desk) return removeForGood(ids)
     for (const id of ids) await own(id, () => removeForGood([id]))
   }
+  /** Puts a version back in the window. When that fails the Projects dialog stays open and says why. */
+  async function restoreVersion(id: string, version: string, at: string) {
+    if (session.project.id !== id) {
+      const draft = await read(id)
+      await project(draft.project, draft.revision, 'files')
+    }
+    stop()
+    await session.restore(version)
+    place(Math.min(session.view.cursor().time, session.project.duration))
+    setIds([])
+    open('')
+    say(`Version of ${at} restored. Undo takes it back.`)
+  }
   const latestDraft = async () => (await projects()).find(({ original, deleted }) => !original && !deleted)
   /** After the open project was deleted. The dialog stays open. */
   async function leaveDeleted() {
@@ -1513,6 +1526,7 @@ export default function App() {
                   open={(id) => void run('Opening draft…', () => openDraft(id))}
                   own={own}
                   removeForGood={removeAll}
+                  restoreVersion={restoreVersion}
                   leave={leaveDeleted}
                   refresh={async () => list(await projects())}
                 />
