@@ -14,9 +14,70 @@ const types = {
   '.wav': 'audio/wav',
   '.svg': 'image/svg+xml',
 }
+// A page that loads index.html adds it to the copy. The browser can lose the
+// worker and keep the caches. The same release must then install over them.
+async function sameReleaseAgain(page, script, installations) {
+  await page.context().setOffline(false)
+  await page.waitForFunction(() => navigator.onLine)
+  const copies = () =>
+    page.evaluate(async () => {
+      const names = (await caches.keys()).filter((name) => name.startsWith('mattcut-static-'))
+      return Promise.all(
+        names.map(async (name) => {
+          const requests = await (await caches.open(name)).keys()
+          return { name, extra: requests.some(({ url }) => new URL(url).pathname === '/mattcut/index.html') }
+        }),
+      )
+    })
+  assert.equal(await page.evaluate(async () => (await fetch('index.html')).status), 200)
+  const before = await copies()
+  assert.equal(before.length, 1)
+  assert.equal(before[0].extra, true, 'index.html was not added to the copy')
+  // Follows the installation from its first moment, because a failed one leaves no trace.
+  await page.addInitScript(() => {
+    const container = navigator.serviceWorker
+    const register = container.register.bind(container)
+    window.installation = new Promise((resolve) => {
+      container.register = async (...args) => {
+        try {
+          const registration = await register(...args)
+          const worker = registration.installing || registration.waiting || registration.active
+          const tell = () => {
+            if (!worker || worker.state === 'redundant') resolve('failed')
+            else if (worker.state === 'activated') resolve('activated')
+          }
+          worker?.addEventListener('statechange', tell)
+          tell()
+          return registration
+        } catch (error) {
+          resolve(String(error))
+          throw error
+        }
+      }
+    })
+  })
+  const count = installations()
+  assert.equal(
+    await page.evaluate(async () => (await navigator.serviceWorker.getRegistration()).unregister()),
+    true,
+  )
+  await page.reload()
+  const result = await page.evaluate(() =>
+    Promise.race([window.installation, new Promise((ok) => setTimeout(ok, 30_000, 'no end after 30 s'))]),
+  )
+  assert.equal(result, 'activated', 'The same release was not installed again: ' + result)
+  assert.equal(installations(), count + 1, 'The old worker came back without a new installation')
+  assert.deepEqual((await copies()).map(({ name }) => name), [before[0].name])
+  await page.context().setOffline(true)
+  await page.reload()
+  await page.locator('.filmstrip').first().waitFor({ timeout: 8000 })
+  assert.equal(await page.locator('script[type="module"]').first().getAttribute('src'), script)
+  console.log('The same release installed again over its copy with index.html and opened offline')
+}
 async function test() {
   let servedOld = false
   let next = false
+  let installations = 0
   const workers = ['speech/recognize.js', 'speakers/identify.js', 'translation/translate.js']
   let oldPolicy = true
   const server = createServer((req, res) => {
@@ -29,6 +90,8 @@ async function test() {
         res.writeHead(200, { 'content-type': 'text/html' })
         return res.end('<title>Previous release</title>')
       }
+      // Only an installation asks for the editor page without navigating to it.
+      if (url.pathname === '/mattcut/' && req.headers['sec-fetch-mode'] !== 'navigate') installations++
       let bytes = readFileSync(resolve(dist, path))
       if (next && path === 'offline.js') {
         const [first, ...code] = bytes.toString().split('\n')
@@ -103,6 +166,7 @@ async function test() {
       await policies(),
       workers.map(() => "worker-src 'self'"),
     )
+    await sameReleaseAgain(page, script, () => installations)
     await page.context().setOffline(false)
     await page.waitForFunction(() => navigator.onLine && !!window.pollEditor)
     await page.evaluate(() => navigator.serviceWorker.ready.then((worker) => worker.update()).then(() => true))
