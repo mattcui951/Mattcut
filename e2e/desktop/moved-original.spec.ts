@@ -1,6 +1,7 @@
 import { changes, content, importAndMove, oneEdit, original, severalEdits } from '../moved'
 import { expect } from '../studio'
 import { test as base } from './app'
+import { Terminal } from './terminal'
 
 const test = base.extend<{ original: string }>({ original })
 
@@ -21,4 +22,16 @@ test('[ORIG-02] several edits are there after a restart when the original of an 
   await s.app.close()
   s = await launch(s.profile)
   expect(await content(s)).toEqual({ ratio: '9:16', shots: 2, titles: ['Holiday'], whole: true })
+})
+
+test('[ORIG-12] a change by command and its version have the video after the original was deleted', async ({ launch, original }) => {
+  const s = await launch(), t = new Terminal(s.profile)
+  await importAndMove(s, original, changes.deleted)
+  const [{ id: item }] = (await s.draft()).segments
+  expect((await t.ask('split', '--item', item, '--at', '1', '--project', 'current')).code).toBe(0)
+  await s.expectDraft(({ segments }) => segments.length, 2)
+  const { result } = await t.ask('project', 'versions', '--project', 'current')
+  expect((await t.ask('project', 'restore', '--version', result.versions[0].id, '--project', 'current')).code).toBe(0)
+  await s.expectDraft(({ segments }) => segments.length, 1)
+  expect(await content(s)).toMatchObject({ shots: 1, whole: true })
 })

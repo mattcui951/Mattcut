@@ -33,7 +33,7 @@ export async function importAndMove(s: Studio, file: string, change: (file: stri
 }
 const ratio = (s: Studio) => s.page.getByLabel('Canvas aspect ratio')
 /** Waits for the end of a save, whether it worked or not. */
-const settled = (s: Studio) => expect(s.page.locator('.saved')).toHaveText(/^(Saved locally|Unsaved)/)
+const settled = (s: Studio) => expect(s.page.locator('.saved')).toHaveText(/^(Saved locally|Not saved)$/)
 
 export async function oneEdit(s: Studio) {
   await ratio(s).selectOption('9:16')
