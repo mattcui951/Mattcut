@@ -522,6 +522,8 @@ test('[DRAFT-18] a missing copy of a project that is not open is remembered, and
   await s.click('Retry save')
   await expect(word(s)).toHaveText('Connected')
   await expect(status(s)).toHaveText('Draft saved to folder.')
+  await expect(panel(s)).not.toContainText('Folder save failed')
+  await expect(s.button('Retry save')).toHaveCount(0)
   expect(names(folder)).toEqual(['Harbor Walk', 'Teton Sunrise'])
   expect(copies(folder)[basename(file)]).toBe('Harbor Walk')
   const after = await s.draft('Harbor Walk')

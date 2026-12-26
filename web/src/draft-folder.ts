@@ -246,6 +246,12 @@ export class DraftQueue {
   private timer?: ReturnType<typeof setTimeout>
   private active: { folder: DraftFolder; controller: AbortController } | null = null
   private writing = false
+  /** The project that is written at this moment. */
+  private current?: string
+  /** What is missing, or the word for it, may have changed. */
+  changed = () => {}
+  /** MattCut has access again, so everything that is missing is tried with the next start. */
+  reconnected = false
   /** The folder was just chosen and has no copy yet, so every error is reported at once. */
   justChosen = false
 
@@ -262,6 +268,13 @@ export class DraftQueue {
     return [...this.failures.values()].filter(({ shown }) => shown).map(({ mark }) => mark)
   }
 
+  /** Whether the copies are there. A project that waits for the timer of its next try is not being saved. */
+  get word() {
+    const { missing } = this
+    if (!missing.length) return 'Connected'
+    return missing.every(({ id }) => this.queue.has(id) || this.current === id) ? 'Saving…' : 'Not saving'
+  }
+
   /** Takes over what failed before MattCut was started. */
   async load() {
     const marks = await this.marks.all()
@@ -275,7 +288,8 @@ export class DraftQueue {
     if (this.active?.folder === folder) return
     this.stop()
     this.active = { folder, controller: new AbortController() }
-    if (this.justChosen) this.queueMissing()
+    if (this.justChosen || this.reconnected) this.queueMissing()
+    this.reconnected = false
   }
 
   /** Ends all writing. What failed is still known. */
@@ -295,9 +309,14 @@ export class DraftQueue {
     clearTimeout(this.timer)
     clearTimeout(this.failures.get(project.id)?.timer)
     this.deleted.delete(project.id)
-    this.queue.set(project.id, project)
+    this.put(project.id, project)
     if (now) void this.flush()
     else this.timer = setTimeout(() => void this.flush(), 650)
+  }
+
+  private put(id: string, project?: Project) {
+    this.queue.set(id, project)
+    this.changed()
   }
 
   /** Writes the open project and every one whose copy is missing. */
@@ -309,7 +328,7 @@ export class DraftQueue {
   private queueMissing() {
     this.failures.forEach(({ timer }, id) => {
       clearTimeout(timer)
-      if (!this.queue.has(id)) this.queue.set(id, undefined)
+      if (!this.queue.has(id)) this.put(id)
     })
   }
 
@@ -345,7 +364,7 @@ export class DraftQueue {
     // A newer state that came in meanwhile is the next try.
     if (again && !this.queue.has(id))
       failure.timer = setTimeout(() => {
-        this.queue.set(id, project)
+        this.put(id, project)
         void this.flush()
       }, pauses[count])
     this.failures.set(id, failure)
@@ -361,6 +380,7 @@ export class DraftQueue {
         const target = this.active
         const [id, queued] = this.queue.entries().next().value!
         this.queue.delete(id)
+        this.current = id
         let project = queued
         try {
           project ??= await this.stored(id)
@@ -368,7 +388,9 @@ export class DraftQueue {
           const moved = project && (await this.write(target.folder, project, target.controller.signal))
           if (this.active !== target) continue
           this.settle(id)
-          if (project) this.justChosen = false
+          // A deleted project was not written.
+          if (!project) continue
+          this.justChosen = false
           this.saved(moved)
         } catch (error) {
           const denied =
@@ -384,6 +406,9 @@ export class DraftQueue {
             this.stop()
           }
           this.failed(error, denied)
+        } finally {
+          this.current = undefined
+          this.changed()
         }
       }
     } finally {

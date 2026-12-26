@@ -1,5 +1,5 @@
 import { FolderOpen } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { Draft, Project } from './project'
 import {
   chooseDraftFolder,
@@ -36,34 +36,38 @@ export function useDraftFolder(
   const [folder, setFolder] = useState<DraftFolder | null>(null)
   /** MattCut has access to the folder. */
   const [connected, setConnected] = useState(false)
-  /** The projects whose newest copy is missing. */
-  const [missing, setMissing] = useState<DraftQueue['missing']>([])
-  /** No copies arrive since the last one that was saved. */
-  const [trouble, setTrouble] = useState(false)
+  /** The projects whose newest copy is missing, and the word for it. */
+  const [{ missing, word }, setCopies] = useState<Pick<DraftQueue, 'missing' | 'word'>>({ missing: [], word: 'Connected' })
+  /** MattCut has no access to the folder. */
+  const [noAccess, setNoAccess] = useState(false)
+  /** Lasts until no copy is missing any more. */
+  const trouble = noAccess || (connected && missing.length > 0)
   /** The notice about the present trouble was shown. */
   const told = useRef(false)
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState(false)
   const [status, setStatus] = useState('')
   const supported = supportsDraftFolder()
-  const [queue] = useState<DraftQueue>(
-    () =>
-      new DraftQueue(
-        (moved) => {
-          showMissing(true)
-          setStatus((shown) => (moved ? movedStatus[moved] : isMoved(shown) ? shown : copySaved))
-        },
-        (_error, denied) => {
-          showMissing(!denied)
-          if (denied) setConnected(false)
-          setStatus((shown) => (denied ? 'Folder access expired. Reconnect to resume.' : isMoved(shown) ? shown : ''))
-        },
-      ),
-  )
-  function showMissing(granted: boolean) {
-    setMissing(queue.missing)
-    setTrouble(!granted || queue.missing.length > 0)
-  }
+  const [queue] = useState(() => {
+    const queue = new DraftQueue(
+      (moved) => setStatus((shown) => (moved ? movedStatus[moved] : isMoved(shown) ? shown : copySaved)),
+      (_error, denied) => {
+        if (denied) {
+          setConnected(false)
+          setNoAccess(true)
+        }
+        setStatus((shown) => (denied ? 'Folder access expired. Reconnect to resume.' : isMoved(shown) ? shown : ''))
+      },
+    )
+    queue.changed = () => {
+      const { missing, word } = queue
+      // Every edit comes here, and mostly nothing is new.
+      setCopies((old) =>
+        old.word === word && old.missing.length === missing.length && old.missing.every((one, i) => one === missing[i]) ? old : { missing, word },
+      )
+    }
+    return queue
+  })
   const previousId = useRef(p.id)
   const updates = useRef<BroadcastChannel | null>(null)
 
@@ -75,20 +79,21 @@ export function useDraftFolder(
     channel.onmessage = () => {
       queue.stop()
       setConnected(false)
-      setTrouble(false)
+      setNoAccess(false)
       setFolder(null)
       setStatus('Folder settings changed in another tab. Folder saves here are paused.')
     }
     void (async () => {
       try {
         await queue.load().catch(() => {})
+        queue.changed()
         const saved = await readDraftFolder()
         if (!saved || !mounted) return
         setFolder(saved)
         const permission = await folderPermission(saved)
         if (!mounted) return
         setConnected(permission === 'granted')
-        showMissing(permission === 'granted')
+        setNoAccess(permission !== 'granted')
       } catch {
         if (mounted) setStatus('Could not load the saved folder. Choose a folder to try again.')
       } finally {
@@ -103,7 +108,8 @@ export function useDraftFolder(
     }
   }, [supported])
 
-  useEffect(() => {
+  // Before the browser paints, so that the word is never one from before the project was queued.
+  useLayoutEffect(() => {
     if (!ready || !connected || !folder) return
     queue.start(folder)
     queue.add(p, previousId.current !== p.id)
@@ -113,17 +119,18 @@ export function useDraftFolder(
   useEffect(() => {
     // The open project is no deleted one, also when the list is older.
     for (const { id, deleted } of drafts) if (deleted && id !== p.id) queue.forget(id)
-    if (connected) showMissing(true)
+    queue.changed()
   }, [drafts])
 
   useEffect(() => {
     if (shown) say((notice) => notice.replace(noCopies, '').trim())
     if (!trouble) told.current = false
     // Not before the first project is open, because opening one clears the notice.
-    if (!ready || shown || !trouble || told.current) return
+    // The queue already knows about a write that began with this very change.
+    if (!ready || shown || !trouble || queue.word === 'Saving…' || told.current) return
     told.current = true
     say((notice) => (notice ? notice + (/[.?!]$/.test(notice) ? ' ' : '. ') + noCopies : noCopies))
-  }, [ready, shown, trouble])
+  }, [ready, shown, trouble, word])
 
   async function changeFolder() {
     setBusy(true)
@@ -138,7 +145,7 @@ export function useDraftFolder(
       queue.justChosen = true
       setFolder(next)
       setConnected(granted)
-      showMissing(granted)
+      setNoAccess(!granted)
       setStatus(granted ? '' : 'Folder access was not granted.')
     } catch (error) {
       if (!(error instanceof DOMException) || error.name !== 'AbortError') {
@@ -155,7 +162,8 @@ export function useDraftFolder(
     try {
       const permission = await reconnectFolder(folder)
       setConnected(permission === 'granted')
-      showMissing(permission === 'granted')
+      queue.reconnected = permission === 'granted'
+      setNoAccess(permission !== 'granted')
       setStatus(permission === 'granted' ? '' : 'Folder access was not granted.')
     } catch {
       setStatus('Could not reconnect. Choose the drafts folder again.')
@@ -172,7 +180,7 @@ export function useDraftFolder(
       queue.stop()
       setFolder(null)
       setConnected(false)
-      setTrouble(false)
+      setNoAccess(false)
       setStatus('Folder saving stopped. Existing files are still in the folder.')
     } catch {
       setStatus('Could not stop folder saving. Try again.')
@@ -181,9 +189,10 @@ export function useDraftFolder(
     }
   }
 
-  const failed = connected && missing.length > 0
+  const failed = connected && word === 'Not saving'
   const named = missing.map((one) => ({ ...one, name: one.id === p.id ? p.name : (drafts.find(({ id }) => id === one.id)?.name ?? one.name) }))
-  const text = failed ? [missingCopies(named), status !== copySaved && status].filter(Boolean).join(' ') : status
+  const ownStatus = connected && missing.length > 0 && status === copySaved ? '' : status
+  const text = failed ? `${missingCopies(named)} ${ownStatus}`.trim() : ownStatus
   const panel = (
     <section className="draft-folder" aria-label="Drafts folder">
       <h3>Drafts folder</h3>
@@ -197,7 +206,7 @@ export function useDraftFolder(
           <FolderOpen size={14} aria-hidden="true" />
           <strong title={folder.directory.name}>{folder.directory.name}</strong>
           <span className={connected && !failed ? undefined : 'draft-folder-trouble'}>
-            {!connected ? 'Access needed' : failed ? 'Not saving' : 'Connected'}
+            {connected ? word : 'Access needed'}
           </span>
         </div>
       )}

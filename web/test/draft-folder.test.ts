@@ -612,7 +612,7 @@ test('Retry save writes the open project and every one whose copy is missing, as
   const open = { ...blank(), id: 'c', name: 'Open' }
   queue.retry(open)
   // The one that is not stored any more is not written, and nothing is missing of it.
-  assert.deepEqual(await pass(0), ['a One by command', 'saved', 'saved', 'saved', 'c Open', 'saved'])
+  assert.deepEqual(await pass(0), ['a One by command', 'saved', 'c Open', 'saved'])
   assert.deepEqual(missing(), [])
 
   add('b', 'Other', true)
@@ -746,4 +746,93 @@ test('the marks are stored beside the folder, one for each project', async (t) =
   next.forget('a')
   await rest()
   assert.deepEqual([...settings.keys()], ['folder', 'folder/a/moved', 'failed/b'])
+})
+
+/** Every word that the panel shows from now on, each once in a row. */
+function words(queue: DraftQueue) {
+  const seen: string[] = []
+  queue.changed = () => void (seen.at(-1) !== queue.word && seen.push(queue.word))
+  return () => seen.splice(0)
+}
+
+test('says Saving… while every missing copy is queued or written, and Not saving between the tries', async (t) => {
+  const { add, during, fails, pass, queue } = queued(t), seen = words(queue)
+  add('a', 'One')
+  await pass(650)
+  assert.deepEqual(seen(), ['Connected'])
+  queue.justChosen = true
+  fails.set('a', 'InvalidStateError')
+  add('a', 'Two', true)
+  await pass(0)
+  // It waits for the timer of its next try now.
+  assert.deepEqual(seen(), ['Connected', 'Not saving'])
+  during.write = () => assert.equal(queue.word, 'Saving…')
+  await pass(2000)
+  assert.deepEqual(seen(), ['Saving…', 'Not saving'])
+  add('a', 'Edited')
+  assert.equal(queue.word, 'Saving…')
+  await pass(650)
+  assert.deepEqual(seen(), ['Saving…', 'Not saving'])
+  fails.clear()
+  add('a', 'Edited again', true)
+  await pass(0)
+  assert.deepEqual(seen(), ['Saving…', 'Connected'])
+})
+
+test('says Not saving as soon as one missing copy is neither queued nor written', async (t) => {
+  const { add, fails, pass, queue, states } = queued(t), seen = words(queue)
+  fails.set('a', 'NotFoundError').set('b', 'NotFoundError')
+  add('a', 'One', true)
+  add('b', 'Other', true)
+  await pass(0)
+  seen()
+  states.set('a', 'One').set('b', 'Other')
+  add('b', 'Other', true)
+  await pass(0)
+  assert.deepEqual(seen(), ['Not saving'])
+  // Both are queued, and the first one fails again.
+  fails.delete('b')
+  queue.retry({ ...blank(), id: 'b', name: 'Other' })
+  await pass(0)
+  assert.deepEqual(seen(), ['Not saving', 'Saving…', 'Not saving'])
+  fails.clear()
+  queue.retry({ ...blank(), id: 'b', name: 'Other' })
+  await pass(0)
+  assert.deepEqual(seen(), ['Saving…', 'Connected'])
+})
+
+for (const [what, begin, word, writes] of [
+  ['a restart with the open project missing', () => {}, 'Saving…', ['a One', 'saved']],
+  ['a restart with another project missing', () => {}, 'Not saving', ['b Open', 'saved']],
+  ['Change folder', (queue) => { queue.justChosen = true }, 'Saving…', ['a One', 'saved', 'b Open', 'saved']],
+  ['Reconnect', (queue) => { queue.reconnected = true }, 'Saving…', ['a One', 'saved', 'b Open', 'saved']],
+] as [string, (queue: DraftQueue) => void, string, string[]][])
+  test(`says ${word} after ${what}`, async (t) => {
+    const before = queued(t)
+    before.fails.set('a', 'NotFoundError')
+    before.add('a', 'One', true)
+    await before.pass(0)
+    before.queue.stop()
+    const { add, pass, queue, states } = queued(t, before), open = writes.length === 2 ? writes[0] : 'b Open'
+    states.set('a', 'One')
+    await queue.load()
+    begin(queue)
+    queue.start({ id: 'other' } as DraftFolder)
+    add(...(open.split(' ') as [string, string]), true)
+    assert.equal(queue.word, word)
+    assert.deepEqual(await pass(60_000), writes)
+    assert.equal(queue.word, word === 'Saving…' ? 'Connected' : 'Not saving')
+  })
+
+test('a marked project that is gone loses its mark, and nothing is said to be saved', async (t) => {
+  const { add, fails, pass, queue, store } = queued(t)
+  fails.set('a', 'NotFoundError')
+  add('a', 'One', true)
+  await pass(0)
+  queue.reconnected = true
+  queue.start({ id: 'other' } as DraftFolder)
+  add('b', 'Open')
+  fails.set('b', 'NotFoundError')
+  assert.deepEqual(await pass(650), ['b Open', 'failed NotFoundError'])
+  assert.deepEqual([...store.kept.keys()], ['b'])
 })
