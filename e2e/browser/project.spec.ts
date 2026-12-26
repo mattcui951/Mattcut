@@ -377,6 +377,7 @@ test.describe('Drafts folder', () => {
     await s.idle()
     await s.click('Projects')
     await expect(page.locator('.draft-folder')).toContainText('Access needed')
+    await expect(page.locator('.draft-folder-path span')).toHaveCSS('color', 'rgb(255, 145, 109)')
     await page.evaluate(() => { (window as unknown as { refuse: boolean }).refuse = true })
     await s.click('Reconnect')
     await expect(page.locator('.draft-folder')).toContainText('Folder access was not granted.')

@@ -186,7 +186,9 @@ export function useDraftFolder(
         <div className="draft-folder-path">
           <FolderOpen size={14} aria-hidden="true" />
           <strong title={folder.directory.name}>{folder.directory.name}</strong>
-          <span>{!connected ? 'Access needed' : failed ? 'Not saving' : 'Connected'}</span>
+          <span className={connected && !failed ? undefined : 'draft-folder-trouble'}>
+            {!connected ? 'Access needed' : failed ? 'Not saving' : 'Connected'}
+          </span>
         </div>
       )}
       {supported && (

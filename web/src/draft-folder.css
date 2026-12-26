@@ -28,6 +28,9 @@
   color: var(--muted);
   font-size: 11px;
 }
+.draft-folder-path .draft-folder-trouble {
+  color: var(--accent);
+}
 .draft-folder-actions {
   display: flex;
   flex-wrap: wrap;

@@ -27,6 +27,11 @@ const copies = (folder: string) =>
 const names = (folder: string) => Object.values(copies(folder)).sort()
 const panel = (s: DesktopStudio) => s.page.locator('.draft-folder')
 const word = (s: DesktopStudio) => panel(s).locator('.draft-folder-path span')
+/** The word is there, in the colour of the app's error texts. */
+async function notSaving(s: DesktopStudio, timeout?: number) {
+  await expect(word(s)).toHaveText('Not saving', { timeout })
+  await expect(word(s)).toHaveCSS('color', 'rgb(255, 145, 109)')
+}
 const status = (s: DesktopStudio) => panel(s).getByRole('status')
 const rename = (s: DesktopStudio, name: string) => s.page.getByLabel('Project name').fill(name)
 
@@ -73,6 +78,7 @@ test('[DRAFT-06] copies arrive in a real folder, also after a restart, and open 
   await choose(s, folder)
   await expect.poll(() => names(folder)).toEqual(['Untitled edit'])
   await expect(word(s)).toHaveText('Connected')
+  await expect(word(s)).toHaveCSS('color', 'rgb(172, 175, 185)')
   await rename(s, 'First')
   await expect.poll(() => names(folder)).toEqual(['First'])
   const [file] = Object.keys(copies(folder))
@@ -112,7 +118,7 @@ test('[DRAFT-07] a missing folder is reported once, and saving goes on when it i
   rmSync(folder, { recursive: true })
   await rename(s, 'Missing')
   await expect(status(s)).toHaveText('Folder save failed. The folder is missing. Bring it back or choose another one.')
-  await expect(word(s)).toHaveText('Not saving')
+  await notSaving(s)
   await closeProjects(s)
   await expect(s.notice).toHaveText(noCopies)
   await expect(s.notice).toHaveCount(0, { timeout: 12_000 })
@@ -130,7 +136,7 @@ test('[DRAFT-07] a missing folder is reported once, and saving goes on when it i
   expect(names(folder)).toEqual(['Still missing'])
   rmSync(folder, { recursive: true })
   await rename(s, 'Missing again')
-  await expect(word(s)).toHaveText('Not saving')
+  await notSaving(s)
   await closeProjects(s)
   await expect(s.notice).toHaveText(noCopies)
 })
@@ -143,7 +149,7 @@ test('[DRAFT-08] a folder that may not be written to is reported', async ({ app:
   try {
     await choose(s, folder)
     await expect(status(s)).toHaveText('Folder save failed. MattCut cannot write there. The folder may be read-only, or another program may be using the file.', { timeout: 5000 })
-    await expect(word(s)).toHaveText('Not saving')
+    await notSaving(s)
     await closeProjects(s)
     await expect(s.notice).toHaveText(noCopies)
   } finally {
@@ -187,7 +193,7 @@ test('[DRAFT-10] a full disk is reported, and the last copy stays', async ({ app
   })
   await rename(s, 'Too large')
   await expect(status(s)).toHaveText('Folder save failed. There is not enough free space.')
-  await expect(word(s)).toHaveText('Not saving')
+  await notSaving(s)
   await closeProjects(s)
   await expect(s.notice).toHaveText(noCopies)
   expect(names(folder)).toEqual(['Untitled edit'])
@@ -355,7 +361,7 @@ test('[DRAFT-14] a file that stays in use is reported after three tries', async 
   await expect.poll(() => closed(s)).toBe(2)
   await expect(word(s)).toHaveText('Connected')
   await expect(status(s)).toHaveText('Draft saved to folder.')
-  await expect(word(s)).toHaveText('Not saving', { timeout: 15_000 })
+  await notSaving(s, 15_000)
   await expect(status(s)).toHaveText('Folder save failed. MattCut cannot write there. The folder may be read-only, or another program may be using the file.')
   expect(await closed(s)).toBe(3)
   expect(names(folder)).toEqual(['Untitled edit'])
@@ -370,7 +376,7 @@ test('[DRAFT-15] the notice does not cover the reason in the panel, and is shown
   // Trouble that begins and ends while the dialog is open is not said.
   renameSync(folder, away)
   await rename(s, 'Away')
-  await expect(word(s)).toHaveText('Not saving')
+  await notSaving(s)
   await expect(s.notice).toHaveCount(0)
   renameSync(away, folder)
   await s.click('Retry save')
@@ -382,7 +388,7 @@ test('[DRAFT-15] the notice does not cover the reason in the panel, and is shown
   await openByName()
   renameSync(folder, away)
   await rename(s, 'Away again')
-  await expect(word(s)).toHaveText('Not saving')
+  await notSaving(s)
   await expect(s.notice).toHaveCount(0)
   await closeProjects(s)
   await expect(s.notice).toHaveText(noCopies)
