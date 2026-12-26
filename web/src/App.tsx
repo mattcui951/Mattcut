@@ -282,8 +282,8 @@ export default function App() {
     }).catch(error)
   }
   /** Opens a project in place of the present one. In the desktop app the present one is saved and a command has finished with the new one before. */
-  const project = (n: Project, revision?: number) => (desk ? desk.open(n.id, () => show(n, revision)) : void show(n, revision))
-  function show(n: Project, revision?: number) {
+  const project = (n: Project, revision?: number, panel: typeof modal = '') => (desk ? desk.open(n.id, () => show(n, revision, panel)) : void show(n, revision, panel))
+  function show(n: Project, revision?: number, panel: typeof modal = '') {
     session.open(n, revision)
     place(currentSequence(session.project).playhead)
     setIds([])
@@ -295,7 +295,7 @@ export default function App() {
         ? offlineMedia
         : '',
     )
-    open('')
+    open(panel)
     tab('preview')
   }
   function error(e: unknown) {
@@ -383,12 +383,11 @@ export default function App() {
       const last = await latestDraft(), next = last ? await read(last.id) : { project: newProject(), revision: 0 }
       // The list is read right after this, and has to find the new project.
       if (!last) await saveProject(next.project)
-      await project(next.project, next.revision)
+      await project(next.project, next.revision, 'files')
     } catch (e) {
-      await project(newProject())
+      await project(newProject(), 0, 'files')
       error(e)
     }
-    open('files')
   }
   useEffect(() => {
     if (!msg) return
