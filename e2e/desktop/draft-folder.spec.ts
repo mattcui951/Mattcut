@@ -760,6 +760,32 @@ test('[DRAFT-22] a copy that was being written when MattCut was closed is writte
   await expect(s.notice).toHaveCount(0)
 })
 
+test('[DRAFT-23] a number that is still being typed when the window closes reaches the folder with the next start', async ({ launch, folder }) => {
+  test.setTimeout(120_000)
+  const s = await launch(), t = new Terminal(s.profile)
+  await twoProjects(s, folder)
+  const other = (await s.draft('Other')).id
+  await closeProjects(s)
+  await expect.poll(async () => (await keys(s)).filter((key) => key.startsWith('waiting/'))).toEqual([])
+  await s.page.getByLabel('Length (s)').fill('1.5')
+  const closed = s.app.waitForEvent('close')
+  // The cross, because a page that closes itself is not asked.
+  await s.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find((one) => one.webContents.getURL() === 'mattcut://app/mattcut/')!.close()).catch(() => {})
+  await closed
+  const lengths = () => Object.keys(copies(folder)).map((name) => {
+    const data = readFileSync(join(folder, name)), { scene } = JSON.parse(data.toString('utf8', 12, 12 + data.readUInt32BE(8)))
+    return scene.name === 'Before' ? scene.segments[0].end - scene.segments[0].start : 0
+  })
+  expect(lengths()).not.toContain(1.5)
+  try {
+    expect((await t.ask('project', 'open', '--project', other)).code).toBe(0)
+    await expect.poll(lengths, { timeout: 15_000 }).toContain(1.5)
+    expect((await t.ask('state', '--project', 'current')).project.name).toBe('Other')
+  } finally {
+    await t.end()
+  }
+})
+
 test('[DRAFT-22] an edit while Stop folder saves removes the notes starts no new copy', async ({ app: s, folder }) => {
   await start(s)
   await choose(s, folder)
