@@ -8,6 +8,7 @@ import { footage, opened, outside } from './compounds'
 import { deletedAt, keptFor, takeBack, throwAway } from './trash'
 import { isDesktop } from './popover'
 import { pace } from './pace'
+import { link } from './same-file'
 import { filesOf, Versions, type SavedProject } from './versions'
 
 export type Media = Clip & {
@@ -327,17 +328,28 @@ export function recordOf(open: Project, revision: number): Saved & { revision: n
 }
 /** The bytes of media in a record. Linked files are not in it. */
 const mediaIn = (value: Saved | BinaryDraft) => 'packed' in value ? value.packed.byteLength : [...new Set(filesOf(value))].reduce((sum, { size }) => sum + size, 0)
+/** The files of the page of which each record has the copies, in the same order, by the revision of the record. A strong reference would keep the space of removed files. */
+const sources = new Map<string, Map<number, WeakRef<File>[]>>()
+const source = (id: string, revision: number, files: File[]) => sources.set(id, new Map(sources.get(id)).set(revision, files.map((file) => new WeakRef(file))))
 async function writeProject(open: Project, revision: number, byCommand: boolean) {
   const p = outside(open), record = recordOf(open, revision)
   const base = await db()
-  const store = (value: Saved | BinaryDraft) =>
+  const store = (value: Saved | BinaryDraft, files: File[]) =>
     pace.save(mediaIn(value), () => new Promise<void>((ok, bad) => {
-      const tx = base.transaction('projects', 'readwrite')
-      tx.oncomplete = () => ok()
-      tx.onabort = () => bad(tx.error)
+      const tx = base.transaction('projects', 'readwrite'), before = sources.get(p.id)
+      // It can throw, and then there is no new record.
       tx.objectStore('projects').put(value)
+      source(p.id, revision, files)
+      tx.oncomplete = () => {
+        sources.set(p.id, new Map([[revision, sources.get(p.id)!.get(revision)!]]))
+        ok()
+      }
+      tx.onabort = () => {
+        sources.set(p.id, before ?? new Map())
+        bad(tx.error)
+      }
     }))
-  const put = (value: Saved | BinaryDraft) => versions ? versions.save(value, byCommand, () => store(value)) : store(value)
+  const put = (value: Saved | BinaryDraft, files = filesOf(value)) => versions ? versions.save(value, byCommand, () => store(value, files)) : store(value, files)
   const hasAudioFiles = (timeline: TimelineData) => timeline.audio?.length || timeline.song?.file
   const hasFiles =
     p.clips.some((c) => c.file) ||
@@ -351,9 +363,9 @@ async function writeProject(open: Project, revision: number, byCommand: boolean)
       if (e instanceof DOMException && e.name === 'QuotaExceededError') throw e
     }
   }
-  const packed = await (await packageProject(p, true)).arrayBuffer()
+  const files: File[] = [], packed = await (await packageProject(p, true, files)).arrayBuffer()
   const { id, name, updated, upgradedFrom } = record
-  const message = await put({ id, name, updated, upgradedFrom, formatVersion, revision, packed })
+  const message = await put({ id, name, updated, upgradedFrom, formatVersion, revision, packed }, files)
   binaryOnly = true
   return message
 }
@@ -458,10 +470,16 @@ async function saved(id: string) {
     req.onerror = () => bad(req.error)
   })
 }
-/** The files of a saved project. */
+const filesFrom = async (p: Saved | BinaryDraft) => 'packed' in p ? filesIn(new Blob([p.packed])) : filesOf(p)
+/** The files of a saved project. Each is linked to the file of the page that was saved in its place. */
 export async function storedFiles(id: string): Promise<File[]> {
   const p = await saved(id)
-  return !p ? [] : 'packed' in p ? filesIn(new Blob([p.packed])) : filesOf(p)
+  if (!p) return []
+  // Before anything else is awaited, because a save that ends forgets the record before it.
+  const known = sources.get(id)?.get(p.revision ?? 0), files = await filesFrom(p)
+  // One that the page let go of still says that the copy belongs to no other file.
+  if (known?.length === files.length) files.forEach((copy, i) => link(copy, known[i].deref() ?? new Blob()))
+  return files
 }
 /** The states from before changes by commands. The website has none. */
 export const versions = isDesktop ? new Versions(saved) : undefined
@@ -481,6 +499,7 @@ export async function restore(id: string): Promise<{ project: Project; revision:
   const p = await saved(id)
   if (!p) throw Error('That local project is unavailable.')
   versions?.remember(id, p.updated, filesOf(p))
+  if (!sources.get(id)?.has(p.revision ?? 0)) source(id, p.revision ?? 0, await filesFrom(p))
   return revive(p)
 }
 async function revive(p: Saved | BinaryDraft): Promise<{ project: Project; revision: number }> {
