@@ -246,6 +246,10 @@ footer,
 .saved svg {
   color: var(--mint);
 }
+.not-saved,
+.not-saved svg {
+  color: var(--accent);
+}
 .export {
   margin-left: 9px;
   min-height: 34px;

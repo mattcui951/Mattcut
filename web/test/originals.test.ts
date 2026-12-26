@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { mock, test, type TestContext } from 'node:test'
 import { copiedWith, copyItems, pasteItems, type Copied } from '../src/clipboard'
 import { save } from '../src/commands/answering'
-import { keepsTrying, losesChanges, MissingFiles, noProjectFile, notFound } from '../src/not-saved'
+import { losesChanges, MissingFiles, noProjectFile, notFound } from '../src/not-saved'
 import type { Project, Song } from '../src/project'
 import { createSequence } from '../src/sequences'
 import { Session } from '../src/session'
@@ -162,7 +162,7 @@ test('a file that was never stored is named until it is back or out of the proje
   reading.gone.add(one.file!)
   const text = `“one.mp4” was ${moved} it. Your last changes are not saved. Put the file back, or remove it from the project.`
   await assert.rejects(edit(session, add), { message: text })
-  assert.deepEqual([session.status, session.trouble, session.project.clips.includes(one)], ['Not saved', { text, asFile: false }, true])
+  assert.deepEqual([session.status, session.trouble, session.project.clips.includes(one)], ['Not saved', { text, reason: `“one.mp4” was ${moved} it. Put the file back, or remove it from the project.`, asFile: false }, true])
   await assert.rejects(save(session), { code: 5, message: 'The change was made, but it could not be saved. ' + text })
   await assert.rejects(command(session, sets(2)), { code: 5, message: 'No version could be saved before the change, so nothing was changed. ' + text })
   reading.gone.delete(one.file!)
@@ -221,7 +221,7 @@ async function failing(t: TestContext, error?: Error) {
 
 test('a save that failed is tried again after 5 s, 15 s and then every 60 s, and from the start after one that worked', async (t) => {
   const { state, session, after } = await failing(t, Error('Broken.'))
-  assert.deepEqual([state.tries, session.status, session.trouble], [1, 'Not saved', { text: keepsTrying, asFile: true }])
+  assert.deepEqual([state.tries, session.status, session.trouble], [1, 'Not saved', { text: 'Your last changes are not saved. MattCut keeps trying. To be safe, save the project as a file.', reason: 'MattCut keeps trying. To be safe, save the project as a file.', asFile: true }])
   const times = [[4999, 1], [1, 2], [14_999, 2], [1, 3], [59_999, 3], [1, 4], [59_999, 4], [1, 5]]
   for (const [ms, tries] of times) assert.equal(await after(ms), tries)
   state.error = undefined
@@ -262,7 +262,7 @@ test('an edit and the window that comes to the front try again at once, and the 
 test('a full disk is tried again only by an edit and the window, not by the clock', async (t) => {
   const { state, session, after } = await failing(t, new DOMException('Full.', 'QuotaExceededError'))
   const text = 'There is not enough free space, so your last changes are not saved. Free some space, or save the project as a file on another drive.'
-  assert.deepEqual([session.trouble, await after(600_000)], [{ text, asFile: true }, 1])
+  assert.deepEqual([session.trouble, await after(600_000)], [{ text, reason: text, asFile: true }, 1])
   await assert.rejects(session.saved(), { message: text })
   session.retry()
   await settled()
@@ -282,6 +282,7 @@ test('the texts name each file once', () => {
   assert.equal(text(a, b), `“a.mp4” and “b.mp4” were ${moved} them. ${back}`)
   assert.equal(text(a, b, c), `“a.mp4”, “b.mp4” and “c.mp4” were ${moved} them. ${back}`)
   assert.equal(text(a, b, c, d), `“a.mp4”, “b.mp4” and 2 more files were ${moved} them. ${back}`)
+  assert.equal(new MissingFiles([a, b]).reason, `“a.mp4” and “b.mp4” were ${moved} them. Put the files back, or remove them from the project.`)
   assert.equal(noProjectFile(notFound([a])), 'The project file was not made, because “a.mp4” cannot be found. Put the file back, or remove it from the project.')
   assert.equal(noProjectFile(notFound([a, b])), 'The project file was not made, because “a.mp4” and “b.mp4” cannot be found. Put the files back, or remove them from the project.')
   assert.equal(losesChanges('Trip'), 'Your last changes in “Trip” are not saved. If you open another project now, they are lost.')

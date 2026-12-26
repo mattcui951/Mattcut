@@ -149,6 +149,16 @@ test('[STATE-05] a failed save is shown until one works, and other notices come 
   await expect(page.locator('.saved')).toHaveText('Not saved')
   const trouble = s.notice.filter({ hasText: 'There is not enough free space, so your last changes are not saved. Free some space, or save the project as a file on another drive.' })
   await expect(trouble.getByRole('button')).toHaveText(['Try again', 'Save as file'])
+  // The words and the disk have the colour of an error, but not while a save runs or after one that worked.
+  const failed = 'rgb(255, 145, 109)', colours = () => page.locator('.saved, .saved svg').evaluateAll((all) => all.map((one) => getComputedStyle(one).color))
+  expect(await colours()).toEqual([failed, failed])
+  for (const [button, panel] of [['Projects', 'Projects'], ['Export', 'Export video'], ['Keyboard shortcuts and help', 'Editor help'], ['Settings', 'Settings']]) {
+    await s.click(button)
+    await expect(s.dialog(panel)).toBeVisible()
+    await expect(trouble).toHaveCount(0)
+    await page.keyboard.press('Escape')
+    await expect(trouble).toBeVisible()
+  }
   await s.shots.first().click()
   await page.keyboard.press('Control+c')
   const other = s.notice.filter({ hasText: 'Shot copied' })
@@ -167,6 +177,7 @@ test('[STATE-05] a failed save is shown until one works, and other notices come 
   await trouble.getByRole('button', { name: 'Try again' }).click()
   await s.saved()
   await expect(trouble).toHaveCount(0)
+  expect(await colours()).not.toContain(failed)
 })
 
 test('[STATE-07] a progress overlay covers the editor while files are read', async ({ studio: s, page }) => {

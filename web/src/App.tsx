@@ -37,7 +37,7 @@ import { LinkedMedia } from './LinkedMedia'
 import { Capture } from './Capture'
 import { useDraftFolder } from './DraftFolder'
 import { LeaveDialog } from './LeaveDialog'
-import { noProjectFile, notDuplicated } from './not-saved'
+import { noProjectFile, notDuplicated, notSaved } from './not-saved'
 import { forProjectFile } from './originals'
 import { followMain, patchShot, stepLayer } from './editing'
 import { AngleGrid } from './AngleGrid'
@@ -1237,7 +1237,7 @@ export default function App() {
           <span>{p.name || 'Untitled edit'}</span>
           <ChevronDown size={15} />
         </button>
-        <div className="saved" title="Stored in this browser on this device">
+        <div className={saved === notSaved ? 'saved not-saved' : 'saved'} title="Stored in this browser on this device">
           <HardDrive size={14} />
           {saved}
         </div>
@@ -1349,7 +1349,8 @@ export default function App() {
         />
         {layout === 'tall' ? [inspector, viewer] : [viewer, inspector]}
         <div className="notices">
-          {trouble && (
+          {/* A panel is not covered for as long as the trouble lasts. */}
+          {trouble && !modal && (
             <div className="notice" role="status">
               <span>{trouble.text}</span>
               <button className="soft" onClick={() => session.retry()}>
@@ -1711,7 +1712,7 @@ export default function App() {
           </section>
         </div>
       )}
-      {answer && <LeaveDialog name={p.name || 'Untitled edit'} save={saveNow} saveFile={saveFile} done={answer} />}
+      {answer && <LeaveDialog name={p.name || 'Untitled edit'} reason={trouble?.reason} save={saveNow} saveFile={saveFile} done={answer} />}
       {(busy || drag) && (
         <div className="shade wait">
           {busy ? (

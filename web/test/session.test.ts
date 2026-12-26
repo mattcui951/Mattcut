@@ -191,7 +191,8 @@ test('a save that fails shows it, and says more when the original of an old draf
   const { session } = opened({ ...example(), upgradedFrom: 'old' }, () => (failure ? Promise.reject(failure) : Promise.resolve()))
   await settled()
   assert.equal(session.status, 'Not saved')
-  assert.deepEqual(session.trouble, { text: 'There is not enough free space to keep the original of this project. Your changes are not saved. Free some space, or save the project as a file.', asFile: true })
+  const original = 'There is not enough free space to keep the original of this project. Your changes are not saved. Free some space, or save the project as a file.'
+  assert.deepEqual(session.trouble, { text: original, reason: original, asFile: true })
   failure = undefined
   change(session, 'saved')
   await settled()
@@ -199,7 +200,8 @@ test('a save that fails shows it, and says more when the original of an old draf
   failure = new DOMException('full', 'QuotaExceededError')
   change(session, 'again')
   await settled()
-  assert.deepEqual([session.status, session.trouble], ['Not saved', { text: 'There is not enough free space, so your last changes are not saved. Free some space, or save the project as a file on another drive.', asFile: true }])
+  const space = 'There is not enough free space, so your last changes are not saved. Free some space, or save the project as a file on another drive.'
+  assert.deepEqual([session.status, session.trouble], ['Not saved', { text: space, reason: space, asFile: true }])
 })
 
 test('an earlier save that ends late does not change the status', async () => {

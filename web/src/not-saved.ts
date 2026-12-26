@@ -13,17 +13,25 @@ function listed(files: File[]) {
 const once = (files: File[]) => files.filter((file, i) => files.findIndex((other) => sameFile(file, other)) === i)
 
 export const notSaved = 'Not saved'
-export const keepsTrying = 'Your last changes are not saved. MattCut keeps trying. To be safe, save the project as a file.'
+const trying = 'MattCut keeps trying. To be safe, save the project as a file.'
+const unsaved = 'Your last changes are not saved.'
+/** `text` stands alone. `reason` is for a place that has said already that the changes are not saved. */
+export const keepsTrying = { text: `${unsaved} ${trying}`, reason: trying }
 export const noSpace = 'There is not enough free space, so your last changes are not saved. Free some space, or save the project as a file on another drive.'
 export const noSpaceForOriginal = 'There is not enough free space to keep the original of this project. Your changes are not saved. Free some space, or save the project as a file.'
 export const notDuplicated = 'The project was not duplicated, because your last changes are not saved.'
+export const stillNotSaved = (reason: string) => `Still not saved. ${reason}`
 export const losesChanges = (name: string) => `Your last changes in “${name}” are not saved. If you open another project now, they are lost.`
 
 /** The originals of these files cannot be read any more, and MattCut has no copy of them. */
 export class MissingFiles extends Error {
+  /** The message for a place that has said already that the changes are not saved. */
+  readonly reason: string
   constructor(files: File[]) {
     const all = once(files), one = all.length === 1
-    super(`${listed(all)} ${one ? 'was' : 'were'} moved, changed or deleted before MattCut could store ${one ? 'it' : 'them'}. Your last changes are not saved. ${bringBack(one)}`)
+    const gone = `${listed(all)} ${one ? 'was' : 'were'} moved, changed or deleted before MattCut could store ${one ? 'it' : 'them'}.`
+    super(`${gone} ${unsaved} ${bringBack(one)}`)
+    this.reason = `${gone} ${bringBack(one)}`
   }
 }
 const bringBack = (one: boolean) => (one ? 'Put the file back, or remove it from the project.' : 'Put the files back, or remove them from the project.')

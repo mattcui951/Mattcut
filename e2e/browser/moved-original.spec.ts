@@ -51,11 +51,11 @@ const openOther = async (s: Studio) => {
   await s.click('Projects')
   await s.page.locator('.projects > .recent').first().getByRole('button', { name: /^Other/ }).click()
 }
-const breakSaves = (s: Studio) => s.page.evaluate(() => {
+const breakSaves = (s: Studio, name = 'UnknownError') => s.page.evaluate((name) => {
   const { put } = IDBObjectStore.prototype
   Object.assign(window, { mend: () => { IDBObjectStore.prototype.put = put } })
-  IDBObjectStore.prototype.put = () => { throw new DOMException('Made up.', 'UnknownError') }
-})
+  IDBObjectStore.prototype.put = () => { throw new DOMException('Made up.', name) }
+}, name)
 const mend = (s: Studio) => s.page.evaluate(() => (window as unknown as { mend: () => void }).mend())
 
 test('[ORIG-05] an original that is changed, with the same or another size, costs no edit', async ({ studio: s, original }) => {
@@ -169,6 +169,7 @@ test('[ORIG-09] an original that goes before it was stored is named until it is 
   const trouble = s.notice.filter({ hasText: '“holiday.mp4” was moved, changed or deleted before MattCut could store it. Your last changes are not saved. Put the file back, or remove it from the project.' })
   await expect(trouble.getByRole('button')).toHaveText(['Try again'])
   await s.click('Projects')
+  await expect(trouble).toHaveCount(0)
   await s.click('Save file')
   await expect(s.notice.filter({ hasText: 'The project file was not made, because “holiday.mp4” cannot be found.' })).toBeVisible()
   await s.click('Duplicate')
@@ -191,10 +192,13 @@ test('[ORIG-10] another project opens over unsaved changes only after a question
   await openOther(s)
   await expect(question.getByRole('button')).toHaveText(['Try again', 'Save as file', 'Keep editing', 'Open without saving'])
   await expect(s.button('Try again', question)).toBeFocused()
+  await expect(question.locator('p')).toHaveText([/^Your last changes in “Trip”/, 'MattCut keeps trying. To be safe, save the project as a file.'])
+  await expect(question.getByRole('alert')).toHaveCount(0)
   await s.download(() => s.button('Save as file', question).click())
   await expect(question).toBeVisible()
   await s.button('Try again', question).click()
-  await expect(question.getByRole('alert')).toHaveText('Your last changes are not saved. MattCut keeps trying. To be safe, save the project as a file.')
+  await expect(question.getByRole('alert')).toHaveText('Still not saved. MattCut keeps trying. To be safe, save the project as a file.')
+  await expect(question.locator('p')).toHaveCount(2)
   await s.page.keyboard.press('Escape')
   await expect(question).toHaveCount(0)
   await expect(nameOf(s)).toHaveText('Trip')
@@ -210,6 +214,29 @@ test('[ORIG-10] another project opens over unsaved changes only after a question
   await expect(nameOf(s)).toHaveText('Other')
   expect((await s.draft('Trip')).ratio).toBe('9:16')
 })
+
+for (const [name, reason, fail] of [
+  ['a missing file', '“holiday.mp4” was moved, changed or deleted before MattCut could store it. Put the file back, or remove it from the project.', async (s: Studio, file: string) => {
+    await breakSaves(s)
+    await s.page.getByLabel('Import footage and music').setInputFiles(file)
+    await s.idle()
+    changes.renamed(file)
+  }],
+  ['a full disk', 'There is not enough free space, so your last changes are not saved. Free some space, or save the project as a file on another drive.', (s: Studio) => breakSaves(s, 'QuotaExceededError')],
+] as const)
+  test(`[ORIG-17] the question before another project opens tells of ${name}`, async ({ studio: s, original }) => {
+    await s.start()
+    await fail(s, original)
+    await s.page.getByLabel('Canvas aspect ratio').selectOption('9:16')
+    await expect(s.notice.filter({ hasText: reason.slice(0, 30) })).toBeVisible()
+    await s.click('Projects')
+    await s.click('New project')
+    const question = s.dialog('Your last changes in')
+    await expect(question.locator('p').nth(1)).toHaveText(reason)
+    await expect(question).toHaveAccessibleDescription(reason)
+    await s.button('Try again', question).click()
+    await expect(question.getByRole('alert')).toHaveText('Still not saved. ' + reason)
+  })
 
 test('[ORIG-11] changes that are given up are gone, and the other project is saved as usual', async ({ studio: s, original }) => {
   await withOther(s, original)

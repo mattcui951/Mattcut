@@ -72,8 +72,8 @@ export class Session {
   /** A project was opened, so it is saved from now on. */
   ready = false
   status = 'Local project'
-  /** What a person reads from a save that failed until one works. `asFile` says that a project file helps. */
-  trouble?: { text: string; asFile: boolean }
+  /** What a person reads from a save that failed until one works, and its `reason` alone. `asFile` says that a project file helps. */
+  trouble?: { text: string; reason: string; asFile: boolean }
   view: View = { cursor: () => ({ time: 0, ids: [] }) }
   private past: Project[] = []
   private future: Project[] = []
@@ -164,8 +164,9 @@ export class Session {
       if (this.last !== job) return
       this.failed = true
       const full = isFull(error), { upgradedFrom } = this.project
+      const space = upgradedFrom && !this.stored.has(id) ? noSpaceForOriginal : noSpace
       this.trouble = {
-        text: full ? (upgradedFrom && !this.stored.has(id) ? noSpaceForOriginal : noSpace) : error instanceof MissingFiles ? error.message : keepsTrying,
+        ...(full ? { text: space, reason: space } : error instanceof MissingFiles ? { text: error.message, reason: error.reason } : keepsTrying),
         asFile: !(error instanceof MissingFiles),
       }
       // Space does not come back by itself.
@@ -407,7 +408,7 @@ export class Session {
           if (planned.next && this.keeper && (origin === 'command' || restored)) {
             const got = await this.keep(planned.next, restored ? 'restore' : 'command', again, restored)
             if (got !== 'again') ticket = got
-            else if (again && base === this.project) throw noVersion(Error(keepsTrying))
+            else if (again && base === this.project) throw noVersion(Error(keepsTrying.text))
             again = got === 'again'
             continue
           }
