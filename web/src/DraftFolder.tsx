@@ -11,7 +11,15 @@ import {
   writeDraft,
   type DraftFolder,
 } from './draft-folder'
+import { isDesktop } from './popover'
 import './draft-folder.css'
+
+/** Waits for a click or a key press after which the browser lets the page ask for access. */
+const press = (signal: AbortSignal) =>
+  new Promise<void>((done) => {
+    const pressed = () => navigator.userActivation.isActive && done()
+    for (const type of ['click', 'keydown']) window.addEventListener(type, pressed, { capture: true, signal })
+  })
 
 export function useDraftFolder(p: Project, ready: boolean) {
   const [folder, setFolder] = useState<DraftFolder | null>(null)
@@ -37,6 +45,7 @@ export function useDraftFolder(p: Project, ready: boolean) {
   useEffect(() => {
     if (!supported) return
     let mounted = true
+    const waiting = new AbortController()
     const channel = new BroadcastChannel('mattcut-draft-folder')
     updates.current = channel
     channel.onmessage = () => {
@@ -50,7 +59,13 @@ export function useDraftFolder(p: Project, ready: boolean) {
         const saved = await readDraftFolder()
         if (!saved || !mounted) return
         setFolder(saved)
-        const permission = await folderPermission(saved)
+        let permission = await folderPermission(saved)
+        if (isDesktop && permission === 'prompt') {
+          await press(waiting.signal)
+          waiting.abort()
+          permission = await reconnectFolder(saved)
+          if (mounted && permission !== 'granted') setStatus('Folder access was not granted.')
+        }
         if (mounted) setConnected(permission === 'granted')
       } catch {
         if (mounted) setStatus('Could not load the saved folder. Choose a folder to try again.')
@@ -60,6 +75,7 @@ export function useDraftFolder(p: Project, ready: boolean) {
     })()
     return () => {
       mounted = false
+      waiting.abort()
       channel.close()
       updates.current = null
       disconnect()
