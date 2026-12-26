@@ -18,8 +18,10 @@ type VersionRecord = {
   duration: number
   record: { packed: ArrayBuffer } | Files<Ref>
 }
-/** The contents of a file that projects have lost and their versions still need. `stamp` changes when a project is about to lose it, and begins with that project and the time and revision of its record. */
-type Kept = { key: string; content: Blob; projects: string[]; contentId: string; stamp: string }
+/** Says which projects have lost a file that their versions still need. `stamp` changes when a project is about to lose it, and begins with that project and the time and revision of its record. */
+type Note = { key: string; projects: string[]; contentId: string; stamp: string }
+/** The note together with the contents, which have a store of their own because every put would write them again. */
+type Kept = Note & { content: Blob }
 export type Version = Pick<VersionRecord, 'id' | 'time' | 'why'> & { length: number }
 
 const day = 24 * 60 * 60 * 1000
@@ -62,6 +64,7 @@ function database() {
     const request = indexedDB.open('mattcut-versions', 1)
     request.onupgradeneeded = () => {
       request.result.createObjectStore('versions', { keyPath: 'id' }).createIndex('project', 'project')
+      request.result.createObjectStore('kept', { keyPath: 'key' })
       request.result.createObjectStore('files', { keyPath: 'key' })
     }
     request.onsuccess = () => resolve(request.result)
@@ -72,17 +75,17 @@ function database() {
   })
   return opening
 }
-type Stores = { versions: IDBObjectStore; files: IDBObjectStore }
+type Stores = { versions: IDBObjectStore; kept: IDBObjectStore; files: IDBObjectStore }
 /** Everything in `work` is stored, or nothing of it. It waits for nothing but its requests. */
 async function transact<T>(mode: IDBTransactionMode, work: (stores: Stores) => Promise<T>): Promise<T> {
-  const tx = (await database()).transaction(['versions', 'files'], mode)
+  const tx = (await database()).transaction(['versions', 'kept', 'files'], mode)
   const ended = new Promise<void>((done, failed) => {
     tx.oncomplete = () => done()
     tx.onabort = () => failed(tx.error ?? Error('The versions could not be stored.'))
   })
   let value: T
   try {
-    value = await work({ versions: tx.objectStore('versions'), files: tx.objectStore('files') })
+    value = await work({ versions: tx.objectStore('versions'), kept: tx.objectStore('kept'), files: tx.objectStore('files') })
   } catch (error) {
     try {
       tx.abort()
@@ -97,19 +100,24 @@ async function transact<T>(mode: IDBTransactionMode, work: (stores: Stores) => P
 }
 const versionsIn = async ({ versions }: Stores, project: string) =>
   ((await ask(versions.index('project').getAll(project))) as VersionRecord[]).sort((a, b) => b.time - a.time)
+async function read({ kept, files }: Stores, key: string): Promise<Kept | undefined> {
+  const note = (await ask(kept.get(key))) as Note | undefined, file = (await ask(files.get(key))) as Pick<Kept, 'content'> | undefined
+  return note && file && { ...note, content: file.content }
+}
 const keptIn = (kept: Map<string, Kept>, project: string, key: string) => {
   const found = kept.get(key)
   return found?.projects.includes(project) ? found : undefined
 }
 /** Lets go of the files that no version of a project needs any more. */
-async function prune({ files }: Stores, project: string, versions: VersionRecord[]) {
+async function prune(stores: Stores, project: string, versions: VersionRecord[]) {
   const needed = keysOf(versions)
-  for (const one of (await ask(files.getAll())) as Kept[]) if (one.projects.includes(project) && !needed.has(one.key)) release(files, one, project)
+  for (const one of (await ask(stores.kept.getAll())) as Note[]) if (one.projects.includes(project) && !needed.has(one.key)) release(stores, one, project)
 }
-function release(files: IDBObjectStore, one: Kept, project: string) {
+function release({ kept, files }: Stores, one: Note, project: string) {
   const projects = one.projects.filter((id) => id !== project)
-  if (projects.length) files.put({ ...one, projects })
-  else files.delete(one.key)
+  if (projects.length) return void kept.put({ ...one, projects })
+  kept.delete(one.key)
+  files.delete(one.key)
 }
 /** Removes the versions that are too many or too old. One that was just restored stays as a fourth one. Returns those that stay. */
 function trim({ versions }: Stores, list: VersionRecord[], starting: boolean) {
@@ -154,7 +162,8 @@ export class Versions {
   /** What this page saved or opened last. */
   private readonly known = new Map<string, { updated: number; files: File[] }>()
   private readonly checks = new Map<string, { stop: AbortController; job: Promise<void> }>()
-  private readonly contents = new Map<string, Blob>()
+  /** The browser keeps the space of a removed file as long as the page holds it. */
+  private readonly contents = new Map<string, WeakRef<Blob>>()
   private readonly turns = new Map<string, Promise<unknown>>()
   constructor(private readonly read: (id: string) => Promise<SavedProject | undefined>) {}
 
@@ -193,7 +202,7 @@ export class Versions {
     return transact('readonly', async (stores) => {
       const versions = await versionsIn(stores, project), kept = new Map<string, Kept>()
       for (const key of new Set([...keysOf(versions), ...more])) {
-        const found = (await ask(stores.files.get(key))) as Kept | undefined
+        const found = await read(stores, key)
         if (found) kept.set(key, this.met(found))
       }
       return { versions, kept }
@@ -201,9 +210,12 @@ export class Versions {
   }
   /** Two readings of a kept file are the same file. */
   private met(one: Kept) {
-    const first = this.contents.get(one.contentId)
+    const first = this.contents.get(one.contentId)?.deref()
     if (first) link(one.content, first)
-    else this.contents.set(one.contentId, one.content)
+    else {
+      for (const [id, content] of this.contents) if (!content.deref()) this.contents.delete(id)
+      this.contents.set(one.contentId, new WeakRef(one.content))
+    }
     return one
   }
   /** The files by the start of their key, and those that cannot be read. */
@@ -304,11 +316,13 @@ export class Versions {
   private apply(id: string, { made, keep, rely, seen, leaving }: Change) {
     const stamp = () => leaving + uid()
     return transact('readwrite', async (stores) => {
-      const found = new Map<string, Kept | undefined>()
+      const found = new Map<string, Note>()
       for (const [key, stamp] of seen) {
-        const one = (await ask(stores.files.get(key))) as Kept | undefined
+        const one = await read(stores, key)
         if (one?.stamp !== stamp) return false
-        found.set(key, one)
+        if (!one) continue
+        const { content: _, ...note } = one
+        found.set(key, note)
       }
       const moved = new Map(keep.filter(({ key, at }) => key !== at).map(({ key, at }) => [key, at]))
       const renamed = <T extends VersionRecord>(version: T): T => 'packed' in version.record || !moved.size ? version
@@ -317,9 +331,10 @@ export class Versions {
       if (made) stores.versions.put(renamed(made))
       for (const { at, content } of keep) {
         const one = found.get(at)
-        stores.files.put(one ? { ...one, projects: [...new Set([...one.projects, id])], stamp: stamp() } : { key: at, content, projects: [id], contentId: uid(), stamp: stamp() } satisfies Kept)
+        if (!one) stores.files.put({ key: at, content })
+        stores.kept.put({ key: at, projects: [...new Set([...(one?.projects ?? []), id])], contentId: one?.contentId ?? uid(), stamp: stamp() } satisfies Note)
       }
-      for (const key of rely) stores.files.put({ ...found.get(key), stamp: stamp() })
+      for (const key of rely) stores.kept.put({ ...found.get(key), stamp: stamp() })
       return true
     })
   }
@@ -410,10 +425,10 @@ export class Versions {
       } catch (error) {
         if (!full(error) || !kept.length) throw error
         // The kept files took the space that the project needs. Until it is saved it still has them.
-        await transact('readwrite', async ({ files }) => {
+        await transact('readwrite', async (stores) => {
           for (const key of kept) {
-            const one = (await ask(files.get(key))) as Kept | undefined
-            if (one) release(files, one, id)
+            const one = (await ask(stores.kept.get(key))) as Note | undefined
+            if (one) release(stores, one, id)
           }
         })
         for (const key of kept) lost.set(key, error)
@@ -461,10 +476,10 @@ export class Versions {
       if (!stored) continue
       const [first, ...others] = await this.different(stored)
       if (others.length || !(await isSame(first, one.content, { signal, again: true })) || signal.aborted) continue
-      await transact('readwrite', async ({ files }) => {
-        const found = (await ask(files.get(key))) as Kept | undefined
+      await transact('readwrite', async (stores) => {
+        const found = (await ask(stores.kept.get(key))) as Note | undefined
         // A save without the file changes the stamp before it begins.
-        if (found?.stamp === one.stamp && !found.stamp.startsWith(going) && found.projects.includes(id)) release(files, found, id)
+        if (found?.stamp === one.stamp && !found.stamp.startsWith(going) && found.projects.includes(id)) release(stores, found, id)
       })
     }
   }
@@ -515,24 +530,29 @@ export class Versions {
   })
   /** Comes when MattCut starts. `alone` does something with a project, unless a page has it open. */
   async start(alone: (id: string, work: () => Promise<void>) => Promise<unknown>) {
-    const left = await transact('readwrite', async (stores) => {
-      const all = (await ask(stores.versions.getAll())) as VersionRecord[], kept = (await ask(stores.files.getAll())) as Kept[], left: string[] = []
-      for (const id of new Set([...all.map(({ project }) => project), ...kept.flatMap(({ projects }) => projects)])) {
-        const stay = trim(stores, all.filter(({ project }) => project === id).sort((a, b) => b.time - a.time), true)
-        await prune(stores, id, stay)
-        if (stay.length) left.push(id)
-      }
-      return left
+    const ids = await transact('readonly', async ({ versions, kept }) => {
+      const all = (await ask(versions.getAll())) as VersionRecord[], notes = (await ask(kept.getAll())) as Note[]
+      return new Set([...all.map(({ project }) => project), ...notes.flatMap(({ projects }) => projects)])
     })
-    for (const id of left) {
-      // Nobody is saving the project now, so what a stopped MattCut was about to change does not count any more.
-      await alone(id, async () => {
-        if (!(await this.read(id))) return this.forget(id)
-        await transact('readwrite', async ({ files }) => {
-          for (const one of (await ask(files.getAll())) as Kept[]) if (one.stamp.startsWith(id + ' ')) files.put({ ...one, stamp: uid() })
+    for (const id of ids) {
+      try {
+        const left = await transact('readwrite', async (stores) => {
+          const stay = trim(stores, await versionsIn(stores, id), true)
+          await prune(stores, id, stay)
+          return stay.length
         })
-      })
-      await this.check(id)
+        if (!left) continue
+        // Nobody is saving the project now, so what a stopped MattCut was about to change does not count any more.
+        await alone(id, async () => {
+          if (!(await this.read(id))) return this.forget(id)
+          await transact('readwrite', async ({ kept }) => {
+            for (const one of (await ask(kept.getAll())) as Note[]) if (one.stamp.startsWith(id + ' ')) kept.put({ ...one, stamp: uid() })
+          })
+        })
+        await this.check(id)
+      } catch {
+        // The others go on, and the next start tries this one again.
+      }
     }
   }
 }

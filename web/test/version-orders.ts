@@ -95,7 +95,7 @@ async function order(seed: number, disk: MadeUpDisk, pages: Page[]) {
   await page.keeper.idle()
   await page.project.deleteProject(id)
   await page.project.removeForGood([id])
-  assert.deepEqual([await listed(page, id), disk.rows('mattcut-versions', 'files').filter(({ projects }) => projects.includes(id))], [[], []])
+  assert.deepEqual([await listed(page, id), disk.rows('mattcut-versions', 'kept').filter(({ projects }) => projects.includes(id))], [[], []])
   assert.ok(start <= time.ahead)
   return restored
 }

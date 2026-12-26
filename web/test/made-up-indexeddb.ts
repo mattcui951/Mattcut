@@ -54,6 +54,8 @@ export class MadeUpDisk {
   readonly databases = new Map<string, Database>()
   /** The bytes of files that it takes. */
   room = Infinity
+  /** Every put and delete that was stored, as `put files <key>`. */
+  readonly writes: string[] = []
   get used() {
     return [...this.databases.values()].flatMap(({ tables }) => [...tables.values()]).flatMap(({ rows }) => [...rows.values()]).reduce((sum, { bytes }) => sum + bytes, 0)
   }
@@ -115,6 +117,7 @@ class Transaction {
   private state: 'open' | 'done' = 'open'
   private readonly waiting: { request: Event; act: () => unknown }[] = []
   private readonly rows = new Map<string, Map<IDBValidKey, Row>>()
+  private readonly done: string[] = []
   constructor(private readonly page: MadeUpPage, private readonly name: string, private readonly base: Database, private readonly names: string[], private readonly writes: boolean) {
     base.tail = base.tail.then(() => this.run())
   }
@@ -139,6 +142,7 @@ class Transaction {
     if (this.writes && failing?.database === this.name) return this.stop(failing.error)
     this.state = 'done'
     if (this.writes) for (const [name, rows] of this.rows) this.base.tables.get(name)!.rows = rows
+    this.page.disk.writes.push(...this.done)
     this.oncomplete?.()
   }
   private stop(error: unknown) {
@@ -200,10 +204,13 @@ class Transaction {
           const before = [...this.rows].reduce((sum, [table, now]) => sum + [...now.values()].reduce((all, row) => all + row.bytes, 0) - [...this.base.tables.get(table)!.rows.values()].reduce((all, row) => all + row.bytes, 0), this.page.disk.used)
           if (bytes && before - (mine.get(at)?.bytes ?? 0) + bytes > this.page.disk.room) throw new DOMException('There is no space.', 'QuotaExceededError')
           mine.set(at, { value: stored, bytes })
+          this.done.push(`put ${name} ${at}`)
           return at
         })
       },
-      delete: (key: IDBValidKey) => this.ask(() => void this.rows.get(name)!.delete(key)),
+      delete: (key: IDBValidKey) => this.ask(() => {
+        if (this.rows.get(name)!.delete(key)) this.done.push(`delete ${name} ${key}`)
+      }),
     }
   }
 }

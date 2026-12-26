@@ -63,7 +63,10 @@ export const listed = async (page: Page, id: string) => (await page.keeper.list(
 /** No file is kept that nobody needs: a version points to it, and the project does not have it, or has two of its key. */
 export async function checkFiles(page: Page, disk: MadeUpDisk, label: string) {
   const versions = disk.rows('mattcut-versions', 'versions')
-  for (const { key, projects, content } of disk.rows('mattcut-versions', 'files')) for (const id of projects) {
+  const notes = disk.rows('mattcut-versions', 'kept'), files = disk.rows('mattcut-versions', 'files')
+  assert.deepEqual(files.map(({ key }) => key).sort(), notes.map(({ key }) => key).sort(), `${label}: a file without its note`)
+  for (const { key, projects } of notes) for (const id of projects) {
+    const { content } = files.find((one) => one.key === key)!
     assert.ok(versions.some((one) => one.project === id && JSON.stringify(one.record).includes(`"key":"${key}"`)), `${label}: nobody needs ${key}`)
     const record = disk.rows('mattcut-studio', 'projects').find((one) => one.id === id)!
     const alike = [...new Set(page.versions.filesOf(record as never).map((file) => (file as unknown as { content: string }).content))].filter((one) => one.split('@')[0] === (content as { content: string }).content.split('@')[0])

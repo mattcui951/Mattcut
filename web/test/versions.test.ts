@@ -493,3 +493,63 @@ test('MattCut tidies up the versions of every project at the start, except of on
   await page.project.startVersions()
   assert.deepEqual([await listed(page, id), kept(disk)], [[], []])
 })
+test('the contents of a kept file are written once and deleted once', async () => {
+  const { disk, page, session, id } = await setup(withFiles('p', 'one', 'two')), other = await setup(withFiles('q', 'one'), disk)
+  const written = () => disk.writes.filter((one) => one.includes(' files ')).map((one) => one.split(' ')[0])
+  await command(session, sets(2))
+  assert.deepEqual(written(), [])
+  await edit(session, drops('one'))
+  assert.deepEqual(written(), ['put'])
+  await command(other.session, drops('one'))
+  const [{ stamp }] = disk.rows('mattcut-versions', 'kept')
+  const next = await startPage(disk)
+  // Nothing of a start needs space for the contents.
+  disk.room = disk.used
+  await next.keeper.start(alone)
+  assert.notEqual(disk.rows('mattcut-versions', 'kept')[0].stamp, stamp)
+  disk.room = Infinity
+  assert.deepEqual(disk.rows('mattcut-versions', 'kept').map(({ projects }) => projects), [['p', 'q']])
+  await page.project.deleteProject('q')
+  await page.project.removeForGood(['q'])
+  assert.deepEqual([disk.rows('mattcut-versions', 'kept').map(({ projects }) => projects), written()], [[['p']], ['put']])
+  await page.project.deleteProject(id)
+  await page.project.removeForGood([id])
+  assert.deepEqual([written(), disk.rows('mattcut-versions', 'kept')], [['put', 'delete'], []])
+})
+test('a project that cannot be tidied up at the start does not stop the others', async () => {
+  const disk = new MadeUpDisk(), sides = [await setup(withFiles('p', 'one'), disk), await setup(withFiles('q', 'two'), disk), await setup(withFiles('r', 'three'), disk)]
+  for (const { session } of sides) await command(session, (p) => ({ ...p, clips: [] }))
+  disk.databases.get('mattcut-studio')!.tables.get('projects')!.rows.clear()
+  const [{ page }] = sides, met: string[] = []
+  await page.keeper.start(async (id, work) => {
+    met.push(id)
+    if (met.length === 1) throw Error('Made up.')
+    await work()
+  })
+  assert.equal(met.length, 3)
+  for (const [i, id] of met.entries()) assert.equal((await listed(page, id)).length, i ? 0 : 1)
+  assert.equal(kept(disk).length, 1)
+})
+test('a page that starts while another one is about to drop a file leaves the kept one alone', async () => {
+  const { disk, page, session, id } = await setup(withFiles('p', 'one')), before = await whole(page, session.project), other = await startPage(disk)
+  const version = (await command(session, sets(2)))!
+  await edit(session, drops('one'))
+  // The project has it again, and it stays kept because it cannot be compared.
+  reading.wait = async () => { if (disk.rows('mattcut-studio', 'projects')[0].clips.length === 3) reading.broken.add('one') }
+  try {
+    session.history(true)
+    await session.saved()
+    await page.keeper.idle()
+  } finally {
+    reading.wait = async () => {}
+    reading.broken.clear()
+  }
+  assert.deepEqual(kept(disk), ['one'])
+  const next = page.project.recordOf(drops('one')(session.project), session.revision + 1)
+  await page.keeper.save(next, false, async () => {
+    await other.keeper.start(async () => {})
+    disk.databases.get('mattcut-studio')!.tables.get('projects')!.rows.set(id, { value: next, bytes: 0 })
+  })
+  assert.deepEqual(kept(disk), ['one'])
+  assert.deepEqual(await whole(page, (await page.project.openVersion(id, version)).project), before)
+})
