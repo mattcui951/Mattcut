@@ -267,10 +267,17 @@ type Mark = {
   last: number
 }
 const markKey = (id: string) => 'failed/' + id
+const waitingKey = (id: string) => 'waiting/' + id
+const under = <T>(key: (id: string) => string) => request<T[]>((settings) => settings.getAll(IDBKeyRange.bound(key(''), key('\uffff'))))
+/** The marks, and notes with the ids of the projects whose copies wait or are being written. */
 const storedMarks = {
-  all: () => request<Mark[]>((settings) => settings.getAll(IDBKeyRange.bound(markKey(''), markKey('\uffff')))),
-  put: (mark: Mark) => store({ [markKey(mark.id)]: mark }),
+  all: () => under<Mark>(markKey),
+  /** The mark takes the place of the note, unless a newer state waits. */
+  put: (mark: Mark, waits: boolean) => store({ [markKey(mark.id)]: mark, ...(!waits && { [waitingKey(mark.id)]: null }) }),
   remove: (id: string) => store({ [markKey(id)]: null }),
+  waiting: () => under<string>(waitingKey),
+  wait: (id: string) => store({ [waitingKey(id)]: id }),
+  arrived: (...ids: string[]) => store(Object.fromEntries(ids.map((id) => [waitingKey(id), null]))),
 }
 
 /** What a write fails with while another program uses the file. */
@@ -293,6 +300,10 @@ export class DraftQueue {
   private failures = new Map<string, Failure>()
   /** Deleted projects. A write that still runs for one marks nothing. */
   private deleted = new Set<string>()
+  /** The projects with a note, so that the next start writes their copies. */
+  private waiting = new Set<string>()
+  /** Those of them that this start still has to write. */
+  private late = new Set<string>()
   private lastFailure = 0
   private timer?: ReturnType<typeof setTimeout>
   private active: { folder: DraftFolder; controller: AbortController } | null = null
@@ -323,17 +334,22 @@ export class DraftQueue {
   /** Whether the copies are there. A project that waits for the timer of its next try is not being saved. */
   get word() {
     const { missing } = this
-    if (!missing.length) return 'Connected'
+    if (!missing.length) return this.late.size ? 'Saving…' : 'Connected'
     return missing.every(({ id }) => this.queue.has(id) || this.current === id) ? 'Saving…' : 'Not saving'
   }
 
-  /** Takes over what failed before MattCut was started, except for projects that were deleted or removed since. */
+  /** Takes over what failed or waited before MattCut was started, except for projects that were deleted or removed since. */
   async load() {
-    const marks = await this.marks.all()
-    // When the list cannot be read, every mark stays.
-    const drafts = marks.length ? await this.list().catch(() => undefined) : undefined
+    const [marks, waiting] = await Promise.all([this.marks.all(), this.marks.waiting().catch(() => [])])
+    // When the list cannot be read, every mark and note stays.
+    const drafts = marks.length || waiting.length ? await this.list().catch(() => undefined) : undefined
+    const isGone = (id: string) => drafts && !drafts.some((draft) => draft.id === id && !draft.deleted)
+    for (const id of waiting) {
+      this.waiting.add(id)
+      if (isGone(id)) this.arrived(id)
+    }
     for (const mark of marks.sort((a, b) => a.first - b.first)) {
-      if (drafts && !drafts.some(({ id, deleted }) => id === mark.id && !deleted)) {
+      if (isGone(mark.id)) {
         void this.marks.remove(mark.id).catch(() => {})
         continue
       }
@@ -348,6 +364,8 @@ export class DraftQueue {
     this.active = { folder, controller: new AbortController() }
     if (this.justChosen || this.reconnected) this.queueMissing()
     this.reconnected = false
+    this.late = new Set(this.waiting)
+    for (const id of this.late) if (!this.queue.has(id)) this.put(id)
   }
 
   /** Ends all writing. What failed is still known. */
@@ -361,6 +379,13 @@ export class DraftQueue {
     this.active?.controller.abort()
     this.active = null
     this.queue.clear()
+    this.late.clear()
+  }
+
+  /** Removes all notes, because there is no folder any more. */
+  async forgetWaiting() {
+    this.waiting.clear()
+    await this.marks.waiting().then((ids) => this.marks.arrived(...ids)).catch(() => {})
   }
 
   add(project: Project, now: boolean) {
@@ -374,6 +399,10 @@ export class DraftQueue {
 
   private put(id: string, project?: Project) {
     this.queue.set(id, project)
+    if (!this.waiting.has(id)) {
+      this.waiting.add(id)
+      void this.marks.wait(id).catch(() => {})
+    }
     this.changed()
   }
 
@@ -393,7 +422,12 @@ export class DraftQueue {
   /** For a deleted project no copy is missing. */
   forget(id: string) {
     this.deleted.add(id)
+    this.arrived(id)
     this.settle(id)
+  }
+
+  private arrived(id: string) {
+    if (this.waiting.delete(id)) void this.marks.arrived(id).catch(() => {})
   }
 
   private settle(id: string) {
@@ -426,7 +460,9 @@ export class DraftQueue {
         void this.flush()
       }, pauses[count])
     this.failures.set(id, failure)
-    void this.marks.put(mark).catch(() => {})
+    const waits = this.queue.has(id)
+    if (!waits) this.waiting.delete(id)
+    void this.marks.put(mark, waits).catch(() => {})
     return failure.shown
   }
 
@@ -446,6 +482,8 @@ export class DraftQueue {
           const moved = project && (await this.write(target.folder, project, target.controller.signal))
           if (this.active !== target) continue
           this.settle(id)
+          // An edit during the write waits for its own copy.
+          if (!this.queue.has(id)) this.arrived(id)
           // A deleted project was not written.
           if (!project) continue
           this.justChosen = false
@@ -460,12 +498,14 @@ export class DraftQueue {
           if (!shown && !denied) continue
           if (denied) {
             // The others that wait get no copy either.
-            this.queue.forEach((one, other) => this.fail(other, one, error))
+            const others = [...this.queue]
             this.stop()
+            for (const [other, one] of others) this.fail(other, one, error)
           }
           this.failed(error, denied, id)
         } finally {
           this.current = undefined
+          if (this.active === target) this.late.delete(id)
           this.changed()
         }
       }

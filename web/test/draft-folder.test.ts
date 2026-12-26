@@ -438,17 +438,23 @@ type Marks = NonNullable<ConstructorParameters<typeof DraftQueue>[4]>
 type Mark = Parameters<Marks['put']>[0]
 /** The marks in memory, which a MattCut that was started again finds. `broken` ones cannot be stored. */
 function madeUpMarks() {
-  const kept = new Map<string, Mark>(), broken = { on: false }
+  const kept = new Map<string, Mark>(), waits = new Set<string>(), broken = { on: false }
   const change = async (act: () => void) => {
     if (broken.on) throw Error('No space.')
     act()
   }
   const marks: Marks = {
     all: async () => [...kept.values()],
-    put: (mark) => change(() => kept.set(mark.id, mark)),
+    put: (mark, stays) => change(() => (kept.set(mark.id, mark), stays || waits.delete(mark.id))),
     remove: (id) => change(() => kept.delete(id)),
+    waiting: async () => {
+      if (broken.on) throw Error('Not readable.')
+      return [...waits]
+    },
+    wait: (id) => change(() => waits.add(id)),
+    arrived: (...ids) => change(() => ids.forEach((id) => waits.delete(id))),
   }
-  return { kept, broken, marks }
+  return { kept, waits, broken, marks }
 }
 
 /**
@@ -463,7 +469,7 @@ function queued(t: TestContext, earlier?: { store: ReturnType<typeof madeUpMarks
   const fails = new Map<string, string>(), errors = new Map<string, Error>()
   const store = earlier?.store ?? madeUpMarks(), states = earlier?.states ?? new Map<string, string>()
   const during = { write: () => {} }
-  const library = { list: async () => [...store.kept.keys()].map((id) => ({ id, deleted: false })) }
+  const library = { list: async () => [...store.kept.keys(), ...store.waits].map((id) => ({ id, deleted: false })) }
   const queue = new DraftQueue(
     (_moved, id) => (log.push('saved'), reported.push(id)),
     (error, _denied, id) => (log.push('failed ' + (error as Error).name), reported.push(id)),
@@ -1004,4 +1010,121 @@ test('a marked project that is gone loses its mark, and nothing is said to be sa
   fails.set('b', 'NotFoundError')
   assert.deepEqual(await pass(650), ['b Open', 'failed NotFoundError'])
   assert.deepEqual([...store.kept.keys()], ['b'])
+})
+
+test('an edit during a copy keeps the note until its own copy has arrived', async (t) => {
+  const { add, during, pass, store } = queued(t), notes: string[][] = []
+  during.write = () => {
+    notes.push([...store.waits])
+    if (notes.length === 1) add('a', 'Two')
+  }
+  add('a', 'One')
+  assert.deepEqual([...store.waits], ['a'])
+  assert.deepEqual(await pass(650), ['a One', 'saved', 'a Two', 'saved'])
+  assert.deepEqual([notes, [...store.waits]], [[['a'], ['a']], []])
+})
+
+/** A MattCut that was closed before it wrote the copies of these projects, and the next one. */
+async function closedEarly(t: TestContext, ...names: string[]) {
+  const before = queued(t)
+  for (const name of names) {
+    before.states.set(name, name)
+    before.add(name, name)
+  }
+  before.queue.stop()
+  const next = queued(t, before)
+  next.queue.stop()
+  return next
+}
+
+test('the next start writes the copies that waited, and says Saving… and never Not saving', async (t) => {
+  const { add, missing, pass, queue, store } = await closedEarly(t, 'a', 'b'), seen = words(queue)
+  await queue.load()
+  assert.deepEqual([missing(), queue.word], [[], 'Connected'])
+  queue.start({ id: 'folder' } as DraftFolder)
+  assert.deepEqual(await pass(0), [])
+  // The open project waited too, and is written once and as it is in the window.
+  add('b', 'Open', true)
+  assert.deepEqual(await pass(60_000), ['a a', 'saved', 'b Open', 'saved'])
+  assert.deepEqual([seen(), missing(), store.waits.size], [['Saving…', 'Connected'], [], 0])
+  // An edit alone does not change the word.
+  add('b', 'Edited')
+  assert.equal(queue.word, 'Connected')
+})
+
+test('a copy that waited and fails counts as missing from then on, and is not written by the next start', async (t) => {
+  const { add, fails, missing, pass, queue, store } = await closedEarly(t, 'a')
+  fails.set('a', 'NotFoundError')
+  await queue.load()
+  queue.start({ id: 'folder' } as DraftFolder)
+  add('b', 'Open')
+  assert.deepEqual(await pass(650), ['a a', 'failed NotFoundError', 'b Open', 'saved'])
+  assert.deepEqual([missing(), queue.word, [...store.kept.keys()], store.waits.size], [['a a'], 'Not saving', ['a'], 0])
+})
+
+test('a deleted project loses its note, also when it was deleted before the start', async (t) => {
+  const { library, pass, queue, store } = await closedEarly(t, 'a', 'b', 'c', 'd'), { list } = library
+  library.list = async () => { throw Error('Not readable.') }
+  await queue.load()
+  assert.deepEqual([...store.waits], ['a', 'b', 'c', 'd'])
+  library.list = async () => (await list()).filter(({ id }) => id !== 'b').map(({ id }) => ({ id, deleted: id === 'a' }))
+  await queue.load()
+  await pass(0)
+  assert.deepEqual([...store.waits], ['c', 'd'])
+  queue.forget('c')
+  assert.deepEqual([...store.waits], ['d'])
+})
+
+test('Stop folder saves removes the notes', async (t) => {
+  const { add, queue, store } = queued(t)
+  add('a', 'One')
+  queue.stop()
+  assert.deepEqual([...store.waits], ['a'])
+  await queue.forgetWaiting()
+  assert.equal(store.waits.size, 0)
+})
+
+test('another folder gets the projects that waited, also the one that was being written', async (t) => {
+  const { add, during, pass, queue, states, store } = queued(t)
+  states.set('a', 'One').set('b', 'Other')
+  during.write = () => {
+    during.write = () => {}
+    queue.stop()
+    queue.justChosen = true
+    queue.start({ id: 'other' } as DraftFolder)
+    add('c', 'Open')
+  }
+  add('a', 'One')
+  add('b', 'Other')
+  assert.deepEqual(await pass(650), ['a One', 'a One', 'saved', 'b Other', 'saved', 'c Open', 'saved'])
+  assert.equal(store.waits.size, 0)
+})
+
+test('without notes the copies are written as always', async (t) => {
+  const { add, pass, queue, store } = await closedEarly(t, 'a')
+  store.broken.on = true
+  await queue.load()
+  queue.start({ id: 'folder' } as DraftFolder)
+  add('b', 'Open')
+  assert.deepEqual(await pass(650), ['b Open', 'saved'])
+  await queue.forgetWaiting()
+})
+
+test('the notes are stored beside the folder until the copies have arrived or failed', async () => {
+  settings.clear()
+  lose = ''
+  const failing = new Set(['b']), rest = () => new Promise((done) => setTimeout(done, 20))
+  const queue = new DraftQueue(() => {}, () => {}, async (_folder, { id }) => {
+    if (failing.has(id)) throw new DOMException('Full.', 'QuotaExceededError')
+    return undefined
+  })
+  queue.start({ id: 'folder' } as DraftFolder)
+  queue.add({ ...blank(), id: 'a', name: 'One' }, false)
+  queue.add({ ...blank(), id: 'b', name: 'Other' }, false)
+  await rest()
+  assert.deepEqual([...settings], [['waiting/a', 'a'], ['waiting/b', 'b']])
+  queue.add({ ...blank(), id: 'b', name: 'Other' }, true)
+  await rest()
+  assert.deepEqual([...settings.keys()], ['failed/b'])
+  queue.stop()
 })

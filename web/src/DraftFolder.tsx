@@ -197,6 +197,8 @@ export function useDraftFolder(
       setConnected(false)
       setNoAccess(false)
       setStatus('Folder saving stopped. Existing files are still in the folder.')
+      // Last, because an edit during a wait before this would start the queue again.
+      await queue.forgetWaiting()
     } catch {
       setStatus('Could not stop folder saving. Try again.')
     } finally {

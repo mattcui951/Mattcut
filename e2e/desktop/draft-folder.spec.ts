@@ -545,6 +545,14 @@ test('[DRAFT-19] no copy is missing any more when the project is deleted', async
   chmodSync(file, 0o666)
 })
 
+/** The names of everything that is stored about the drafts folder. */
+const keys = (s: DesktopStudio) => s.page.evaluate(async () => {
+  const db = await new Promise<IDBDatabase>((ok) => { const r = indexedDB.open('mattcut-draft-folder', 1); r.onsuccess = () => ok(r.result) })
+  const keys = await new Promise<IDBValidKey[]>((ok) => { const r = db.transaction('settings').objectStore('settings').getAllKeys(); r.onsuccess = () => ok(r.result) })
+  db.close()
+  return keys.map(String)
+})
+
 for (const [what, forGood] of [['deleted', false], ['removed for good', true]] as const)
   test(`[DRAFT-19] no copy is missing after a start when the project was ${what} by command`, async ({ launch, folder }) => {
     test.skip(process.platform !== 'win32', 'Elsewhere a read-only file can be replaced.')
@@ -560,12 +568,7 @@ for (const [what, forGood] of [['deleted', false], ['removed for good', true]] a
     }
     const next = await launch(s.profile)
     // Before the dialog opens, because its list of projects would clear the mark too.
-    await expect.poll(() => next.page.evaluate(async () => {
-      const db = await new Promise<IDBDatabase>((ok) => { const r = indexedDB.open('mattcut-draft-folder', 1); r.onsuccess = () => ok(r.result) })
-      const keys = await new Promise<IDBValidKey[]>((ok) => { const r = db.transaction('settings').objectStore('settings').getAllKeys(); r.onsuccess = () => ok(r.result) })
-      db.close()
-      return keys.filter((key) => String(key).startsWith('failed/'))
-    })).toEqual([])
+    await expect.poll(async () => (await keys(next)).filter((key) => key.startsWith('failed/'))).toEqual([])
     await expect(next.notice).toHaveCount(0)
     await next.click('Projects')
     await expect(word(next)).toHaveText('Connected')
@@ -677,4 +680,104 @@ test('[DRAFT-21] after the original of an import was moved, an edit is saved and
   await expect.poll(copy).toEqual({ ratio: '9:16', whole: true })
   await s.click('Projects')
   await expect(word(s)).toHaveText('Connected')
+})
+
+/** Two projects with their copies. Before has a video and is open, with the dialog. */
+async function twoProjects(s: DesktopStudio, folder: string) {
+  await start(s)
+  await choose(s, folder)
+  await rename(s, 'Other')
+  await expect.poll(() => names(folder)).toEqual(['Other'])
+  await s.click('New project')
+  await expect(s.shots).toHaveCount(0)
+  await s.import('clip.mp4')
+  await s.click('Projects')
+  await rename(s, 'Before')
+  await expect.poll(() => names(folder)).toEqual(['Before', 'Other'])
+  await s.saved()
+}
+/** Whether the copy of the project with this name has the whole video. */
+const hasVideo = (folder: string, name: string) => Object.entries(copies(folder)).some(([file, project]) =>
+  project === name && readFileSync(join(folder, file)).includes(readFileSync(fixture('clip.mp4'))))
+
+test('[DRAFT-22] a copy that had not begun when MattCut was closed is written by the next start, which opens another project', async ({ launch, folder }) => {
+  test.setTimeout(120_000)
+  const s = await launch(), t = new Terminal(s.profile)
+  await twoProjects(s, folder)
+  const other = (await s.draft('Other')).id
+  // Right when the edit is saved, because the copy begins 650 ms after the edit.
+  await s.page.evaluate(() => {
+    const saved = document.querySelector('.saved')!
+    let saving = false
+    new MutationObserver(() => {
+      if (saved.textContent !== 'Saved locally') saving = true
+      else if (saving) window.close()
+    }).observe(saved, { subtree: true, childList: true, characterData: true })
+  })
+  const closed = s.app.waitForEvent('close')
+  // The window may close before the answer.
+  await rename(s, 'After').catch(() => {})
+  await closed
+  expect(names(folder)).toEqual(['Before', 'Other'])
+  try {
+    expect((await t.ask('project', 'open', '--project', other)).code).toBe(0)
+    await expect.poll(() => names(folder), { timeout: 15_000 }).toEqual(['After', 'Other'])
+    expect(hasVideo(folder, 'After')).toBe(true)
+    expect((await t.ask('state', '--project', 'current')).project.name).toBe('Other')
+  } finally {
+    await t.end()
+  }
+})
+
+test('[DRAFT-22] a copy that was being written when MattCut was closed is written by the next start, which opens a new project', async ({ launch, folder }) => {
+  test.setTimeout(120_000)
+  let s = await launch()
+  await twoProjects(s, folder)
+  // Stands for a large project: the first half is written, and the rest takes long.
+  await s.page.evaluate(() => {
+    const proto = FileSystemWritableFileStream.prototype, original = proto.write
+    proto.write = async function (data) {
+      await original.call(this, (data as Blob).slice(0, (data as Blob).size / 2))
+      Object.assign(window, { half: true })
+      return new Promise(() => {})
+    }
+  })
+  await rename(s, 'After')
+  await s.saved()
+  await s.click('New project')
+  await expect(s.shots).toHaveCount(0)
+  await expect.poll(() => s.page.evaluate(() => 'half' in window)).toBe(true)
+  await s.saved()
+  await s.app.close()
+  expect(names(folder)).toEqual(['Before', 'Other'])
+
+  s = await launch(s.profile)
+  await expect(s.shots).toHaveCount(0)
+  await expect.poll(() => names(folder), { timeout: 15_000 }).toEqual(['After', 'Other', 'Untitled edit'])
+  expect(hasVideo(folder, 'After')).toBe(true)
+  await s.click('Projects')
+  await expect(word(s)).toHaveText('Connected')
+  await expect(s.notice).toHaveCount(0)
+})
+
+test('[DRAFT-22] an edit while Stop folder saves removes the notes starts no new copy', async ({ app: s, folder }) => {
+  await start(s)
+  await choose(s, folder)
+  await expect(status(s)).toHaveText('Draft saved to folder.')
+  await s.page.evaluate(() => {
+    const proto = IDBObjectStore.prototype, original = proto.getAll
+    proto.getAll = function (...words) {
+      if ((words[0] as IDBKeyRange | undefined)?.lower === 'waiting/') {
+        proto.getAll = original
+        const name = document.querySelector<HTMLInputElement>('[aria-label="Project name"]')!
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(name, 'Edited')
+        name.dispatchEvent(new Event('input', { bubbles: true }))
+      }
+      return original.apply(this, words)
+    }
+  })
+  await s.click('Stop folder saves')
+  await expect(s.button('Choose drafts folder')).toBeEnabled()
+  await expect(s.page.getByLabel('Project name')).toHaveValue('Edited')
+  expect((await keys(s)).filter((key) => /^(waiting|failed)\//.test(key))).toEqual([])
 })
