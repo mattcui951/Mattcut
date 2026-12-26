@@ -16,16 +16,13 @@ const inHidden = <T>(s: DesktopStudio, script: string) => s.app.evaluate(({ Brow
 async function holdRun(s: DesktopStudio) {
   await inHidden(s, `(() => {
     const { text } = Blob.prototype
-    let reads = 0
     window.held = false
     window.letGo = new Promise((go) => { window.go = go })
-    // The page looks at the steps before it asks the window and once more after that. Only then it opens the project.
+    // The page reads the steps once it has opened the project.
     Blob.prototype.text = async function () {
-      if (++reads === 3) {
-        window.held = true
-        await window.letGo
-        Blob.prototype.text = text
-      }
+      Blob.prototype.text = text
+      window.held = true
+      await window.letGo
       return text.call(this)
     }
   })()`)

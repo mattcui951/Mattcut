@@ -25,7 +25,7 @@ test('the command line says every sentence in its own words, also in a step and 
     assert.deepEqual([message, way], [`Step 2 (move): ${wanted}`, hint])
     assert.ok(!sentences.some(([one]) => !one.includes('*') && wanted.includes(one)), wanted)
   }
-  assert.equal(sentences.filter(([, , hint]) => hint === lock).length, 6)
+  assert.equal(sentences.filter(([, , hint]) => hint === lock).length, 7)
 })
 
 test('notes, reasons and problems are said in the words of the command line too', () => {

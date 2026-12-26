@@ -43,9 +43,10 @@ for (const shell of shells) {
   test(`[CLI-03] the code and the text of an error arrive in ${shell}`, async ({ terminal: t }) => {
     const wrong = await t.run(['spilt'], { shell })
     expect([wrong.code, wrong.stdout, lines(wrong.stderr)]).toEqual([2, '', 'Error: There is no command "spilt".\nDid you mean "split"?\n'])
-    const later = await t.run(['import', 'a.mp4', '--project', 'x', '--json'], { shell })
-    expect([later.code, JSON.parse(later.stdout), lines(later.stderr)]).toEqual(
-      [6, { ok: false, command: 'import', code: 6, message: 'This command is not ready yet.' }, 'Error: This command is not ready yet.\n'])
+    const { project: { id } } = await t.ask('project', 'new', 'Mine'), missing = 'a.mp4 does not exist.'
+    const unread = await t.run(['import', 'a.mp4', '--project', id, '--json'], { shell })
+    expect([unread.code, JSON.parse(unread.stdout), lines(unread.stderr)]).toEqual(
+      [5, { ok: false, command: 'import', code: 5, message: missing, problems: [missing] }, `Error: ${missing}\n`])
   })
   test(`[CLI-30] the output ends with the command while MattCut goes on, from ${shell}`, async ({ terminal: t }) => {
     expect((await t.run(['help'], { shell, limit: 5000 })).code).toBe(0)

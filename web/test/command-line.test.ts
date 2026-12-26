@@ -103,7 +103,7 @@ test('answers are one object, or a line with the ids and then the notes', async 
   assert.deepEqual(failure('split', error, false), { code: 3, text: 'Error: There is no item.\nRead state.' })
   assert.deepEqual(JSON.parse(failure('split', error, true).text), { ok: false, command: 'split', code: 3, message: 'There is no item.', hint: 'Read state.' })
   for (const nothing of [null, undefined]) assert.deepEqual(failure('split', nothing, false), { code: 1, text: 'Error: ' + nothing })
-  assert.deepEqual(failure('split', Error('Unlock this item first.'), false), { code: 1, text: 'Error: Unlock this item first.' })
+  assert.deepEqual(failure('split', Error('Unlock this item first.'), false), { code: 1, text: 'Error: This item is locked.\nUnlock it in the MattCut window and try again.' })
 })
 
 test('the help comes from the entries and is the same as the saved texts', () => {

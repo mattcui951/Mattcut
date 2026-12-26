@@ -45,14 +45,27 @@ export class Terminal {
       NODE_OPTIONS: `--require "${join(root, 'e2e/command-preload.cjs').replaceAll('\\', '/')}"`,
     }
   }
-  async run(words: string[], { shell = shells[0], input = '', limit = 0 } = {}): Promise<Result> {
-    const result = await runIn(shell, join(this.folder, 'desktop/bin/mattcut'), words, { env: this.env, input, limit })
+  async run(words: string[], { shell = shells[0], input = '', limit = 0, cwd = undefined as string | undefined } = {}): Promise<Result> {
+    const result = await runIn(shell, join(this.folder, 'desktop/bin/mattcut'), words, { env: this.env, input, limit, ...(cwd && { cwd }) })
     if (existsSync(this.file)) {
       const { key, pid } = this.channel()
       this.seen.add(pid)
       expect(result.stdout + result.stderr, 'the key stays secret').not.toContain(key)
     }
     return { ...result, stdout: withoutFirstLine(result.stdout) }
+  }
+  /** Starts a command from a folder without a shell between. Killing it closes the connection, as Ctrl+C does. */
+  start(words: string[], cwd: string) {
+    const { ELECTRON_RUN_AS_NODE, ...env } = this.env
+    const child = spawn(electronPath, [join(root, 'desktop'), '--log-level=3', '--cli', '--', ...words], { cwd, env }), told = { text: '', output: '' }
+    child.stderr.on('data', (chunk) => { told.text += chunk })
+    child.stdout.on('data', (chunk) => { told.output += chunk })
+    const ended = new Promise<number | null>((done) => child.once('close', done))
+    return {
+      ended, told, kill: () => child.kill(),
+      /** Waits until so much of an export is done. */
+      reached: (percent: number) => expect.poll(() => told.text, { timeout: 60_000 }).toContain(`Export ${percent} %`),
+    }
   }
   /** The object that a command answers with --json. */
   async ask(...words: string[]) {
