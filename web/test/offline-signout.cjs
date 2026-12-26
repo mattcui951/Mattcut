@@ -268,9 +268,8 @@ for (const [moment, allowed] of moments)
       const page = await context.newPage()
       await signIn(site, page)
       await plant(page)
-      await until('the installation is held', () => site.held.length === (allowed === Infinity ? 1 : Math.min(4, count - allowed)))
-      await sleep(500)
-      assert.ok((await programFiles(page)).length >= Math.min(allowed, count))
+      // How many downloads run at once is up to the browser. Chromium sends fewer than four for an installing worker.
+      await until('the installation is held', async () => site.held.length > 0 && (await programFiles(page)).length >= Math.min(allowed, count))
       let tab = page
       if (secondTab) {
         tab = await context.newPage()
