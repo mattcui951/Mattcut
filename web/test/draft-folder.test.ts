@@ -151,6 +151,17 @@ for (const [what, change] of [
     assert.equal(await made.text(made.names[1]), await copy('Three'))
   })
 
+test('a copy with a file that is gone says which one, and the folder is not blamed', async () => {
+  const { made, save } = await start('gone'), file = new File(['x'], 'holiday.mp4')
+  file.slice = () => Object.assign(new Blob(), { arrayBuffer: () => Promise.reject(missing()) })
+  const audio = [{ id: 's', name: 'Sound', file, start: 0, end: 1, offset: 0, track: 'a1' }]
+  await assert.rejects(save('One', (folder, project, signal) => writeDraft(folder, { ...project, audio }, signal)), (error) => {
+    assert.equal(saveProblem(error), '“holiday.mp4” cannot be found. Put the file back, or remove it from the project.')
+    return true
+  })
+  assert.deepEqual(made.names, [])
+})
+
 test('goes on in the same file when only its time changes, ten times in a row', async () => {
   const { made, save, copy } = await start('time')
   await save('Save 0')

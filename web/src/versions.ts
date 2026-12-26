@@ -34,7 +34,7 @@ const noFiles = (error: unknown) => new CommandError(5, 'The files of an earlier
 const uid = () => crypto.randomUUID()
 
 /** A copy of the project in which every file is replaced, always in the same order. */
-function replaceFiles<T, U>(p: Files<T>, by: (file: T) => U): Files<U> {
+export function replaceFiles<T, U>(p: Files<T>, by: (file: T) => U): Files<U> {
   const swap = <I extends { file?: T }>(item: I) => (item.file ? { ...item, file: by(item.file) } : item) as Omit<I, 'file'> & { file?: U }
   const timeline = (one: Omit<Files<T>, 'clips' | 'otherSequences'>) => ({ ...one, song: one.song && swap(one.song), ...(one.audio && { audio: one.audio.map(swap) }) })
   const { clips, otherSequences } = p
@@ -45,7 +45,7 @@ function listFiles<T>(p: Files<T> | { packed: ArrayBuffer }): T[] {
   if (!('packed' in p)) replaceFiles(p, (file) => void list.push(file))
   return list
 }
-export const filesOf = (p: SavedProject): File[] => listFiles(p)
+export const filesOf = (p: Files<File> | { packed: ArrayBuffer }): File[] => listFiles(p)
 const keysOf = (versions: VersionRecord[]) => new Set(versions.flatMap(({ record }) => listFiles(record)).map(({ key }) => key))
 const baseOf = (key: string) => key.split('#')[0]
 const leaving = ({ id, revision = 0 }: SavedProject) => `${id} ${revision} `

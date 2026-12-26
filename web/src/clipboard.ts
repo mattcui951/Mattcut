@@ -14,6 +14,12 @@ export function copyItems(p: Project, ids: string[]): Copied {
   const byId = new Map(allItems(p).map((item) => [item.id, item]))
   return { items: ids.flatMap((id) => byId.get(id) ?? []), tracks: p.tracks, from: p }
 }
+/** The copied items after files of the project were replaced by `copies`, as `withCopies` does it for a project. */
+export const copiedWith = (copied: Copied, copies: Map<File, File>, withCopies: (p: Project) => Project): Copied => ({
+  ...copied,
+  items: copied.items.map((item) => ('file' in item ? { ...item, file: copies.get(item.file) ?? item.file } : item)),
+  from: withCopies(copied.from),
+})
 
 type Place = {
   /** With the magnet on, shots go in after this one. */

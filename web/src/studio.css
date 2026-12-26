@@ -365,7 +365,7 @@
 .app[data-layout='tall'] > main > .right {
   grid-area: 2/2;
 }
-.app[data-layout='tall'] > main > :is(.viewer, .notice) {
+.app[data-layout='tall'] > main > :is(.viewer, .notices) {
   grid-area: 2/3/4/4;
 }
 .app[data-layout='tall'] > .timeline {

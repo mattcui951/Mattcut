@@ -1107,13 +1107,19 @@ main > .right {
   grid-area: 1/3;
 }
 /* At the bottom of the preview, above its transport buttons. */
-main > .notice {
-  display: flex;
-  align-items: center;
+main > .notices {
+  display: grid;
+  justify-items: center;
+  gap: 6px;
   grid-area: 1/2;
   place-self: end center;
   margin-bottom: 56px;
   max-width: min(560px, 94%);
+  z-index: 35;
+}
+.notice {
+  display: flex;
+  align-items: center;
   background: #34373f;
   border: 1px solid #535762;
   color: #fff;
@@ -1122,7 +1128,9 @@ main > .notice {
   gap: 12px;
   box-shadow: 0 5px 30px #0005;
   font-size: 12px;
-  z-index: 35;
+}
+.notice .soft {
+  flex: none;
 }
 .notice span {
   overflow-wrap: anywhere;
@@ -1413,7 +1421,7 @@ main > .notice {
   main {
     position: relative;
   }
-  main > .notice {
+  main > .notices {
     position: absolute;
     bottom: 0;
     left: 50%;

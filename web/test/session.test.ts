@@ -181,6 +181,7 @@ test('a resting playhead is saved after 350 ms without a new revision, and only 
   t.mock.timers.tick(349)
   assert.equal(saved.length, length)
   t.mock.timers.tick(1)
+  await settled()
   assert.equal(saved.length, length + 1)
   assert.deepEqual([currentSequence(saved.at(-1)!.project).playhead, saved.at(-1)!.revision], [2, session.revision])
 })
@@ -188,19 +189,17 @@ test('a resting playhead is saved after 350 ms without a new revision, and only 
 test('a save that fails shows it, and says more when the original of an old draft has no room', async () => {
   let failure: Error | undefined = new DOMException('full', 'QuotaExceededError')
   const { session } = opened({ ...example(), upgradedFrom: 'old' }, () => (failure ? Promise.reject(failure) : Promise.resolve()))
-  const said: string[] = []
-  session.view.report = (message) => said.push(message)
   await settled()
-  assert.equal(session.status, 'Unsaved · check storage')
-  assert.deepEqual([said.length, /not enough free space to keep the original/.test(said[0])], [1, true])
+  assert.equal(session.status, 'Not saved')
+  assert.deepEqual(session.trouble, { text: 'There is not enough free space to keep the original of this project. Your changes are not saved. Free some space, or save the project as a file.', asFile: true })
   failure = undefined
   change(session, 'saved')
   await settled()
-  assert.equal(session.status, 'Saved locally')
+  assert.deepEqual([session.status, session.trouble], ['Saved locally', undefined])
   failure = new DOMException('full', 'QuotaExceededError')
   change(session, 'again')
   await settled()
-  assert.deepEqual([session.status, said.length], ['Unsaved · check storage', 1])
+  assert.deepEqual([session.status, session.trouble], ['Not saved', { text: 'There is not enough free space, so your last changes are not saved. Free some space, or save the project as a file on another drive.', asFile: true }])
 })
 
 test('an earlier save that ends late does not change the status', async () => {
@@ -279,7 +278,7 @@ test('saved waits for changes made meanwhile, throws the error of the save and t
   const refused = assert.rejects(session.saved(), { message: 'full' })
   await go()
   await refused
-  assert.deepEqual([session.project.background, session.status], ['b', 'Unsaved · check storage'])
+  assert.deepEqual([session.project.background, session.status], ['b', 'Not saved'])
   full = false
   const again = session.saved()
   await go()

@@ -36,11 +36,14 @@ import { ExportPanel } from './ExportPanel'
 import { LinkedMedia } from './LinkedMedia'
 import { Capture } from './Capture'
 import { useDraftFolder } from './DraftFolder'
+import { LeaveDialog } from './LeaveDialog'
+import { noProjectFile, notDuplicated } from './not-saved'
+import { forProjectFile } from './originals'
 import { followMain, patchShot, stepLayer } from './editing'
 import { AngleGrid } from './AngleGrid'
 import { angleList, applySwitches, hasMulticam, multicamAt, setAngle, type Switch } from './angles'
 import { anglesOf, breakApart, canMulticam, footage, isCompound, leaveCompound, makeCompound, makeMulticam, openCompound, openToDo } from './compounds'
-import { copyItems, duplicateItems, pasteAttributes, pasteItems, sharedGroups, type AttributeGroup, type Copied } from './clipboard'
+import { copiedWith, copyItems, duplicateItems, pasteAttributes, pasteItems, sharedGroups, type AttributeGroup, type Copied } from './clipboard'
 import { AttributesDialog } from './AttributesDialog'
 import { ScenesDialog } from './ScenesDialog'
 import { splitAtScenes } from './scenes'
@@ -127,6 +130,9 @@ export default function App() {
   const p = useSyncExternalStore(session.subscribe, () => session.project)
   const ready = useSyncExternalStore(session.subscribe, () => session.ready)
   const saved = useSyncExternalStore(session.subscribe, () => session.status)
+  const trouble = useSyncExternalStore(session.subscribe, () => session.trouble)
+  /** Ends the question about changes that could not be saved. */
+  const [answer, setAnswer] = useState<(lose?: boolean) => void>()
   // Selected items in the order they were selected. The last one is the primary item, which the panels edit.
   const [ids, setIds] = useState<string[]>([]),
     [tool, setTool] = useState('Clip'),
@@ -164,7 +170,14 @@ export default function App() {
   const live = useMemo(() => (switches.length ? applySwitches(p, switches, Infinity) : p), [p, switches])
   const playhead = useRef(0)
   useParts(live, playhead)
-  const { canvas, showAngles, backward, play, reverse, stop, seek, scrub, peek, time, playing, mute, toggleMute, problem } = usePlayer(live, quality, output, error)
+  const { canvas, showAngles, backward, play, reverse, stop, seek, scrub, peek, time, playing, mute, toggleMute, problem } = usePlayer(live, quality, output, (e) => {
+    error(e)
+    checkFiles()
+  }, checkFiles)
+  /** Brings back what cannot be read any more. What has no copy is told by the next save. */
+  function checkFiles() {
+    session.checkFiles().catch(() => {})
+  }
   playhead.current = time
   const played = useRef(0)
   if (playing) played.current = time
@@ -224,6 +237,7 @@ export default function App() {
   session.view = {
     cursor: () => cursor.current,
     report: say,
+    replaced: (copies, withCopies) => setClipboard((copied) => copied && copiedWith(copied, copies, withCopies)),
     // An edit during playback ends it. The switches until then are a step of their own.
     cuts(previous, next, t) {
       if (!playing || !switches.length) return
@@ -287,8 +301,24 @@ export default function App() {
       showPanel(allItems(next).find((item) => item.id === chosen.at(-1)))
     }).catch(error)
   }
-  /** Opens a project in place of the present one. In the desktop app the present one is saved and a command has finished with the new one before. */
-  const project = (n: Project, revision?: number, panel: typeof modal = '') => (desk ? desk.open(n.id, () => show(n, revision, panel)) : void show(n, revision, panel))
+  /** Saves the open project before another one opens. When that fails the person decides. Says whether the changes are given up. */
+  async function mayLeave(): Promise<boolean> {
+    if (!session.ready || (await session.saved().then(() => true, () => false))) return false
+    const lose = await new Promise<boolean | undefined>((done) => setAnswer(() => done))
+    setAnswer(undefined)
+    // The project stays, and there is nothing to say.
+    if (lose === undefined) throw Error('')
+    return lose
+  }
+  /** Saves the open project, or throws what the notice says. */
+  const saveNow = () => session.saved().catch((e) => { throw session.trouble ? Error(session.trouble.text) : e })
+  /** Opens a project in place of the present one, which is saved before. In the desktop app a command has finished with the new one. */
+  async function project(n: Project, revision?: number, panel: typeof modal = '', lose?: boolean) {
+    lose ??= await mayLeave()
+    if (desk) return desk.open(n.id, () => show(n, revision, panel), lose)
+    if (session.ready && !lose) await saveNow()
+    show(n, revision, panel)
+  }
   function show(n: Project, revision?: number, panel: typeof modal = '') {
     session.open(n, revision)
     place(currentSequence(session.project).playhead)
@@ -366,16 +396,16 @@ export default function App() {
     })
     void removeExpired(removeAll).catch(() => {}).then(startVersions).catch(() => {})
   }, [])
-  const read = (id: string) => (desk ? desk.read(id, restore) : restore(id))
-  async function openDraft(id: string) {
-    const draft = await read(id)
-    await project(draft.project, draft.revision)
+  const read = (id: string, lose?: boolean) => (desk ? desk.read(id, restore, lose) : restore(id))
+  async function openDraft(id: string, panel?: typeof modal, may = mayLeave) {
+    const lose = await may(), draft = await read(id, lose)
+    await project(draft.project, draft.revision, panel, lose)
   }
-  /** Opens a project for a command, which gets the error too. */
+  /** Opens a project for a command, which gets the error too. Nobody is asked, so changes that cannot be saved keep the present one open. */
   const openAsked = useRef(async (_id: string) => {})
   openAsked.current = async (id) => {
     let failed: unknown
-    await run('Opening draft…', () => openDraft(id).catch((e) => {
+    await run('Opening draft…', () => openDraft(id, '', async () => false).catch((e) => {
       failed = e
       throw e
     }))
@@ -388,10 +418,7 @@ export default function App() {
   }
   /** Puts a version back in the window. When that fails the Projects dialog stays open and says why. */
   async function restoreVersion(id: string, version: string, at: string) {
-    if (session.project.id !== id) {
-      const draft = await read(id)
-      await project(draft.project, draft.revision, 'files')
-    }
+    if (session.project.id !== id) await openDraft(id, 'files')
     stop()
     await session.restore(version)
     place(Math.min(session.view.cursor().time, session.project.duration))
@@ -406,9 +433,9 @@ export default function App() {
       const last = await latestDraft(), next = last ? await read(last.id) : { project: newProject(), revision: 0 }
       // The list is read right after this, and has to find the new project.
       if (!last) await saveProject(next.project)
-      await project(next.project, next.revision, 'files')
+      await project(next.project, next.revision, 'files', true)
     } catch (e) {
-      await project(newProject(), 0, 'files')
+      await project(newProject(), 0, 'files', true)
       error(e)
     }
   }
@@ -434,7 +461,10 @@ export default function App() {
     window.addEventListener('pointercancel', finish, true)
     window.addEventListener('keyup', finish)
     window.addEventListener('blur', finish)
+    const retry = () => session.retry()
+    window.addEventListener('focus', retry)
     return () => {
+      window.removeEventListener('focus', retry)
       for (const name of presses) window.removeEventListener(name, press, true)
       window.removeEventListener('keyup', finish)
       window.removeEventListener('blur', finish)
@@ -609,13 +639,14 @@ export default function App() {
     if (!shot) return say('Move the playhead over a video shot to freeze a frame.')
     const clip = clipOf(shot)
     if (clip.offline) return say(offlineMedia)
+    const { revision } = session
     safe(() => {
       // Finds a lock before the reading starts.
       protect(p, freeze(p, shot, time, clip).project)
       void run('Freezing the frame…', async () => {
         const picture = await readFrame(clip, sourceTime(clip, shot, time))
         const still = await loadMedia(new File([picture], freezeName(clip.name, time, fps), { type: 'image/png' }))
-        if (session.project !== p) return URL.revokeObjectURL(still.url)
+        if (session.project.id !== p.id || session.revision !== revision) return URL.revokeObjectURL(still.url)
         const { project, id } = freeze(p, shot, time, still)
         if (edit(project)) setIds([id])
       })
@@ -786,13 +817,21 @@ export default function App() {
     abort.current = null
     open('')
   }
-  async function saveCopy() {
-    await run('Packaging media…', async () =>
-      downloadBlob(
-        await packageProject(withSequenceTime(withCuts(p), time)),
-        (p.name.trim() || 'MattCut') + '.mattcut',
-      ),
+  async function saveFile() {
+    await session.checkFiles().catch(() => {})
+    const { project: now } = session
+    // A download reads the files only later, and nobody hears when it breaks off.
+    const whole = await forProjectFile(now, true).catch((e: Error) => { throw Error(noProjectFile(e.message)) })
+    downloadBlob(
+      await packageProject(withSequenceTime(withCuts(whole), time)),
+      (now.name.trim() || 'MattCut') + '.mattcut',
     )
+  }
+  const saveCopy = () => run('Packaging media…', saveFile)
+  async function duplicate() {
+    await session.saved().catch(() => { throw Error(notDuplicated) })
+    const { project: now } = session
+    await project({ ...now, id: uid(), upgradedFrom: undefined, name: now.name + ' copy' })
   }
   function openProjects() {
     stop()
@@ -1306,12 +1345,29 @@ export default function App() {
           removeSong={() => edit({ ...p, song: null, beats: [], duration: p.segments.at(-1)?.end ?? 0 })}
         />
         {layout === 'tall' ? [inspector, viewer] : [viewer, inspector]}
-        {msg && (
-          <div className="notice" role="status">
-            <span>{msg}</span>
-            <button title="Dismiss" onClick={() => say('')}>
-              <X size={14} />
-            </button>
+        {(trouble || msg) && (
+          <div className="notices">
+            {trouble && (
+              <div className="notice" role="status">
+                <span>{trouble.text}</span>
+                <button className="soft" onClick={() => session.retry()}>
+                  Try again
+                </button>
+                {trouble.asFile && (
+                  <button className="soft" onClick={() => void saveCopy()}>
+                    Save as file
+                  </button>
+                )}
+              </div>
+            )}
+            {msg && (
+              <div className="notice" role="status">
+                <span>{msg}</span>
+                <button title="Dismiss" onClick={() => say('')}>
+                  <X size={14} />
+                </button>
+              </div>
+            )}
           </div>
         )}
       </main>
@@ -1472,7 +1528,7 @@ export default function App() {
                   <NumberSetting label="Frame jump" value={p.frameStep ?? 5} limits={jumpLimits} change={(frameStep) => void act('project set', { frameStep })} />
                 </div>
                 <div className="filetools">
-                  <button className="primary" onClick={() => void project(newProject())?.catch(error)}>
+                  <button className="primary" onClick={() => void project(newProject()).catch(error)}>
                     <Plus />
                     New project
                   </button>
@@ -1487,7 +1543,7 @@ export default function App() {
                 <div className="filetools projectActions">
                   <button
                     className="soft"
-                    onClick={() => void project({ ...p, id: uid(), upgradedFrom: undefined, name: p.name + ' copy' })?.catch(error)}
+                    onClick={() => void duplicate().catch(error)}
                   >
                     <Copy />
                     Duplicate
@@ -1528,6 +1584,7 @@ export default function App() {
                   removeForGood={removeAll}
                   restoreVersion={restoreVersion}
                   leave={leaveDeleted}
+                  save={saveNow}
                   refresh={async () => list(await projects())}
                 />
               </>
@@ -1649,10 +1706,11 @@ export default function App() {
                 </a>
               </>
             )}
-            {modal === 'export' && <ExportPanel p={p} setFps={(fps) => void act('project set', { fps })} report={say} abort={abort} close={close} />}
+            {modal === 'export' && <ExportPanel p={p} setFps={(fps) => void act('project set', { fps })} report={say} abort={abort} close={close} readable={() => session.checkFiles().then(() => session.project, () => session.project)} />}
           </section>
         </div>
       )}
+      {answer && <LeaveDialog name={p.name || 'Untitled edit'} save={saveNow} saveFile={saveFile} done={answer} />}
       {(busy || drag) && (
         <div className="shade wait">
           {busy ? (

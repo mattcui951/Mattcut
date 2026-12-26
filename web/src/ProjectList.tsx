@@ -1,5 +1,6 @@
 import { Fragment, useEffect, useRef, useState } from 'react'
 import { Check, ChevronRight, Copy, FolderOpen, History, Trash2, Undo2 } from 'lucide-react'
+import { notDuplicated } from './not-saved'
 import { deleteProject, duplicateProject, undelete, versions, type Draft } from './project'
 import type { Version } from './versions'
 
@@ -7,7 +8,7 @@ const nameOf = (draft: Draft) => draft.name || 'Untitled edit'
 const when = new Intl.DateTimeFormat('en', { dateStyle: 'medium', timeStyle: 'short' })
 
 /** The saved projects with what can be done to them, and those that were deleted. */
-export function ProjectList({ drafts, current, inFolder, open, own, removeForGood, restoreVersion, leave, refresh }: {
+export function ProjectList({ drafts, current, inFolder, open, own, removeForGood, restoreVersion, leave, save, refresh }: {
   drafts: Draft[]
   current: string
   /** A drafts folder is connected. */
@@ -20,6 +21,8 @@ export function ProjectList({ drafts, current, inFolder, open, own, removeForGoo
   restoreVersion: (id: string, version: string, at: string) => Promise<void>
   /** Opens another project in place of the deleted one. */
   leave: () => Promise<void>
+  /** Saves the open project. */
+  save: () => Promise<void>
   refresh: () => Promise<void>
 }) {
   const root = useRef<HTMLDivElement>(null)
@@ -54,6 +57,10 @@ export function ProjectList({ drafts, current, inFolder, open, own, removeForGoo
     await deleteProject(id)
     if (id === current) await leave()
   })
+  const duplicate = async (id: string) => {
+    if (id === current) await save().catch(() => { throw Error(notDuplicated) })
+    await duplicateProject(id, current)
+  }
   const question = (ids: string[]) => (
     <p className="ask" role="alert">
       This cannot be undone.
@@ -84,7 +91,7 @@ export function ProjectList({ drafts, current, inFolder, open, own, removeForGoo
               <History />
             </button>
           )}
-          <button title="Duplicate" aria-label={`Duplicate ${name}`} disabled={busy} onClick={() => void act(() => duplicateProject(draft.id, current))}>
+          <button title="Duplicate" aria-label={`Duplicate ${name}`} disabled={busy} onClick={() => void act(() => duplicate(draft.id))}>
             <Copy />
           </button>
           <button title="Delete" aria-label={`Delete ${name}`} disabled={busy} onClick={() => void act(() => remove(draft.id), 'Moved to Recently deleted.')}>

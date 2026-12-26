@@ -1,0 +1,35 @@
+// What a person and a command read about changes that are not saved.
+
+/** Files are the same when all of this is equal, also when one of them is the original and the other its copy in the browser. */
+export const sameFile = (one: File, other: File) =>
+  one.name === other.name && one.size === other.size && one.type === other.type && one.lastModified === other.lastModified
+
+/** Names each file once: “a.mp4”, “b.mp4” and 2 more files. */
+function listed(files: File[]) {
+  const names = files.map(({ name }) => `“${name}”`)
+  const shown = names.length > 3 ? [...names.slice(0, 2), `${names.length - 2} more files`] : names
+  return shown.length > 1 ? `${shown.slice(0, -1).join(', ')} and ${shown.at(-1)}` : shown.join()
+}
+const once = (files: File[]) => files.filter((file, i) => files.findIndex((other) => sameFile(file, other)) === i)
+
+export const notSaved = 'Not saved'
+export const keepsTrying = 'Your last changes are not saved. MattCut keeps trying. To be safe, save the project as a file.'
+export const noSpace = 'There is not enough free space, so your last changes are not saved. Free some space, or save the project as a file on another drive.'
+export const noSpaceForOriginal = 'There is not enough free space to keep the original of this project. Your changes are not saved. Free some space, or save the project as a file.'
+export const notDuplicated = 'The project was not duplicated, because your last changes are not saved.'
+export const losesChanges = (name: string) => `Your last changes in “${name}” are not saved. If you open another project now, they are lost.`
+
+/** The originals of these files cannot be read any more, and MattCut has no copy of them. */
+export class MissingFiles extends Error {
+  constructor(files: File[]) {
+    const all = once(files), one = all.length === 1
+    super(`${listed(all)} ${one ? 'was' : 'were'} moved, changed or deleted before MattCut could store ${one ? 'it' : 'them'}. Your last changes are not saved. ${bringBack(one)}`)
+  }
+}
+const bringBack = (one: boolean) => (one ? 'Put the file back, or remove it from the project.' : 'Put the files back, or remove them from the project.')
+/** Why a project file that needs these files was not made. */
+export function notFound(files: File[]) {
+  const all = once(files)
+  return `${listed(all)} cannot be found. ${bringBack(all.length === 1)}`
+}
+export const noProjectFile = (reason: string) => `The project file was not made, because ${reason}`

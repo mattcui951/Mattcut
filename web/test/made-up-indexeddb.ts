@@ -1,5 +1,5 @@
-/** What a test did to its files: how much was read of each content, and which contents cannot be read. */
-export const reading = { bytes: new Map<string, number>(), broken: new Set<string>(), wait: async () => {} }
+/** What a test did to its files: how much was read of each content, which contents cannot be read, and which files lost their original. A stored copy of those can be read. */
+export const reading = { bytes: new Map<string, number>(), broken: new Set<string>(), gone: new Set<File>(), wait: async () => {} }
 const tick = () => new Promise<void>((done) => setImmediate(done))
 
 /** A file that notes how much of it is read. `content` names its bytes, and copies have the same one. */
@@ -9,7 +9,7 @@ export class MadeUpFile extends File {
   }
   private async read(blob: Blob) {
     await reading.wait()
-    if (reading.broken.has(this.content)) throw new DOMException('The file could not be read.', 'NotReadableError')
+    if (reading.broken.has(this.content) || reading.gone.has(this)) throw new DOMException('The file could not be read.', 'NotReadableError')
     reading.bytes.set(this.content, (reading.bytes.get(this.content) ?? 0) + blob.size)
     return Blob.prototype.arrayBuffer.call(blob) as Promise<ArrayBuffer>
   }
@@ -87,6 +87,8 @@ export class MadeUpPage {
   killedAt = Infinity
   /** Fails a transaction of this database that writes, with this error. */
   failing?: { database: string; error: DOMException }
+  /** The browser stores no files, as in some profiles. */
+  refusesFiles = false
   constructor(readonly disk: MadeUpDisk) {}
   /** For each database the last transaction that waits for its turn. */
   readonly turns = new Map<string, Promise<void>>()
@@ -203,9 +205,10 @@ class Transaction {
         let bytes = 0, broken = false
         const stored = copy(value, (file) => {
           bytes += file.size
-          broken ||= reading.broken.has((file as Partial<MadeUpFile>).content ?? '')
+          broken ||= reading.broken.has((file as Partial<MadeUpFile>).content ?? '') || reading.gone.has(file as File)
         })
         return this.ask(() => {
+          if (bytes && this.page.refusesFiles) throw new DOMException('No files here.', 'DataCloneError')
           if (broken) throw new DOMException('The file could not be read.', 'DataError')
           const at = key ?? (stored as Record<string, IDBValidKey>)[path!], mine = this.rows.get(name)!
           const before = [...this.rows].reduce((sum, [table, now]) => sum + [...now.values()].reduce((all, row) => all + row.bytes, 0) - [...this.base.tables.get(table)!.rows.values()].reduce((all, row) => all + row.bytes, 0), this.page.disk.used)

@@ -10,7 +10,7 @@ import './templates.css'
 
 type Props = { p: Project; report: (message: string) => void }
 
-export function Templates({ p, project, report }: Props & { project: (p: Project) => Promise<void> | undefined }) {
+export function Templates({ p, project, report }: Props & { project: (p: Project) => Promise<void> }) {
   const heading = useId()
   const picker = useRef<HTMLElement>(null)
   const [selected, select] = useState(templates[0])

@@ -12,7 +12,7 @@ const scrubFade = 0.005
 const scrubPause = 0.06
 type Output = { sink: string; fail: (device: string) => void }
 
-export function usePlayer(p: Project, quality: PreviewQuality, output: Output, onError?: (error: unknown) => void) {
+export function usePlayer(p: Project, quality: PreviewQuality, output: Output, onError?: (error: unknown) => void, unreadable?: () => void) {
   const canvas = useRef<HTMLCanvasElement>(null),
     preview = useRef<Preview | null>(null)
   const ctx = useRef<AudioContext | null>(null),
@@ -40,7 +40,7 @@ export function usePlayer(p: Project, quality: PreviewQuality, output: Output, o
   }
   useEffect(() => {
     try {
-      if (canvas.current) preview.current = new Preview(canvas.current, setProblem, { copyOf, partAt, take: takeFile, failed: removeBroken })
+      if (canvas.current) preview.current = new Preview(canvas.current, setProblem, { copyOf, partAt, take: takeFile, failed: removeBroken, unreadable })
     } catch (error) {
       setProblem(error instanceof Error ? error.message : String(error))
     }

@@ -152,6 +152,8 @@ test('a project whose last change cannot be saved is neither deleted nor copied'
   store.full = false
   const { result, revision } = await run('state', '--project', a)
   assert.deepEqual([result.name, revision], ['New', 6])
+  // Otherwise it keeps trying.
+  assert.equal((await run('project', 'delete', '--project', a)).code, 0)
 })
 
 test('new, duplicate, delete, undelete and delete for good', async () => {
@@ -271,12 +273,43 @@ test('when the last save fails the project stays where it is, with its changes',
   assert.equal((await run('state', '--project', a)).result.name, 'Unsaved')
   store.full = true
   window.rename('By hand')
-  await assert.rejects(show(c), (error) => error instanceof Kept && error.message === 'Unsaved · check storage')
+  await assert.rejects(show(c), (error) => error instanceof Kept && error.message === 'Your last changes are not saved. MattCut keeps trying. To be safe, save the project as a file.')
   assert.deepEqual([window.project.id, window.project.name], [b, 'By hand'])
   store.full = false
   assert.equal((await run('state', '--project', c)).code, 0)
   await show(a)
   assert.deepEqual([window.project.name, store.records.get(b)!.project.name], ['Unsaved', 'By hand'])
+})
+
+test('changes that are given up are neither saved nor in the way, also when the same project opens again', async () => {
+  const { desk, window, store } = mattcut(), leave = async (id: string) => {
+    const draft = await desk.read(id, store.restore, true)
+    await desk.open(draft.project.id, () => window.open(draft.project, draft.revision, false), true)
+  }
+  await leave(b)
+  store.full = true
+  for (const id of [b, c]) {
+    window.rename('By hand')
+    await assert.rejects(window.saved())
+    await leave(id)
+    assert.deepEqual([window.project.name, window.trouble], ['Project ' + id[0], undefined])
+  }
+  store.full = false
+  await window.saved()
+  assert.equal(store.records.get(b)!.project.name, 'Project b')
+})
+
+test('a project that was not made is not made later either', async (t) => {
+  const { say, store } = mattcut(), count = store.records.size
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  store.records.get(c)!.old = true
+  store.full = true
+  assert.deepEqual(failed(await say(['project', 'save', '--project', c, '--out', 'c.mattcut'])), [5, 'Error: The project was not made. No space.'])
+  store.full = false
+  t.mock.timers.tick(600_000)
+  await settled()
+  await settled()
+  assert.equal(store.records.size, count)
 })
 
 test('the window gives up after 30 seconds and keeps its project', async (t) => {
