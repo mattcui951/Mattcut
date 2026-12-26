@@ -193,6 +193,7 @@ npm --prefix web test
 npm --prefix web run build
 $env:NODE_PATH = npm root -g
 node web/test/offline-rollout.cjs
+node web/test/offline-signout.cjs
 node web/test/browser-check.cjs http://127.0.0.1:5173/mattcut/
 node web/test/markers.cjs http://127.0.0.1:5173/mattcut/
 node web/test/capture.cjs http://127.0.0.1:5173/mattcut/
