@@ -116,6 +116,12 @@ test('[ORIG-08] a project file has the whole video after its original is gone', 
   expect(data.includes(video)).toBe(true)
 })
 
+test('[ORIG-13] a video is exported after the original of its shot was deleted', async ({ studio: s, original }) => {
+  await importAndMove(s, original, changes.deleted)
+  const { name } = await s.exportVideo()
+  expect(name).toMatch(/\.(mp4|webm|mov)$/)
+})
+
 test('[ORIG-09] an original that goes before it was stored is named until it is back', async ({ studio: s, original }) => {
   await s.start()
   await breakSaves(s)
