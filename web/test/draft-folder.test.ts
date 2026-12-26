@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { test, type TestContext } from 'node:test'
-import { DraftQueue, missingCopies, saveDraftFolder, saveProblem, writeDraft, type DraftFolder } from '../src/draft-folder'
+import { DraftQueue, LinkedFileError, missingCopies, saveDraftFolder, saveProblem, writeDraft, type DraftFolder } from '../src/draft-folder'
 import { packageProject } from '../src/portable'
 import { blank, type Media, type Project } from '../src/project'
 import { dice } from './version-orders'
@@ -446,13 +446,15 @@ function madeUpMarks() {
  */
 function queued(t: TestContext, earlier?: { store: ReturnType<typeof madeUpMarks>; states: Map<string, string> }) {
   if (!earlier) t.mock.timers.enable({ apis: ['setTimeout'] })
+  /** Which projects were reported as saved or failed. */
+  const reported: string[] = []
   const log: string[] = []
   const fails = new Map<string, string>(), errors = new Map<string, Error>()
   const store = earlier?.store ?? madeUpMarks(), states = earlier?.states ?? new Map<string, string>()
   const during = { write: () => {} }
   const queue = new DraftQueue(
-    () => log.push('saved'),
-    (error) => log.push('failed ' + (error as Error).name),
+    (_moved, id) => (log.push('saved'), reported.push(id)),
+    (error, _denied, id) => (log.push('failed ' + (error as Error).name), reported.push(id)),
     async (_folder, { id, name }) => {
       log.push(`${id} ${name}`)
       during.write()
@@ -468,6 +470,7 @@ function queued(t: TestContext, earlier?: { store: ReturnType<typeof madeUpMarks
     queue,
     fails,
     errors,
+    reported,
     store,
     states,
     during,
@@ -606,6 +609,19 @@ test('names every linked file that cannot be read or has no access, each once an
   await assert.rejects(packageProject({ ...project, clips: [b.clip] }), { message: 'Reconnect missing files before saving a portable project.' })
 })
 
+test('gives the ids of all clips whose files cannot be read, also when they use the same file', async () => {
+  const { made, folder, project, signal } = await start('ids')
+  const a = linked('a.mp4'), b = linked('b.mp4', false), there = linked('there.mp4')
+  made.media = [a.file]
+  a.away(true)
+  const clips = [there.clip, a.clip, b.clip, { ...a.clip, id: 'again' }]
+  await assert.rejects(writeDraft(folder, { ...project, clips }, signal), (error) => {
+    assert.ok(error instanceof LinkedFileError)
+    assert.deepEqual(error.clips, ['a.mp4', 'b.mp4', 'again'])
+    return true
+  })
+})
+
 test('says that the folder is missing only when it is, also when a linked file is missing too', async () => {
   const { made, folder, project, signal } = await start('both')
   const moved = linked('moved.mp4'), closed = linked('closed.mp4', false)
@@ -652,13 +668,17 @@ test('a missing linked file is reported at once, not tried again, and named the 
   assert.deepEqual(await before.pass(60_000), [])
   const text = 'Folder save failed for “One”. Linked files are missing: “a.mp4” and “b.mp4”. Use Restore access or Relink folder in Media.'
   assert.equal(missingCopies(before.queue.missing), text)
+  assert.deepEqual(before.reported, ['a'])
+  // Opening a project finds its missing files by itself, so the mark has no ids.
+  assert.deepEqual(before.queue.missing[0].error, { name: 'LinkedFileError', message: (error as Error).message })
   before.queue.stop()
 
-  const { add, pass, queue } = queued(t, before)
+  const { add, pass, queue, reported } = queued(t, before)
   await queue.load()
   assert.equal(missingCopies(queue.missing), text)
   add('a', 'One', true)
   assert.deepEqual(await pass(0), ['a One', 'saved'])
+  assert.deepEqual(reported, ['a'])
   assert.deepEqual(queue.missing, [])
 })
 

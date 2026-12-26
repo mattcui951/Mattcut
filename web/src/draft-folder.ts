@@ -162,18 +162,26 @@ async function isLastWrite(file: File, note?: Written) {
 /** Why a copy went to a new file: the old one was changed elsewhere, or MattCut has no note about it. */
 export type Moved = 'changed' | 'unknown'
 
-/** The names of the linked files that cannot be read, each file once. */
+/** A copy failed because linked files cannot be read. `clips` has the ids of all clips that use them. */
+export class LinkedFileError extends Error {
+  name = 'LinkedFileError'
+  constructor(message: string, readonly clips: string[]) {
+    super(message)
+  }
+}
+
+/** The clips whose linked files cannot be read, and the names of these files, each file once. */
 async function missingLinks({ clips }: Project) {
   const links = clips.filter((clip) => clip.linked)
   const readable = await Promise.all(
     links.map(({ file }) => file?.slice(0, 1).arrayBuffer().then(() => true, () => false)),
   )
-  const missing: typeof links = []
-  for (const clip of links.filter((_, i) => !readable[i])) {
-    const known = await Promise.all(missing.map(({ linked }) => linked!.isSameEntry(clip.linked!)))
-    if (!known.includes(true)) missing.push(clip)
+  const missing = links.filter((_, i) => !readable[i]), files: typeof links = []
+  for (const clip of missing) {
+    const known = await Promise.all(files.map(({ linked }) => linked!.isSameEntry(clip.linked!)))
+    if (!known.includes(true)) files.push(clip)
   }
-  return missing.map(({ linked, name }) => linked!.name || name)
+  return { ids: missing.map(({ id }) => id), names: files.map(({ linked, name }) => linked!.name || name) }
 }
 
 /** Why a write failed: a missing folder and a missing media file give the same error. */
@@ -183,12 +191,11 @@ async function reasonOf(error: unknown, folder: DraftFolder, project: Project) {
   } catch (error) {
     return error
   }
-  const names = await missingLinks(project)
+  const { ids, names } = await missingLinks(project)
   if (names.length) {
     const start = names.length > 1 ? 'Linked files are missing' : 'A linked file is missing'
     // The message is stored with the mark, so it is the same after a restart.
-    const message = `${start}: ${listed(names, 'files')}. Use Restore access or Relink folder in Media.`
-    return Object.assign(Error(message), { name: 'LinkedFileError' })
+    return new LinkedFileError(`${start}: ${listed(names, 'files')}. Use Restore access or Relink folder in Media.`, ids)
   }
   // The folder is there, so its text would be wrong.
   return error instanceof DOMException && error.name === 'NotFoundError' ? Error(error.message) : error
@@ -305,8 +312,8 @@ export class DraftQueue {
   justChosen = false
 
   constructor(
-    private saved: (moved?: Moved) => void,
-    private failed: (error: unknown, denied: boolean) => void,
+    private saved: (moved: Moved | undefined, id: string) => void,
+    private failed: (error: unknown, denied: boolean, id: string) => void,
     private write = writeDraft,
     private stored = storedProject,
     private marks = storedMarks,
@@ -440,7 +447,7 @@ export class DraftQueue {
           // A deleted project was not written.
           if (!project) continue
           this.justChosen = false
-          this.saved(moved)
+          this.saved(moved, id)
         } catch (error) {
           const denied =
             error instanceof DOMException &&
@@ -454,7 +461,7 @@ export class DraftQueue {
             this.queue.forEach((one, other) => this.fail(other, one, error))
             this.stop()
           }
-          this.failed(error, denied)
+          this.failed(error, denied, id)
         } finally {
           this.current = undefined
           this.changed()

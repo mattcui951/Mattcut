@@ -51,6 +51,10 @@ function online(clip: Media, linked: FileSystemFileHandle, file: File): Media {
   return { ...clip, linked, file, url: URL.createObjectURL(file), offline: false }
 }
 
+/** `unreadable` are the clips whose files were found missing since the project was opened. */
+export const isMissing = (clip: Media, unreadable: ReadonlySet<string>) =>
+  !!clip.linked && (!!clip.offline || unreadable.has(clip.id))
+
 export function mediaForStorage(clip: Media): Media {
   return clip.linked ? { ...clip, file: undefined, url: '' } : clip
 }

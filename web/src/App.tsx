@@ -1282,7 +1282,7 @@ export default function App() {
           slots={
             <>
               <Capture key={p.id} add={add} pause={stop} />
-              <LinkedMedia p={p} edit={edit} report={say} fail={setProblems} add={addLinked} />
+              <LinkedMedia p={p} edit={edit} report={say} fail={setProblems} add={addLinked} unreadable={draftFolder.unreadable} relinked={draftFolder.relinked} />
               <Slots
                 p={p}
                 edit={edit}

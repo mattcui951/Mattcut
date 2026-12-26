@@ -5,6 +5,7 @@ import {
   chooseDraftFolder,
   DraftQueue,
   folderPermission,
+  LinkedFileError,
   missingCopies,
   readDraftFolder,
   reconnectFolder,
@@ -23,6 +24,7 @@ const movedStatus: Record<Moved, string> = {
 
 const copySaved = 'Draft saved to folder.'
 const isMoved = (status: string) => Object.values(movedStatus).includes(status)
+const none: ReadonlySet<string> = new Set()
 const noCopies = 'No copies reach your drafts folder. Click the project name to see why.'
 
 /** While the panel is `shown`, it tells about trouble itself, so the notice does not. `drafts` are the projects as the dialog lists them. */
@@ -47,11 +49,19 @@ export function useDraftFolder(
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState(false)
   const [status, setStatus] = useState('')
+  /** The clips of the open project whose linked files the last copy could not read. */
+  const [unreadable, setUnreadable] = useState(none)
+  /** The project that was queued last, which is the open one while MattCut writes. */
+  const previousId = useRef(p.id)
   const supported = supportsDraftFolder()
   const [queue] = useState(() => {
     const queue = new DraftQueue(
-      (moved) => setStatus((shown) => (moved ? movedStatus[moved] : isMoved(shown) ? shown : copySaved)),
-      (_error, denied) => {
+      (moved, id) => {
+        if (id === previousId.current) setUnreadable(none)
+        setStatus((shown) => (moved ? movedStatus[moved] : isMoved(shown) ? shown : copySaved))
+      },
+      (error, denied, id) => {
+        if (id === previousId.current && error instanceof LinkedFileError) setUnreadable(new Set(error.clips))
         if (denied) {
           setConnected(false)
           setNoAccess(true)
@@ -68,7 +78,6 @@ export function useDraftFolder(
     }
     return queue
   })
-  const previousId = useRef(p.id)
   const updates = useRef<BroadcastChannel | null>(null)
 
   useEffect(() => {
@@ -107,6 +116,8 @@ export function useDraftFolder(
       queue.stop()
     }
   }, [supported])
+
+  useLayoutEffect(() => setUnreadable(none), [p.id])
 
   // Before the browser paints, so that the word is never one from before the project was queued.
   useLayoutEffect(() => {
@@ -244,5 +255,8 @@ export function useDraftFolder(
       )}
     </section>
   )
-  return { panel, connected }
+  /** These clips have their files again. */
+  const relinked = (clips: ReadonlyMap<string, unknown>) =>
+    setUnreadable((ids) => new Set([...ids].filter((id) => !clips.has(id))))
+  return { panel, connected, unreadable, relinked }
 }
