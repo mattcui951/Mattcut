@@ -18,10 +18,17 @@ const ok = <T extends { code: number }>(answer: T) => {
 const versions = async (t: Terminal, id: string): Promise<{ id: string; why: string }[]> => ok(await t.ask('project', 'versions', '--project', id)).result.versions
 const state = async (t: Terminal, id: string) => ok(await t.ask('state', '--project', id)).result
 const media = async (t: Terminal, id: string): Promise<Draft[]> => (await state(t, id)).media
-/** The record with the bytes of its files, without what every save changes. */
-const content = async (s: DesktopStudio, id: string) => {
-  const { updated: _, revision: __, ...rest } = JSON.parse(await record(s, id))
+/** A record without what every save changes: the time, the revision, and the addresses that each opening makes for its files. A part without a value counts as absent. */
+const lasting = (text: string) => {
+  const { updated: _, revision: __, ...rest } = Object.fromEntries(JSON.parse(text, (_, value) => Array.isArray(value)
+    ? value.filter((one) => !(Array.isArray(one) && one.length === 2 && (one[1] === 'undefined' || (one[0] === 'url' && String(one[1]).startsWith('blob:'))))) : value))
   return rest
+}
+const content = async (s: DesktopStudio, id: string) => lasting(await record(s, id))
+/** Only a project in Recently deleted can go for good. */
+const removeForGood = async (t: Terminal, id: string) => {
+  ok(await t.ask('project', 'delete', '--project', id))
+  ok(await t.ask('project', 'delete', '--project', id, '--for-good', '--yes'))
 }
 /** How many files are kept for versions. */
 const kept = (s: DesktopStudio) => s.page.evaluate(async () => {
@@ -74,7 +81,7 @@ test('[CLI-51] a large file is stored once, whether the project or only a versio
     ok(await t.ask('import', file, '--project', first))
     // A duplicate has no versions.
     const { project: { id } } = ok(await t.ask('project', 'duplicate', '--project', first))
-    ok(await t.ask('project', 'delete', '--project', first, '--for-good', '--yes'))
+    await removeForGood(t, first)
     const once = expect.poll(() => Math.round(now() - before), { timeout: 60_000, message: 'MB of the profile with the file once' })
     await once.toBeLessThan(130)
     expect(await versions(t, id)).toEqual([])
@@ -89,7 +96,7 @@ test('[CLI-51] a large file is stored once, whether the project or only a versio
     ok(await t.ask('project', 'restore', '--version', version.id, '--project', id))
     expect(await media(t, id)).toMatchObject([{ name: 'large.mp4' }])
     ok(await t.ask('undo', '--project', id))
-    ok(await t.ask('project', 'delete', '--project', id, '--for-good', '--yes'))
+    await removeForGood(t, id)
     await expect.poll(() => Math.round(now() - before), { timeout: 60_000, message: 'MB after the last version is gone' }).toBeLessThan(30)
   } finally {
     rmSync(file)
@@ -124,8 +131,7 @@ test('[CLI-52] killed between keeping a file and saving the project, MattCut has
   ok(await t.ask('media', 'remove', '--media', quad, '--project', id))
   expect((await media(t, id)).map(({ name }) => name)).not.toContain('quad.png')
   ok(await t.ask('project', 'restore', '--version', version.id, '--project', id))
-  const { updated: _, revision: __, ...rest } = JSON.parse(before)
-  expect(await content(next, id)).toEqual(rest)
+  expect(await content(next, id)).toEqual(lasting(before))
 })
 
 test('[CLI-53] Versions in the Projects dialog puts a version back, and Undo takes it away', async ({ app: s }, info) => {
@@ -178,7 +184,8 @@ test('[CLI-54] project restore puts a version back without a window and in it, a
   expect(await content(s, id)).toEqual(before)
   ok(await t.ask('undo', '--project', id))
   expect(await content(s, id)).toEqual(after)
-  expect(t.channel().pid).toBe(s.app.process().pid)
+  // On Windows Playwright starts a shell, whose number app.process() gives.
+  expect(t.channel().pid).toBe(await s.app.evaluate(() => process.pid))
   await choose(s, 'One')
   await expect(s.shots).toHaveCount(2)
   ok(await t.ask('project', 'restore', '--version', version, '--project', 'current'))
