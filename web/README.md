@@ -216,6 +216,8 @@ The overlap test loads two simultaneous microphone tracks, exports timed SRT and
 
 The WebKit worker test uses the same four-line fixture and checks recognition, alternating speaker labels and both bundled translation directions. It feeds decoded samples straight to the workers so the test also runs on WebKit builds without Web Audio. Run it against the intended host to test that host's HTTP headers. To check native Safari, also use a fresh Safari automation window to import a local clip with speech, generate bilingual captions with speaker detection, save, reopen and export.
 
+Only one full run of the browser or desktop tests in e2e goes at a time on a PC. A second one stops at once and names the first. Beside a full run, start a smaller one with its own E2E_PORT and E2E_RUN.
+
 To time a long 4K export on Windows, build the editor and run `node web/scripts/measure-export.mjs both 10`. It makes a 10 minute 3840 x 2160 clip with FFmpeg, exports it in the Chromium headless shell and in the desktop app, and prints the time, memory, file size and probe results. It needs the packages of `e2e` and `desktop` and about 10 GB of free disk space.
 
 Pass an editor URL as the last argument to check a deployed build in isolated browser contexts. The tests exercise the sample, real file imports, editing, portable transfer, IndexedDB recovery, SRT and WAV downloads, mixed layers, and video rendering. The portrait test disconnects the network after loading the export module.

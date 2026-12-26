@@ -1,7 +1,10 @@
 import { defineConfig } from '@playwright/test'
 import { refuseWindow } from './full-browser.cjs'
+import { oneFullRun } from './one-full-run.cjs'
 
 refuseWindow(process.argv, process.env)
+// Before Playwright empties the result folder and starts the build.
+await oneFullRun(process.argv, process.env)
 
 // Set E2E_PORT to reuse a server that is already running while writing tests.
 const port = process.env.E2E_PORT ?? '4399'
