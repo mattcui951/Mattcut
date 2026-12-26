@@ -89,6 +89,38 @@ export class Studio {
   async saved() {
     await expect(this.page.locator('.saved')).toHaveText('Saved locally', { timeout: 15_000 })
   }
+  /**
+   * Makes two edits. The save of the first one takes 5 seconds, as with a source of some GB, and the second one waits for it.
+   * Returns while that goes on. The transaction stays open meanwhile, so the browser itself drops the save when the page ends.
+   */
+  async editsBeingSaved() {
+    await this.saved()
+    await this.page.evaluate(() => {
+      const put = IDBObjectStore.prototype.put
+      IDBObjectStore.prototype.put = function (...values) {
+        if (this.name === 'projects') {
+          IDBObjectStore.prototype.put = put
+          const until = performance.now() + 5000, hold = () => { if (performance.now() < until) this.get('none').onsuccess = hold }
+          hold()
+          document.documentElement.dataset.saveHeld = ''
+        }
+        return put.apply(this, values)
+      }
+    })
+    await this.page.getByLabel('Flip horizontally').click()
+    await expect(this.page.locator('html[data-save-held]')).toBeAttached()
+    await this.page.getByLabel('Flip vertically').click()
+    await expect(this.page.getByLabel('Flip vertically')).toHaveAttribute('aria-pressed', 'true')
+    await expect(this.page.locator('.saved')).toHaveText('Saving…')
+  }
+  /** The project with one shot is open again, with both edits. */
+  async expectBothEdits() {
+    await this.idle()
+    await expect(this.shots).toHaveCount(1)
+    for (const name of ['Flip horizontally', 'Flip vertically'])
+      await expect.soft(this.page.getByLabel(name), name).toHaveAttribute('aria-pressed', 'true')
+    await this.expectDraft((draft) => draft.segments[0].visual, expect.objectContaining({ mirrorX: true, mirrorY: true }), 'both edits are stored')
+  }
   /** Opens the bundled sample, as a first-time visitor sees it. */
   async open() {
     await this.page.goto(this.url)

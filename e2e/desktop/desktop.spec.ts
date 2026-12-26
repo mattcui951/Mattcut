@@ -273,6 +273,14 @@ test('[DSK-13] Close ends the app and keeps the draft', async ({ app: s, launch 
   await expect(again.shots).toHaveCount(1)
   await again.expectPixel(0.1, 0.1, [255, 0, 0])
 })
+test('[DSK-41] closing the window during a save keeps the edit being saved and the one that waits', async ({ app: s, launch }) => {
+  await s.start('clip.mp4')
+  await s.editsBeingSaved()
+  const closed = s.app.waitForEvent('close', { timeout: 30_000 })
+  await s.menu('Window', 'Close').catch(() => {})
+  await closed
+  await (await launch(s.profile)).expectBothEdits()
+})
 test('[DSK-16] a second start focuses the open window instead', async ({ app: s }) => {
   await s.menu('Window', 'Minimize')
   await expect.poll(() => s.window('isMinimized')).toBe(true)

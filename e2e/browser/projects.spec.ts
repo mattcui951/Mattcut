@@ -391,3 +391,10 @@ test('[PROJ-17] the list says that files in a connected draft folder stay', asyn
   await expect(trash(s)).toHaveCount(0)
   expect(await files()).toEqual(before)
 })
+
+test('[PROJ-20] a reload during a save keeps the edit being saved and the one that waits', async ({ studio: s, page }) => {
+  await s.start('clip.mp4')
+  await s.editsBeingSaved()
+  await page.reload()
+  await s.expectBothEdits()
+})
