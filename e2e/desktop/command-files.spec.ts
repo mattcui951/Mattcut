@@ -37,6 +37,8 @@ async function load(t: Terminal, folder: string, data: Buffer) {
 }
 /** Ten seconds in full size, so that an export can be stopped in the middle. */
 const long = () => layers({ resolution: 2160, fps: 60 })
+/** Forty seconds, so that an export goes on for much longer than another one waits for it. */
+const longer = () => layers({ resolution: 2160, fps: 60, segments: [shot('m1', 'clip', 0, 3), shot('m2', 'quad', 3, 6), shot('m3', 'brown', 6, 40)] })
 /** Runs a script in the hidden page, which stands beside the window. */
 const inHidden = <T>(s: DesktopStudio, script: string) => s.app.evaluate(({ BrowserWindow }, [url, code]) =>
   BrowserWindow.getAllWindows().find((one) => one.webContents.getURL() === url)!.webContents.executeJavaScript(code), [commandPage, script]) as Promise<T>
@@ -319,7 +321,7 @@ test('[CLI-45] opening and closing the window does not disturb a hidden export',
 test('[CLI-46] a second export by command waits 5 seconds, and one of the window does not count', async ({ app: s }, info) => {
   const t = new Terminal(s.profile), folder = folderOf(info)
   await s.start('long.mp4')
-  const id = await load(t, folder, long()), running = t.start(['export', '--project', id, '--out', 'film.mp4', '--quality', 'high'], folder)
+  const id = await load(t, folder, longer()), running = t.start(['export', '--project', id, '--out', 'film.mp4', '--quality', 'high'], folder)
   await running.reached(10)
   // The window holds its jobs back until the lock is free.
   expect(await s.page.evaluate(async () => (await navigator.locks.query()).pending!.filter(({ name, mode }) => name === 'mattcut-command-export' && mode === 'shared').length)).toBe(1)
