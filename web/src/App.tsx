@@ -120,7 +120,8 @@ export default function App() {
   const [ids, setIds] = useState<string[]>([]),
     [tool, setTool] = useState('Clip'),
     [blade, setBlade] = useState(false)
-  const draftFolder = useDraftFolder(p, ready, (message) => say((shown) => (shown ? shown + ' ' + message : message)))
+  const draftFolder = useDraftFolder(p, ready, (message) =>
+    say((shown) => (shown ? shown + (/[.?!]$/.test(shown) ? ' ' : '. ') + message : message)))
   const [clipboard, setClipboard] = useState<Copied | null>(null)
   /** The item whose attributes were copied, and the groups to choose from while the dialog is open. */
   const [attributes, setAttributes] = useState<AnyItem | null>(null)

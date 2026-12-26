@@ -22,7 +22,7 @@ export function saveProblem(error: unknown) {
       return 'The folder is missing. Bring it back or choose another one.'
     case 'NoModificationAllowedError':
     case 'NotAllowedError':
-      return 'MattCut may not write there. Choose another folder.'
+      return 'MattCut cannot write there. The folder may be read-only, or another program may be using the file.'
     case 'QuotaExceededError':
       return 'There is not enough free space.'
     default:

@@ -123,7 +123,7 @@ test('[DRAFT-08] a folder that may not be written to is reported', async ({ app:
   execFileSync('icacls', [folder, '/deny', '*S-1-1-0:(OI)(CI)(WD,AD)'])
   try {
     await choose(s, folder)
-    await expect(status(s)).toHaveText('Folder save failed. MattCut may not write there. Choose another folder.')
+    await expect(status(s)).toHaveText('Folder save failed. MattCut cannot write there. The folder may be read-only, or another program may be using the file.')
     await expect(word(s)).toHaveText('Not saving')
     await expect(s.notice).toHaveText(noCopies)
   } finally {
