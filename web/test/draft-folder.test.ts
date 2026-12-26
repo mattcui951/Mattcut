@@ -4,6 +4,7 @@ import { test, type TestContext } from 'node:test'
 import { DraftQueue, saveDraftFolder, saveProblem, writeDraft, type DraftFolder } from '../src/draft-folder'
 import { packageProject } from '../src/portable'
 import { blank, type Project } from '../src/project'
+import { dice } from './version-orders'
 
 /** The settings in memory. `lose` names the end of a key that cannot be stored, as when MattCut is stopped before it. */
 const settings = new Map<string, unknown>()
@@ -14,15 +15,19 @@ Object.assign(globalThis, {
     open() {
       const transaction = () => {
         const own: { oncomplete?: () => void; onabort?: () => void; error?: Error } = {}
-        const change = (key: string, act: () => void) =>
+        const changes: [string, () => void][] = []
+        /** All changes of a transaction are stored together, or none of them. */
+        const change = (key: string, act: () => void) => {
+          if (changes.push([key, act]) > 1) return
           later(() => {
-            if (lose && key.endsWith(lose)) {
+            if (lose && changes.some(([key]) => key.endsWith(lose))) {
               own.error = Error('MattCut was stopped.')
               return own.onabort?.()
             }
-            act()
+            for (const [, act] of changes) act()
             own.oncomplete?.()
           })
+        }
         const objectStore = () => ({
           get(key: string) {
             const request: { result?: unknown; onsuccess?: () => void } = {}
@@ -269,6 +274,115 @@ test('when MattCut is stopped before the note, nothing is lost and at most one m
   assert.equal(await save('Five'), undefined)
   assert.equal(made.names.length, 2)
   assert.equal(await made.text(made.names[1]), await copy('Five'))
+})
+
+const inUse = () => new DOMException('In use.', 'InvalidStateError')
+/** The module as a MattCut that was started again has it. */
+let starts = 0
+const restarted = async () => ((await import(`../src/draft-folder.ts?start=${++starts}`)) as typeof import('../src/draft-folder')).writeDraft
+
+for (const [what, again] of [['', async () => writeDraft], [', also after a restart', restarted]] as const)
+  test(`says once that a file was changed elsewhere when the first write after it fails${what}`, async () => {
+    const { made, save, copy } = await start('told' + what)
+    await save()
+    const [name] = made.names
+    made.put(name, 'Changed elsewhere')
+    made.failing = inUse()
+    await assert.rejects(save('Two'), { name: 'InvalidStateError' })
+    await assert.rejects(save('Two'), { name: 'InvalidStateError' })
+    made.failing = undefined
+    const write = await again()
+    assert.equal(await save('Two', write), 'changed')
+    assert.equal(await save('Three', write), undefined)
+    assert.equal(made.names.length, 2)
+    assert.equal(await made.text(name), 'Changed elsewhere')
+    assert.equal(await made.text(made.names[1]), await copy('Three'))
+  })
+
+test('after two moves without a copy in between, a change elsewhere is the reason that counts', async () => {
+  const { made, save, key } = await start('twice')
+  await save()
+  made.put(made.names[0], 'Changed elsewhere')
+  made.failing = inUse()
+  await assert.rejects(save('Two'))
+  settings.delete(key + '/written')
+  made.put(made.names[1], 'Also changed elsewhere')
+  await assert.rejects(save('Two'))
+  made.failing = undefined
+  assert.equal(made.names.length, 3)
+  assert.equal(await save('Two'), 'changed')
+  assert.equal(await save('Three'), undefined)
+})
+
+test('a copy counts as saved when its reason cannot be removed, which then comes once more', async () => {
+  const { made, save, copy } = await start('kept reason')
+  await save()
+  made.put(made.names[0], 'Changed elsewhere')
+  made.failing = inUse()
+  await assert.rejects(save('Two'))
+  made.failing = undefined
+  lose = '/moved'
+  assert.equal(await save('Two'), 'changed')
+  assert.equal(await made.text(made.names[1]), await copy('Two'))
+  lose = ''
+  assert.equal(await save('Three'), 'changed')
+  assert.equal(await save('Four'), undefined)
+  assert.equal(made.names.length, 2)
+})
+
+test('random orders of changes elsewhere, failed writes and restarts lose no file, and each move is said exactly once', async () => {
+  const seen = { moves: 0, told: 0, late: 0, during: 0, failures: 0 }
+  let write = writeDraft
+  for (let seed = 0; seed < 500; seed++) {
+    if (seed % 50 === 0) write = await restarted()
+    const roll = dice(seed), { made, save, copy, key } = await start('random ' + seed), foreign = new Map<string, string>()
+    const change = (name: string, text: string) => {
+      if (foreign.has(name)) return false
+      foreign.set(name, text)
+      made.put(name, text)
+      return true
+    }
+    /** The reason that the next success has to return. Either one is right when MattCut had no note before the move. */
+    let owed: 'changed' | 'either' | undefined
+    for (let step = 0; step < 8; step++) {
+      const label = `seed ${seed}, step ${step}`, what = roll(7), { names } = made, name = names[roll(names.length || 1)], last = names.at(-1)!
+      let during = false
+      if (what === 0 && name) {
+        // Another size, or the same size with another first byte.
+        const now = await made.text(name)
+        change(name, roll(2) || !now ? 'Elsewhere ' + label : '#' + now.slice(1))
+      } else if (what === 1 && last) made.put(last, made.files.get(last)!.data)
+      else if (what === 2)
+        made.during = () => {
+          made.during = () => {}
+          if (change(made.names.at(-1)!, 'Meanwhile ' + label)) during = !!++seen.during
+        }
+      else if (what === 3) lose = '/written'
+      if (roll(4) === 0) made.failing = inUse()
+      if (roll(8) === 0) write = await restarted()
+      const before = settings.get(key), noted = settings.has(key + '/written'), text = ['One', 'Two', 'Six', 'Ten'][roll(4)]
+      const result = await save(text, write).then((moved) => ({ moved }), (error: Error) => ({ error }))
+      made.failing = undefined
+      made.during = () => {}
+      lose = ''
+      const now = settings.get(key) as string, late = !!owed
+      if (before ? now !== before : during && 'moved' in result) {
+        seen.moves++
+        owed = noted ? 'changed' : (owed ?? 'either')
+      }
+      if ('error' in result) seen.failures++
+      else {
+        if (owed === 'either') assert.ok(result.moved, label)
+        else assert.equal(result.moved, owed, label)
+        assert.equal(await made.text(now), await copy(text), label)
+        if (owed) seen.told++
+        if (late) seen.late++
+        owed = undefined
+      }
+      for (const [name, text] of foreign) assert.equal(await made.text(name), text, label)
+    }
+  }
+  assert.ok(seen.late > 50 && seen.told > 300 && seen.during > 200 && seen.failures > 900, JSON.stringify(seen))
 })
 
 test('a second window writes the same project to the same file', async () => {

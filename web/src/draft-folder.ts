@@ -52,20 +52,22 @@ async function setting<T>(key: string): Promise<T | undefined> {
   })
 }
 
-async function store(key: string, value: unknown) {
+/** Stores all these values, or none of them. */
+async function store(values: Record<string, unknown>) {
   const db = await database()
   return new Promise<void>((resolve, reject) => {
     const transaction = db.transaction('settings', 'readwrite')
     const settings = transaction.objectStore('settings')
-    if (value === null) settings.delete(key)
-    else settings.put(value, key)
+    for (const [key, value] of Object.entries(values))
+      if (value === null) settings.delete(key)
+      else settings.put(value, key)
     transaction.oncomplete = () => resolve()
     transaction.onabort = () => reject(transaction.error)
   })
 }
 
 export const readDraftFolder = () => setting<DraftFolder>('folder')
-export const saveDraftFolder = (value: DraftFolder | null) => store('folder', value)
+export const saveDraftFolder = (value: DraftFolder | null) => store({ folder: value })
 
 /** Says whether drafts go into a folder now. One that cannot be read counts as none. */
 export async function folderConnected(read = readDraftFolder) {
@@ -77,8 +79,8 @@ export async function folderConnected(read = readDraftFolder) {
   }
 }
 
-/** Makes a name that is free in the folder and stores it for the project. */
-async function newFileName(folder: DraftFolder, project: Project, key: string) {
+/** Makes a name that is free in the folder and stores it for the project, with the reason until a copy has arrived. */
+async function newFileName(folder: DraftFolder, project: Project, key: string, moved: Moved | null = null) {
   const stem =
     project.name
       .normalize('NFC')
@@ -88,7 +90,7 @@ async function newFileName(folder: DraftFolder, project: Project, key: string) {
   while (true) {
     const name = `${stem} (${crypto.randomUUID()}).mattcut`
     if (await fileIn(folder, name)) continue
-    await store(key, name)
+    await store({ [key]: name, [key + '/moved']: moved })
     return name
   }
 }
@@ -153,19 +155,21 @@ export async function writeDraft(folder: DraftFolder, project: Project, signal: 
     const isForeign = async (file: File, note?: Written) =>
       !(await isLastWrite(file, note)) && !(await sameContents(file, packed, signal))
     let name = (await setting<string>(key)) ?? (await newFileName(folder, project, key))
-    for (let moved: Moved | undefined; ; name = await newFileName(folder, project, key)) {
+    /** Also from an earlier write that failed after it went to a new file. */
+    let moved = await setting<Moved>(key + '/moved')
+    for (; ; name = await newFileName(folder, project, key, moved)) {
       signal.throwIfAborted()
       let note = await setting<Written>(key + '/written')
       const found = await fileIn(folder, name)
       if (found && (await isForeign(found, note))) {
-        moved = note ? 'changed' : 'unknown'
+        moved = note || moved === 'changed' ? 'changed' : 'unknown'
         continue
       }
       signal.throwIfAborted()
       const handle = await folder.directory.getFileHandle(name, { create: true })
       const before = found ?? (await handle.getFile())
       // A write that fails leaves the new file empty. With its note the next one still takes it for MattCut's own.
-      if (!found && !before.size) await store(key + '/written', (note = written(before, await headDigest(before))))
+      if (!found && !before.size) await store({ [key + '/written']: (note = written(before, await headDigest(before))) })
       if (found) note = written(found, note?.digest)
       const stream = await handle.createWritable()
       try {
@@ -176,7 +180,7 @@ export async function writeDraft(folder: DraftFolder, project: Project, signal: 
         const now = await fileIn(folder, name)
         if (now && (await isForeign(now, note))) {
           await stream.abort()
-          moved = note ? 'changed' : 'unknown'
+          moved = note || moved === 'changed' ? 'changed' : 'unknown'
           continue
         }
         signal.throwIfAborted()
@@ -186,7 +190,8 @@ export async function writeDraft(folder: DraftFolder, project: Project, signal: 
         throw error
       }
       // When MattCut is stopped before this, the next write keeps the file and makes another one.
-      await store(key + '/written', written(await handle.getFile(), await headDigest(packed)))
+      await store({ [key + '/written']: written(await handle.getFile(), await headDigest(packed)) })
+      if (moved) await store({ [key + '/moved']: null }).catch(() => {})
       return moved
     }
   })
