@@ -24,7 +24,7 @@ const versionLines = ({ versions }: ReturnType<typeof listedVersions>) => versio
   ? versions.map(({ id, time, why, length }) => [short(id), localTime(time), why === 'command' ? 'before changes by command' : 'before a restore', `${Number(length.toFixed(2))} s`].join('  ')).join('\n')
   : 'There are no saved versions.'
 const aboutVersions = [
-  'MattCut saves a version before the first change by a command. It saves the next one before a command only when the project was edited in the window in between, or when the newest version is 24 hours old. The newest 3 are kept, for up to 30 days.',
+  'MattCut saves a version before the first change by a command. After that it saves one before a command when the project was edited in the window in between or the newest version is 24 hours old, and before every restore. The newest 3 are kept, for up to 30 days.',
   'To keep a certain state, save it as a file with project save or make a copy with project duplicate.',
 ]
 const preset = Object.values(settings).map((one) => ({ ...one, about: one.about + ' Without it: the setting for new projects.' }))
@@ -63,7 +63,7 @@ export const libraryCommands: LibraryCommand[] = [
     text: versionLines,
   },
   {
-    name: 'project restore', about: 'Puts a saved version back.', details: [...aboutVersions, 'The state before a restore is kept as a version too.'], examples: ['mattcut project restore --project "Summer trip" --version a1b2c3d4'], changes: true,
+    name: 'project restore', about: 'Puts a saved version back.', details: aboutVersions, examples: ['mattcut project restore --project "Summer trip" --version a1b2c3d4'], changes: true,
     parameters: [{ name: 'version', type: 'text', needed: true, min: 1, about: 'The version: its id, or the first characters of the id.' }],
   },
   { name: 'project undelete', about: 'Takes the project out of Recently deleted.', examples: ['mattcut project undelete --project "Summer trip"'], changes: true, parameters: [] },

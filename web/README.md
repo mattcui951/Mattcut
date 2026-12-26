@@ -115,7 +115,7 @@ Projects from earlier versions are upgraded in a copy when you open them. The or
 ## Organize projects
 
 - **Projects** lists every draft with its last change. **Duplicate** beside a draft saves a copy without opening it. **Delete** moves it to **Recently deleted**, where it can be restored for 30 days. **Delete forever** and **Empty** free the storage at once. Files in a drafts folder and saved .mattcut files are never deleted. A deleted draft that is still open in another tab comes back when that tab saves it.
-- Before commands change a project, the desktop app keeps the earlier state, the newest 3 for up to 30 days. **Versions** in the Projects dialog lists them, and **Restore** puts one back, which Undo takes back.
+- The desktop app keeps the earlier state of a project before the first change by a command, and again before a command when you edited the project in the window in between or the newest version is 24 hours old. A restore keeps the state before it too. The newest 3 stay for up to 30 days. **Versions** in the Projects dialog lists them, and **Restore** puts one back, which Undo takes back.
 
 - Open **Projects** to start from a template. Replace the shots and adjust framing in each slot. Click the timeline name to create, duplicate, rename, switch or delete timelines that share the media bin.
 - **Media > Linked media** can reference local originals without copying them into browser storage. Restore permission or relink moved files from a folder. MattCut checks the file contents before accepting a match.

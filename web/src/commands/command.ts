@@ -135,7 +135,7 @@ function read(parameter: Parameter, value: unknown): unknown {
     return value
   }
   if (typeof value !== 'string' || (type !== 'text' && !value)) throw wrong(type === 'text' ? 'a text' : `the id of ${type === 'item' ? 'an item' : type === 'media' ? 'a source in Media' : 'a track'}`)
-  if (value.length < min || value.length > max) throw wrong(`${min} to ${max} characters`)
+  if (value.length < min || value.length > max) throw wrong(max === Infinity ? `at least ${min} character${min === 1 ? '' : 's'}` : `${min} to ${max} characters`)
   return value
 }
 /** Checks values against the parameters, and turns written numbers and times into numbers. */
