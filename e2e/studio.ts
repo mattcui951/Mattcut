@@ -82,6 +82,8 @@ export class Studio {
   dialog(name: string) { return this.page.getByRole('dialog', { name }) }
 
   async idle() {
+    // The page counts as loaded before the app is there.
+    await expect(this.page.locator('#root > *').first()).toBeAttached({ timeout: 30_000 })
     await expect(this.page.locator('.wait')).toHaveCount(0, { timeout: 30_000 })
   }
   async saved() {
