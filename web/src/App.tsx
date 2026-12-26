@@ -338,7 +338,7 @@ export default function App() {
   useEffect(() => {
     // The desktop app was started for this project.
     const asked = desk && new URLSearchParams(location.search).get('project')
-    if (asked) history.replaceState(null, '', location.pathname)
+    if (asked) window.history.replaceState(null, '', location.pathname)
     if (desk) host.attach({ session, busy: () => desk.busy || pressed.current || !!working.current, open: (id) => openAsked.current(id) })
     void run('Opening your studio…', async () => {
       try {
