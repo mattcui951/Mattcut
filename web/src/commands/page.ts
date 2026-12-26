@@ -52,9 +52,6 @@ export async function carryOut(message: Message, port?: Port, sessions?: Session
 
 const isCopyOf = (id: string) => new CommandError(1, 'This is the original from before an update, which stays as it is.', id)
 const copyNote = (id: string) => `The project is from an older version, so a copy was made. Its id is ${id}.`
-function freeFiles({ clips }: saved.Project) {
-  for (const { url } of clips) if (url.startsWith('blob:')) URL.revokeObjectURL(url)
-}
 /** The project as it is saved now, with files of its own, so that nothing that happens later touches it. */
 async function savedProject(id: string, sessions: Sessions, notes: string[]) {
   const { store } = sessions, drafts = await store.projects(), draft = findProject(id, drafts), copy = copyOf(draft, drafts)
@@ -87,7 +84,7 @@ async function work(line: Line, message: Message, sessions: Sessions, port?: Por
       await made(() => store.saveProject(project))
       return await answer({ command, project, revision: 0, ids: [project.id] })
     } finally {
-      freeFiles(project)
+      saved.freeFiles(project)
     }
   }
   const output = outputNamed(command)
@@ -132,7 +129,7 @@ async function work(line: Line, message: Message, sessions: Sessions, port?: Por
       const value = await output.write(project, values, path, port!, (note) => void notes.push(note))
       return done({ command, project, revision, value, notes }, line)
     } finally {
-      freeFiles(project)
+      saved.freeFiles(project)
     }
   }
   // Holds no project while it waits. Much can have changed after it, so the command begins again.

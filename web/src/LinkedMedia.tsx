@@ -6,6 +6,7 @@ import {
   canRequestLinkedAccess,
   findLinkedFiles,
   importLinkedFiles,
+  isMissing,
   loadLinkedFile,
   mediaPicker,
   restoreLinkedAccess,
@@ -20,6 +21,9 @@ type Props = {
   fail: (problems: string[]) => void
   add: (items: Media[]) => void
   edit: (p: Project) => boolean
+  /** Clips that count as missing although the project does not say so. */
+  unreadable: ReadonlySet<string>
+  relinked: (clips: ReadonlyMap<string, Media>) => void
 }
 
 function cancelled(error: unknown) {
@@ -42,7 +46,7 @@ function LinkedControls(props: Props) {
   const [status, setStatus] = useState('')
   const [review, setReview] = useState<Map<string, LinkCandidate[]> | null>(null)
   const [chosen, setChosen] = useState<Record<string, string>>({})
-  const missing = props.p.clips.filter((clip) => clip.linked && clip.offline)
+  const missing = props.p.clips.filter((clip) => isMissing(clip, props.unreadable))
   const linked = props.p.clips.filter((clip) => clip.linked).length
 
   useLayoutEffect(() => {
@@ -52,6 +56,10 @@ function LinkedControls(props: Props) {
     }
   }, [props])
   useLayoutEffect(() => () => scan.current?.abort(), [])
+  // Next to missing files this would sound as if all were well. The other messages stay.
+  useLayoutEffect(() => {
+    if (missing.length) setStatus((shown) => (/^Linked \d+ files?\.$/.test(shown) ? '' : shown))
+  }, [missing.length, status])
 
   async function link() {
     setBusy('link')
@@ -87,7 +95,7 @@ function LinkedControls(props: Props) {
   function update(recovered: Media[], originals: Media[]) {
     const current = latest.current
     const available = new Set(
-      current?.p.clips.filter((clip) => clip.offline && originals.includes(clip)).map((clip) => clip.id),
+      current?.p.clips.filter((clip) => isMissing(clip, current.unreadable) && originals.includes(clip)).map((clip) => clip.id),
     )
     const replacements = new Map<string, Media>()
     for (const clip of recovered) {
@@ -95,7 +103,8 @@ function LinkedControls(props: Props) {
       else URL.revokeObjectURL(clip.url)
     }
     if (current && replacements.size) {
-      current.edit({ ...current.p, clips: current.p.clips.map((clip) => replacements.get(clip.id) ?? clip) })
+      if (current.edit({ ...current.p, clips: current.p.clips.map((clip) => replacements.get(clip.id) ?? clip) }))
+        current.relinked(replacements)
       current.report(`Restored ${replacements.size} linked ${replacements.size === 1 ? 'file' : 'files'}.`)
     }
     return replacements.size

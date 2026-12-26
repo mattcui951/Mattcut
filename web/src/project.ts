@@ -441,7 +441,7 @@ export async function duplicateProject(id: string, current: string) {
   try {
     await saveProject(copy)
   } finally {
-    for (const { url } of p.clips) if (url.startsWith('blob:')) URL.revokeObjectURL(url)
+    freeFiles(p)
   }
   const base = await db(), deleted = (await deletedAt()).get(current)
   let before = 0, after = 0
@@ -461,6 +461,18 @@ export async function duplicateProject(id: string, current: string) {
   }))
   versions?.touched(current, before, after)
   return { id: copy.id, name: copy.name }
+}
+/** Lets go of the addresses that opening made for its files. */
+export function freeFiles({ clips }: Project) {
+  for (const { url } of clips) if (url.startsWith('blob:')) URL.revokeObjectURL(url)
+}
+/** A project as it is stored, only to pack it. Nothing when it is deleted or gone. */
+export async function storedProject(id: string) {
+  const draft = (await projects()).find((one) => one.id === id)
+  if (!draft || draft.deleted) return
+  const { project } = await restore(id)
+  freeFiles(project)
+  return project
 }
 async function saved(id: string) {
   const base = await db()

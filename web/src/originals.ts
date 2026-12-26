@@ -47,10 +47,12 @@ export function withCopies(p: Project, copies: Map<File, File>, addresses = new 
     }),
   }
 }
+/** A project file was not made, because files cannot be read any more and have no copy. */
+export class MissingOriginals extends Error {}
 /** The project for a file of its own, in which every file can be read. Otherwise it throws the reason. With `linked` those are looked at too, but they have no copy. */
 export async function forProjectFile(p: Project, linked: boolean): Promise<Project> {
   const { copies, missing } = await findCopies(ownFiles(p), filesOf(p), () => storedFiles(p.id))
   const gone = linked ? await unreadable(filesOf(p).filter((file) => !copies.has(file))) : missing
-  if (gone.length) throw Error(notFound(gone))
+  if (gone.length) throw new MissingOriginals(notFound(gone))
   return replaceFiles(p, (file) => copies.get(file) ?? file) as Project
 }

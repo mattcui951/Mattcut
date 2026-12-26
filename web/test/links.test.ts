@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { test } from 'node:test'
-import { acceptLinkedFile, findLinkedFiles, mediaForStorage, restoreMedia } from '../src/links'
+import { acceptLinkedFile, findLinkedFiles, isMissing, mediaForStorage, restoreMedia } from '../src/links'
 import type { Media } from '../src/project'
 
 const original = new File(['original'], 'clip.mp4', { type: 'video/mp4' })
@@ -47,6 +47,16 @@ test('loading an unavailable link retains the poster without requesting permissi
   assert.equal(result.offline, true)
   assert.equal(result.file, undefined)
   assert.equal(result.thumb, media.thumb)
+})
+
+test('a linked clip is missing when it is offline or its file could not be read since, and no other clip is', () => {
+  const linked = clip(handle(async () => original)), none = new Set<string>(), found = new Set([linked.id])
+  assert.equal(isMissing(linked, none), false)
+  assert.equal(isMissing(linked, new Set(['other'])), false)
+  assert.equal(isMissing(linked, found), true)
+  assert.equal(isMissing({ ...linked, offline: true }, none), true)
+  assert.equal(isMissing({ ...linked, linked: undefined }, found), false)
+  assert.equal(isMissing({ ...linked, linked: undefined, offline: true }, none), false)
 })
 
 test('folder search finds identical originals in subdirectories and rejects same-size lookalikes', async () => {

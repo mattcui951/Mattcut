@@ -150,6 +150,20 @@ test('deleting for good takes the versions along, Recently deleted keeps them, a
   assert.deepEqual([await listed(page, id), kept(disk)], [[], []])
   assert.deepEqual((await page.project.projects()).map((one) => one.id), [copy.id])
 })
+test('a project that is read only to pack it stays as it is, and a deleted one is not read', async (t) => {
+  const { disk, page, session, id } = await setup(withFiles('p', 'one')), made = new Set<string>(), make = URL.createObjectURL
+  t.mock.method(URL, 'createObjectURL', () => { const url = make(new Blob()); made.add(url); return url })
+  t.mock.method(URL, 'revokeObjectURL', (url: string) => void made.delete(url))
+  await edit(session, sets(3))
+  const before = await disk.content(), writes = disk.writes.length, found = await page.project.storedProject(id)
+  assert.equal(found!.id, id)
+  assert.deepEqual(await whole(page, found!), await whole(page, session.project))
+  assert.deepEqual([made.size, disk.writes.length, await disk.content()], [0, writes, before])
+  await page.project.deleteProject(id)
+  assert.equal(await page.project.storedProject(id), undefined)
+  await page.project.removeForGood([id])
+  assert.equal(await page.project.storedProject(id), undefined)
+})
 test('two projects share a kept file, and it stays until both let go', async () => {
   const { disk, page, session } = await setup(withFiles('p', 'one')), other = await setup(withFiles('q', 'one'), disk)
   await command(session, drops('one'))
