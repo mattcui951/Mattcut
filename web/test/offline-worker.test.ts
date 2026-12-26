@@ -318,6 +318,19 @@ test('several refused files at once do not keep the next installation from endin
   assert.equal(await world.offline(), 'editor')
 })
 
+for (const privateSite of [true, false])
+  test(`the same release can be installed again after index.html was loaded, ${privateSite ? 'with' : 'without'} a password`, async () => {
+    const world = await installed(privateSite)
+    void world.load('index.html')
+    await world.rest()
+    assert.equal(world.programFiles().length, filesOf(1).length + (privateSite ? 0 : 1))
+    world.loseRegistration()
+    const result = world.update()
+    await world.rest()
+    assert.equal(await ended(result), 'active')
+    assert.equal(await world.offline(), 'editor')
+  })
+
 test('a browser that ended in an installation does not open signed out, and the form removes the rest', async () => {
   for (let ticks = 20; ticks < 80; ticks += 3) {
     const world = new World(true, ticks)
@@ -512,6 +525,11 @@ for (const privateSite of [true, false])
         'refuse or allow signing out': () => { world.refuseSignOut = !world.refuseSignOut },
         'new release': () => { world.release++ },
         'look for a release': () => { if (world.tabs.some((tab) => tab.shows === 'editor')) void world.update() },
+        'load index.html': () => { if (world.tabs.some((tab) => tab.shows === 'editor')) void world.load('index.html').catch(() => {}) },
+        'install the same release again': () => {
+          world.loseRegistration()
+          if (world.tabs.some((tab) => tab.shows === 'editor')) void world.update()
+        },
         'lose a file': () => { world.loseFiles = 1 },
         'let deletions fail or work': () => { world.stuck = !world.stuck && !world.full },
         'fill or free the disk': () => { world.stuck = false; world.full = world.full ? '' : world.random() < 0.5 ? 'for good' : 'until files go' },
