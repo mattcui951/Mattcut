@@ -565,6 +565,41 @@ async function undoUncompared({ disk, page, session, id }: Awaited<ReturnType<ty
     reading.broken.clear()
   }
 }
+test('a copy that gives the project a new time does not let another page drop its kept file while it is saved without it', async () => {
+  const p = await setup(withFiles('p', 'one')), { disk, page, session, id } = p, before = await whole(page, session.project), other = await startPage(disk)
+  await page.project.saveProject(withFiles('q', 'two'))
+  const version = (await command(session, sets(2)))!
+  await edit(session, drops('one'))
+  await undoUncompared(p)
+  const next = page.project.recordOf(drops('one')(session.project), session.revision + 1)
+  await page.keeper.save(next, false, async () => {
+    await page.project.duplicateProject('q', id)
+    await other.keeper.start(async () => {})
+    disk.databases.get('mattcut-studio')!.tables.get('projects')!.rows.set(id, { value: next, bytes: 0 })
+  })
+  assert.deepEqual(kept(disk), ['one'])
+  assert.deepEqual(await whole(page, (await page.project.openVersion(id, version)).project), before)
+})
+test('neither does a copy between the version of a command and its save', async () => {
+  const p = await setup(withFiles('p', 'one')), { disk, page, session, id } = p, before = await whole(page, session.project), other = await startPage(disk)
+  await page.project.saveProject(withFiles('q', 'two'))
+  const version = (await command(session, sets(2)))!
+  await edit(session, drops('one'))
+  await undoUncompared(p)
+  let turn = 0
+  await command(session, drops('one'), {
+    async rest() {
+      // It is asked for before the version and after it.
+      if (++turn !== 2) return
+      await page.project.duplicateProject('q', id)
+      await other.keeper.start(async () => {})
+      assert.deepEqual(kept(disk), ['one'])
+    },
+  })
+  assert.equal(turn, 2)
+  assert.deepEqual(kept(disk), ['one'])
+  assert.deepEqual(await whole(page, (await page.project.openVersion(id, version)).project), before)
+})
 for (const both of [false, true]) test(`a page that starts while ${both ? 'two projects are' : 'one of two projects is'} about to drop a shared file leaves the kept one alone`, async () => {
   const p = await setup(withFiles('p', 'one')), { disk, page, session, id } = p
   const q = await setup(withFiles('q', 'one'), disk), sides = [p, q], other = await startPage(disk), versions: string[] = []
@@ -605,6 +640,21 @@ test('a kept file with one stamp for all projects is let go of only by the proje
     await next.keeper.start(alone)
     assert.deepEqual([projects(), kept(disk)], [[], []], label)
     await same(next)
+  }
+})
+test('a drop that was under way counts also in a kept file with one stamp for all projects', async () => {
+  const p = await setup(withFiles('p', 'one')), { disk, page, session, id } = p, before = await whole(page, session.project)
+  const version = (await command(session, sets(2)))!
+  await edit(session, drops('one'))
+  await undoUncompared(p)
+  const table = disk.databases.get('mattcut-versions')!.tables.get('kept')!, [[key, { value }]] = table.rows, { stamps: _, ...note } = value as { stamps: unknown }
+  // The record that is there now, and the one before it.
+  for (const [revision, left] of [[session.revision, ['one']], [session.revision - 1, []]] as const) {
+    const [{ updated }] = disk.rows('mattcut-studio', 'projects')
+    table.rows.set(key, { value: { ...note, stamp: `${id} ${updated} ${revision} ${crypto.randomUUID()}` }, bytes: 0 })
+    await (await startPage(disk)).keeper.start(async () => {})
+    assert.deepEqual(kept(disk), left)
+    assert.deepEqual(await whole(page, (await page.project.openVersion(id, version)).project), before)
   }
 })
 test('versions are the same when the browser has let go of some files, and only more is read', async () => {

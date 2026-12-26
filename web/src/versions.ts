@@ -19,7 +19,7 @@ type VersionRecord = {
   duration: number
   record: { packed: ArrayBuffer } | Files<Ref>
 }
-/** Says which projects have lost a file that their versions still need. `stamps` has one for each project, by its id. It changes when that project is about to lose the file, and begins with the project and the time and revision of its record. */
+/** Says which projects have lost a file that their versions still need. `stamps` has one for each project, by its id. It changes when that project is about to lose the file, and begins with the project and the revision of its record, but not with the time, which a copy of a project changes too. */
 type Note = { key: string; projects: string[]; contentId: string; stamps: Record<string, string> }
 /** The note together with the contents, which have a store of their own because every put would write them again. */
 type Kept = Note & { content: Blob }
@@ -48,7 +48,7 @@ function listFiles<T>(p: Files<T> | { packed: ArrayBuffer }): T[] {
 export const filesOf = (p: SavedProject): File[] => listFiles(p)
 const keysOf = (versions: VersionRecord[]) => new Set(versions.flatMap(({ record }) => listFiles(record)).map(({ key }) => key))
 const baseOf = (key: string) => key.split('#')[0]
-const leaving = ({ id, updated, revision = 0 }: SavedProject) => `${id} ${updated} ${revision} `
+const leaving = ({ id, revision = 0 }: SavedProject) => `${id} ${revision} `
 const startOf = ({ size, lastModified }: File) => `${size}-${lastModified}-`
 /** For a file that cannot be read. */
 const mayBe = (key: string, file: File) => key.startsWith(startOf(file))
@@ -101,11 +101,11 @@ async function transact<T>(mode: IDBTransactionMode, work: (stores: Stores) => P
 }
 const versionsIn = async ({ versions }: Stores, project: string) =>
   ((await ask(versions.index('project').getAll(project))) as VersionRecord[]).sort((a, b) => b.time - a.time)
-/** An older note has one stamp for all projects. It belongs to the one whose id it begins with, and the others have none. */
+/** An older note has one stamp for all projects. It belongs to the one whose id it begins with, and the others have none. The time in it goes. */
 function current(note: Note | (Omit<Note, 'stamps'> & { stamp: string })): Note {
   if (!('stamp' in note)) return note
   const { stamp, ...more } = note, owner = note.projects.find((id) => stamp.startsWith(id + ' '))
-  return { ...more, stamps: owner ? { [owner]: stamp } : {} }
+  return { ...more, stamps: owner ? { [owner]: `${owner} ${stamp.slice(owner.length + 1).split(' ').slice(-2).join(' ')}` } : {} }
 }
 async function noteOf(kept: IDBObjectStore, key: string) {
   const note = await ask(kept.get(key))
