@@ -2,7 +2,7 @@
 // because Playwright cannot look into a program it did not start.
 if (process.versions.electron && process.type === 'browser' && process.argv.includes('--hidden')) {
   const { app, BrowserWindow, Menu } = require('electron')
-  const { existsSync, renameSync, writeFileSync } = require('node:fs')
+  const { existsSync, readFileSync, renameSync, rmSync, writeFileSync } = require('node:fs')
   const { join } = require('node:path')
   let last
   setInterval(() => {
@@ -30,5 +30,15 @@ if (process.versions.electron && process.type === 'browser' && process.argv.incl
   const closing = join(app.getPath('userData'), 'close-window')
   setInterval(() => {
     if (existsSync(closing)) BrowserWindow.getAllWindows().find((window) => window.isVisible())?.close()
+  }, 50)
+  // Runs a script of the test in the hidden page.
+  const script = join(app.getPath('userData'), 'page-script'), answer = join(app.getPath('userData'), 'page-answer')
+  setInterval(async () => {
+    const page = existsSync(script) && BrowserWindow.getAllWindows().find((window) => window.webContents.getURL().endsWith('?commands=1'))
+    if (!page) return
+    const code = readFileSync(script, 'utf8')
+    rmSync(script)
+    writeFileSync(answer + '.new', JSON.stringify(await page.webContents.executeJavaScript(code)))
+    renameSync(answer + '.new', answer)
   }, 50)
 }

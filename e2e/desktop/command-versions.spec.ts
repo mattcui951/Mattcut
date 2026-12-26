@@ -31,12 +31,13 @@ const removeForGood = async (t: Terminal, id: string) => {
   ok(await t.ask('project', 'delete', '--project', id, '--for-good', '--yes'))
 }
 /** How many files are kept for versions. */
-const kept = (s: DesktopStudio) => s.page.evaluate(async () => {
+const countKept = async () => {
   const db = await new Promise<IDBDatabase>((ok) => { const r = indexedDB.open('mattcut-versions', 1); r.onsuccess = () => ok(r.result) })
   const count = await new Promise<number>((ok) => { const r = db.transaction('files').objectStore('files').count(); r.onsuccess = () => ok(r.result) })
   db.close()
   return count
-})
+}
+const kept = (s: DesktopStudio) => s.page.evaluate(countKept)
 /** The size of a folder in MB. Files can go while it is read. */
 function size(folder: string): number {
   let sum = 0
@@ -76,6 +77,17 @@ test('[CLI-51] a large file is stored once, whether the project or only a versio
   box.writeUInt32BE(8 + empty)
   box.write('free', 4)
   writeFileSync(file, Buffer.concat([readFileSync(fixture('clip.mp4')), box, randomBytes(empty)]))
+  /**
+   * Every save writes the files of a project anew, and Chromium removes the old copies when it likes, at the latest at the next start.
+   * So MattCut ends and starts again before the profile is measured. Before that it says how many contents the versions keep.
+   */
+  const again = async (contents: number) => {
+    expect(await t.inPage(`(${countKept})()`), 'contents kept for versions').toBe(contents)
+    const { pid } = t.channel()
+    ok(await t.ask('quit'))
+    await expect.poll(() => alive(pid)).toBe(false)
+    ok(await t.ask('projects'))
+  }
   try {
     const { project: { id: first } } = ok(await t.ask('project', 'new', 'Large')), before = now()
     ok(await t.ask('import', file, '--project', first))
@@ -86,17 +98,21 @@ test('[CLI-51] a large file is stored once, whether the project or only a versio
     await once.toBeLessThan(130)
     expect(await versions(t, id)).toEqual([])
     ok(await t.ask('project', 'set', '--fps', '25', '--project', id))
-    const [version, ...others] = await versions(t, id), made = now() - before
+    const [version, ...others] = await versions(t, id)
     expect(others).toEqual([])
-    expect([made > 100, made < 130], `${made} MB after a version was made`).toEqual([true, true])
+    await again(0)
+    await expect.poll(() => Math.round(now() - before), { timeout: 60_000, message: 'MB after a version was made' }).toBeLessThan(130)
+    expect(now() - before).toBeGreaterThan(100)
     const [{ id: large }] = await media(t, id)
     ok(await t.ask('media', 'remove', '--media', large, '--project', id))
+    await again(1)
     await expect.poll(() => Math.round(now() - before), { timeout: 60_000, message: 'MB after the source was removed' }).toBeLessThan(130)
     expect(now() - before).toBeGreaterThan(100)
     ok(await t.ask('project', 'restore', '--version', version.id, '--project', id))
     expect(await media(t, id)).toMatchObject([{ name: 'large.mp4' }])
     ok(await t.ask('undo', '--project', id))
     await removeForGood(t, id)
+    await again(0)
     await expect.poll(() => Math.round(now() - before), { timeout: 60_000, message: 'MB after the last version is gone' }).toBeLessThan(30)
   } finally {
     rmSync(file)

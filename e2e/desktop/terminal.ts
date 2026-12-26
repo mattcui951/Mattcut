@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process'
-import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { runIn, shells } from '../../desktop/test/shells.cjs'
@@ -74,6 +74,16 @@ export class Terminal {
   }
   channel(): { name: string; key: string; pid: number; version: string } { return read(this.file) }
   state(): State { return read(this.profile, 'watch.json') }
+  /** Runs a script in the hidden page of a MattCut that a command started. */
+  async inPage<T>(script: string): Promise<T> {
+    const asked = join(this.profile, 'page-script'), answer = join(this.profile, 'page-answer')
+    writeFileSync(asked + '.new', script)
+    renameSync(asked + '.new', asked)
+    await expect.poll(() => existsSync(answer)).toBe(true)
+    const value = JSON.parse(readFileSync(answer, 'utf8'))
+    rmSync(answer)
+    return value
+  }
   /** Starts MattCut as an icon does. */
   open(...flags: string[]) {
     const { MATTCUT_PROFILE, ELECTRON_RUN_AS_NODE, ...env } = this.env
