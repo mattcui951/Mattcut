@@ -182,11 +182,11 @@ function lineFor(shell, port, name, args) {
   return [set, 'npx playwright test', ...args.map(quote)].join(' ')
 }
 
-async function firstFree(port, not) {
+async function firstFree(port, isTaken) {
   const isFree = (port) => new Promise((done) => {
     const server = createServer().once('error', () => done(false)).listen(port, '127.0.0.1', () => server.close(() => done(true)))
   })
-  while (port === not || !await isFree(port)) port++
+  while (isTaken(port) || !await isFree(port)) port++
   return port
 }
 
@@ -195,9 +195,10 @@ const same = (one, other) => one.toLowerCase() === other.toLowerCase()
 async function checkBeside(run, env, args) {
   // Without a run name the results go to these two.
   const names = run.run ? [run.run] : ['artifacts', 'results']
-  const sharesName = same(run.folder, root) && names.some((name) => same(name, env.E2E_RUN ?? ''))
-  if (env.E2E_PORT && env.E2E_RUN && Number(env.E2E_PORT) !== run.port && !sharesName) return
-  const port = await firstFree(4400, run.port), name = same(run.run ?? '', 'beside') ? 'beside-2' : 'beside'
+  const isTaken = (name) => same(run.folder, root) && names.some((one) => same(one, name))
+  if (env.E2E_PORT && env.E2E_RUN && Number(env.E2E_PORT) !== run.port && !isTaken(env.E2E_RUN)) return
+  // The port in the name gives every smaller run its own, because the port of one that is going is not free.
+  const port = await firstFree(4400, (port) => port === run.port || isTaken('beside-' + port)), name = 'beside-' + port
   refuse('A full MattCut test run is going on this PC, so a smaller run needs its own port and its own run name. It was not started.\n' +
     `${whoRuns(run)}It uses the build that is already in web/dist. Start it like this:\n` +
     `Bash: ${lineFor('bash', port, name, args)}\nPowerShell: ${lineFor('powershell', port, name, args)}`)

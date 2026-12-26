@@ -211,11 +211,11 @@ test('another error while listening is named', async () => {
 
 // ---- A smaller run ----
 
-const smaller = (pid: number, port: number, name: string, folder = root) =>
+const smaller = (pid: number, port: number, folder = root) =>
   'A full MattCut test run is going on this PC, so a smaller run needs its own port and its own run name. It was not started.\n' +
   `Folder: ${folder}\nSince: TIME\nProcess: ${pid}\nIt uses the build that is already in web/dist. Start it like this:\n` +
-  `Bash: E2E_PORT=${port} E2E_RUN=${name} npx playwright test blade -g 'a b'\n` +
-  `PowerShell: $env:E2E_PORT='${port}'; $env:E2E_RUN='${name}'; npx playwright test blade -g 'a b'`
+  `Bash: E2E_PORT=${port} E2E_RUN=beside-${port} npx playwright test blade -g 'a b'\n` +
+  `PowerShell: $env:E2E_PORT='${port}'; $env:E2E_RUN='beside-${port}'; npx playwright test blade -g 'a b'`
 
 /** The first free port from 4400 up, which the message has to name. */
 async function suggested(not: number[] = []) {
@@ -237,7 +237,7 @@ test('a smaller run beside a full run needs its own port and its own run name', 
   assert.equal(await small({}), 'started\n')
 
   let first = await holder(port)
-  const refused = smaller(first.pid!, await suggested(), 'beside')
+  const refused = smaller(first.pid!, await suggested())
   for (const env of [{}, { E2E_PORT: '4777' }, { E2E_RUN: 'mine' }, { E2E_PORT: '', E2E_RUN: 'mine' }, { E2E_PORT: '4399', E2E_RUN: 'mine' }] as Record<string, string>[])
     assert.equal(await small(env), refused, JSON.stringify(env))
   // Without a run name the full run writes to these two.
@@ -246,11 +246,32 @@ test('a smaller run beside a full run needs its own port and its own run name', 
   first.kill('SIGKILL')
   await first.ended
 
-  first = await holder(port, { env: { E2E_PORT: '4400', E2E_RUN: 'Beside' } })
-  const second = smaller(first.pid!, await suggested([4400]), 'beside-2')
-  for (const env of [{ E2E_PORT: '4400', E2E_RUN: 'mine' }, { E2E_PORT: '4777', E2E_RUN: 'beside' }])
+  first = await holder(port, { env: { E2E_PORT: '4400', E2E_RUN: 'Mine' } })
+  const second = smaller(first.pid!, await suggested([4400]))
+  for (const env of [{ E2E_PORT: '4400', E2E_RUN: 'mine' }, { E2E_PORT: '4777', E2E_RUN: 'mine' }])
     assert.equal(await small(env), second, JSON.stringify(env))
-  for (const E2E_RUN of ['mine', 'artifacts']) assert.equal(await small({ E2E_PORT: '4777', E2E_RUN }), 'started\n')
+  for (const E2E_RUN of ['other', 'artifacts']) assert.equal(await small({ E2E_PORT: '4777', E2E_RUN }), 'started\n')
+})
+
+test('a second smaller run gets another port and another name than the first', async () => {
+  const port = await freePort(), from = now(), one = await suggested(), first = await holder(port)
+  const refused = async (pid: number, next: number) => {
+    const child = run(port, ['blade', '-g', 'a b'])
+    assert.equal(await child.ended, 3)
+    assert.equal(checkTime(child.text, from), smaller(pid, next))
+  }
+  await refused(first.pid!, one)
+  // The server of the first smaller run.
+  await other(one, () => {})
+  const two = await suggested()
+  assert.notEqual(two, one)
+  await refused(first.pid!, two)
+
+  // The full run itself has the name that comes next.
+  first.kill('SIGKILL')
+  await first.ended
+  const named = await holder(port, { env: { E2E_RUN: 'Beside-' + two } })
+  await refused(named.pid!, await suggested([two]))
 })
 
 test('in another folder the run name may be the same, but not the port', async () => {
@@ -262,7 +283,7 @@ test('in another folder the run name may be the same, but not the port', async (
   assert.equal(await child.ended, 0)
   const refused = run(port, ['blade', '-g', 'a b'], { env: { E2E_PORT: '4399', E2E_RUN: 'mine' } })
   assert.equal(await refused.ended, 3)
-  assert.equal(checkTime(refused.text, from), smaller(first.pid!, await suggested(), 'beside', copy))
+  assert.equal(checkTime(refused.text, from), smaller(first.pid!, await suggested(), copy))
 })
 
 test('only the main process of playwright test looks at the lock, and --list and --help do not', async () => {
