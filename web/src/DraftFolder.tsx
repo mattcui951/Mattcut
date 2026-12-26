@@ -7,6 +7,7 @@ import {
   readDraftFolder,
   reconnectFolder,
   saveDraftFolder,
+  saveProblem,
   supportsDraftFolder,
   writeDraft,
   type DraftFolder,
@@ -21,9 +22,14 @@ const press = (signal: AbortSignal) =>
     for (const type of ['click', 'keydown']) window.addEventListener(type, pressed, { capture: true, signal })
   })
 
-export function useDraftFolder(p: Project, ready: boolean) {
+export function useDraftFolder(p: Project, ready: boolean, say: (message: string) => void) {
   const [folder, setFolder] = useState<DraftFolder | null>(null)
+  /** MattCut has access to the folder. */
   const [connected, setConnected] = useState(false)
+  /** The last write failed although MattCut has access. */
+  const [failed, setFailed] = useState(false)
+  /** No copies arrive since the last one that was saved. */
+  const [trouble, setTrouble] = useState(false)
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState(false)
   const [status, setStatus] = useState('')
@@ -63,10 +69,12 @@ export function useDraftFolder(p: Project, ready: boolean) {
         if (isDesktop && permission === 'prompt') {
           await press(waiting.signal)
           waiting.abort()
-          permission = await reconnectFolder(saved)
+          permission = await reconnectFolder(saved).catch(() => 'denied' as const)
           if (mounted && permission !== 'granted') setStatus('Folder access was not granted.')
         }
-        if (mounted) setConnected(permission === 'granted')
+        if (!mounted) return
+        setConnected(permission === 'granted')
+        setTrouble(permission !== 'granted')
       } catch {
         if (mounted) setStatus('Could not load the saved folder. Choose a folder to try again.')
       } finally {
@@ -92,20 +100,26 @@ export function useDraftFolder(p: Project, ready: boolean) {
         queue.current.delete(id)
         try {
           await writeDraft(target.folder, project, target.controller.signal)
-          if (active.current === target) setStatus('Draft saved to folder.')
-        } catch (error) {
           if (active.current !== target) continue
-          const denied = error instanceof DOMException && error.name === 'NotAllowedError'
+          setFailed(false)
+          setTrouble(false)
+          setStatus('Draft saved to folder.')
+        } catch (error) {
+          const denied =
+            error instanceof DOMException &&
+            error.name === 'NotAllowedError' &&
+            (await folderPermission(target.folder).catch(() => 'denied')) !== 'granted'
+          if (active.current !== target) continue
           if (denied) {
             disconnect()
             setConnected(false)
           }
+          setFailed(!denied)
+          setTrouble(true)
           setStatus(
             denied
               ? 'Folder access expired. Reconnect to resume.'
-              : error instanceof Error
-                ? `Folder save failed. ${error.message}`
-                : 'Folder save failed.',
+              : `Folder save failed. ${saveProblem(error)}`.trim(),
           )
         }
       }
@@ -128,18 +142,25 @@ export function useDraftFolder(p: Project, ready: boolean) {
     else timer.current = window.setTimeout(() => void flush(), 650)
   }, [p, ready, connected, folder])
 
+  useEffect(() => {
+    // Not before the first project is open, because opening one clears the notice.
+    if (ready && trouble) say('No copies are being saved to your drafts folder. Open Projects to see why.')
+  }, [ready, trouble])
+
   async function changeFolder() {
     setBusy(true)
     try {
       const directory = await chooseDraftFolder()
       const same = folder && (await folder.directory.isSameEntry(directory))
       const next = { id: same ? folder.id : crypto.randomUUID(), directory }
+      const granted = (await folderPermission(next)) === 'granted'
       await saveDraftFolder(next)
       updates.current?.postMessage('changed')
       disconnect()
       setFolder(next)
-      setConnected(true)
-      setStatus('')
+      setConnected(granted)
+      setFailed(false)
+      setStatus(granted ? '' : 'Folder access was not granted.')
     } catch (error) {
       if (!(error instanceof DOMException) || error.name !== 'AbortError') {
         setStatus('Could not use that folder. Choose a writable folder and try again.')
@@ -196,7 +217,7 @@ export function useDraftFolder(p: Project, ready: boolean) {
         <div className="draft-folder-path">
           <FolderOpen size={14} aria-hidden="true" />
           <strong title={folder.directory.name}>{folder.directory.name}</strong>
-          <span>{connected ? 'Connected' : 'Access needed'}</span>
+          <span>{!connected ? 'Access needed' : failed ? 'Not saving' : 'Connected'}</span>
         </div>
       )}
       {supported && (
@@ -219,7 +240,7 @@ export function useDraftFolder(p: Project, ready: boolean) {
               Stop folder saves
             </button>
           )}
-          {connected && status.startsWith('Folder save failed') && (
+          {connected && failed && (
             <button type="button" disabled={busy} onClick={retry}>
               Retry save
             </button>

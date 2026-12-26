@@ -14,6 +14,22 @@ export const chooseDraftFolder = () => (window as Picker).showDirectoryPicker!(w
 export const folderPermission = (folder: DraftFolder) => folder.directory.queryPermission(writable)
 export const reconnectFolder = (folder: DraftFolder) => folder.directory.requestPermission(writable)
 
+/** Why a copy could not be written, for a folder that MattCut has access to. */
+export function saveProblem(error: unknown) {
+  if (!(error instanceof Error)) return ''
+  switch (error.name) {
+    case 'NotFoundError':
+      return 'The folder is missing. Bring it back or choose another one.'
+    case 'NoModificationAllowedError':
+    case 'NotAllowedError':
+      return 'MattCut may not write there. Choose another folder.'
+    case 'QuotaExceededError':
+      return 'There is not enough free space.'
+    default:
+      return error.message
+  }
+}
+
 let opening: Promise<IDBDatabase> | undefined
 function database() {
   if (!opening)
