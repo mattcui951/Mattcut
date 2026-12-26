@@ -41,6 +41,8 @@ export class Terminal {
     this.file = join(profile, 'command-channel.json')
     this.env = {
       ...process.env, MATTCUT_PROFILE: profile, ELECTRON_RUN_AS_NODE: '1',
+      // Node warns on standard error when both are set, and Playwright sets the second one.
+      NO_COLOR: undefined, FORCE_COLOR: undefined,
       // Reaches the client and the MattCut it starts, so that neither asks GitHub for updates.
       NODE_OPTIONS: `--require "${join(root, 'e2e/command-preload.cjs').replaceAll('\\', '/')}"`,
     }
