@@ -579,6 +579,8 @@ test('[DRAFT-20] a linked file that is moved away while MattCut is open is named
   const before = await s.draft('Away'), missing = () => s.page.locator('.linked-missing')
   await closeProjects(s)
   await expect(missing()).toHaveText('1 missing')
+  // What linking said is gone, and does not come back with the file.
+  await expect(s.page.locator('.linked-status')).toHaveCount(0)
   await expect(s.button('Relink folder')).toBeVisible()
   await s.click('Restore access to linked.mp4')
   await expect(s.page.locator('.linked-status')).toHaveText('linked.mp4 is missing or has changed. Choose the folder containing the original.')
@@ -589,6 +591,7 @@ test('[DRAFT-20] a linked file that is moved away while MattCut is open is named
   await s.click('Restore access to linked.mp4')
   await expect(s.notice).toHaveText('Restored 1 linked file.')
   await expect(missing()).toHaveCount(0)
+  await expect(s.page.locator('.linked-status')).toHaveCount(0)
   await expect.poll(() => names(folder)).toEqual(['Away'])
   await s.click('Projects')
   await expect(word(s)).toHaveText('Connected')

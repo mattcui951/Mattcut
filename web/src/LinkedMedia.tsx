@@ -56,6 +56,10 @@ function LinkedControls(props: Props) {
     }
   }, [props])
   useLayoutEffect(() => () => scan.current?.abort(), [])
+  // Next to missing files this would sound as if all were well. The other messages stay.
+  useLayoutEffect(() => {
+    if (missing.length) setStatus((shown) => (/^Linked \d+ files?\.$/.test(shown) ? '' : shown))
+  }, [missing.length, status])
 
   async function link() {
     setBusy('link')
