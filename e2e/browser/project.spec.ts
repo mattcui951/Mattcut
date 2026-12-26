@@ -1,5 +1,7 @@
 import { readFileSync } from 'node:fs'
-import { test, expect, fixture, type Draft } from '../studio'
+import type { Page } from '@playwright/test'
+import { failSaves, holdSaves, release } from '../saves'
+import { test, expect, fixture, type Draft, type Studio } from '../studio'
 import { releaseServer } from '../release-server'
 
 const names = (d: Draft) => d.clips.map((c: Draft) => c.name)
@@ -139,30 +141,114 @@ test('[HELP-05] Browser check link opens the check page', async ({ studio: s, pa
   await expect(popup.getByRole('heading', { name: 'Browser check' })).toBeVisible()
 })
 
-test('[HELP-04] Log out posts to the site and reloads, and a refusal is reported', async ({ studio: s, page }) => {
-  await page.route(/\/mattcut\/$/, async (route) => {
+/** The page of the site that needs a login, and the requests to log out, which it answers. */
+async function privatePage(page: Page, answer = { status: 204 }) {
+  await page.context().route(/\/mattcut\/$/, async (route) => {
     const response = await route.fetch()
     const body = (await response.text()).replace('<head>', '<head><meta name="mattcut-access" content="private">')
     await route.fulfill({ response, body })
   })
   const requests: string[] = []
-  let status = 500
-  await page.route('**/mattcut/api/logout', (route) => {
+  await page.context().route('**/mattcut/api/logout', (route) => {
     requests.push(route.request().method())
-    return route.fulfill({ status, body: '' })
+    return route.fulfill({ status: answer.status, body: '' })
   })
+  return requests
+}
+const flipped = (s: Studio) => expect(s.page.getByLabel('Flip horizontally')).toHaveAttribute('aria-pressed', 'true')
+const openHelp = (s: Studio) => s.page.getByTitle('Keyboard shortcuts and help').click()
+
+test('[HELP-04] Log out posts to the site and reloads, and a refusal is reported', async ({ studio: s, page }) => {
+  const answer = { status: 500 }, requests = await privatePage(page, answer)
   s.allow(/status of 500/)
   await s.open()
   await page.getByTitle('Keyboard shortcuts and help').click()
   await s.click('Log out')
   await expect(s.notice).toContainText('Could not sign out')
-  status = 204
+  answer.status = 204
   const reloaded = page.waitForEvent('load')
   await s.click('Log out')
   await reloaded
   expect(requests).toEqual(['POST', 'POST'])
   await s.idle()
 })
+
+test('[HELP-14] Log out waits for a save that goes on', async ({ studio: s, page }) => {
+  const requests = await privatePage(page)
+  await s.start('quad.png')
+  await holdSaves(page)
+  await page.getByLabel('Flip horizontally').click()
+  await openHelp(s)
+  await s.click('Log out')
+  await expect(s.button('Log out')).toBeDisabled()
+  expect(requests).toEqual([])
+  const reloaded = page.waitForEvent('load')
+  await release(page)
+  await reloaded
+  expect(requests).toEqual(['POST'])
+  await s.idle()
+  await flipped(s)
+})
+
+test('[HELP-11] after a failed save Log out asks, and goes without the last change when told to', async ({ studio: s, page }) => {
+  const requests = await privatePage(page), asked: string[] = []
+  page.on('dialog', (dialog) => {
+    asked.push(dialog.type())
+    void dialog.accept()
+  })
+  await s.start('quad.png')
+  await failSaves(page)
+  await page.getByLabel('Flip horizontally').click()
+  await expect(page.locator('.saved')).toHaveText('Not saved')
+  await openHelp(s)
+  await s.click('Log out')
+  const question = page.locator('dialog[open]')
+  await expect(question.locator('p')).toHaveText([/^Your last changes in “.+” are not saved\. If you log out now, they are lost\.$/, 'MattCut keeps trying. To be safe, save the project as a file.'])
+  await expect(question.getByRole('button')).toHaveText(['Try again', 'Save as file', 'Keep editing', 'Log out without saving'])
+  await s.button('Keep editing', question).click()
+  await expect(question).toHaveCount(0)
+  expect(requests).toEqual([])
+  await s.click('Log out')
+  const reloaded = page.waitForEvent('load')
+  await s.button('Log out without saving', question).click()
+  await reloaded
+  expect([requests, asked], 'the browser does not ask once more').toEqual([['POST'], []])
+  await s.idle()
+  await expect(page.getByLabel('Flip horizontally')).toHaveAttribute('aria-pressed', 'false')
+})
+
+for (const [id, state, stop] of [['HELP-12', 'goes on', holdSaves], ['HELP-13', 'failed', failSaves]] as const)
+  test(`[${id}] another tab reloads after a log out only once its save that ${state} has worked`, async ({ studio: s, page, context }) => {
+    await privatePage(page)
+    await s.start('quad.png')
+    await stop(page)
+    await page.getByLabel('Flip horizontally').click()
+    const loads: string[] = [], asked: string[] = []
+    page.on('load', () => loads.push('load'))
+    page.on('dialog', (dialog) => {
+      asked.push(dialog.type())
+      void dialog.accept()
+    })
+    // As the tab does that logs out.
+    const other = await context.newPage()
+    await other.goto(new URL('demo/credits.txt', page.url()).href)
+    // The first tab has heard of it too when this is through.
+    await page.evaluate(() => {
+      const heard = new Promise<void>((done) => addEventListener('storage', () => setTimeout(done), { once: true }))
+      Object.assign(window, { heard })
+    })
+    await other.evaluate(() => localStorage.setItem('mattcut-logout', '1'))
+    await page.evaluate(() => (window as unknown as { heard: Promise<void> }).heard)
+    await flipped(s)
+    if (id === 'HELP-13') await expect(page.locator('.saved')).toHaveText('Not saved')
+    expect(loads).toEqual([])
+    const reloaded = page.waitForEvent('load', { timeout: 30_000 })
+    await release(page)
+    await reloaded
+    await s.idle()
+    await flipped(s)
+    expect(asked).toEqual([])
+  })
 
 test.describe('Projects dialog', () => {
   const closeDialog = 'Projects'

@@ -316,6 +316,22 @@ test('[ANG-08] the angles keep their last pictures while a stopped video is bein
   expect(seen).toEqual([red])
 })
 
+test('[ANG-09] a reload during playback makes cuts of its switches first, and asks', async ({ studio: s, page }, info) => {
+  await openAngles(s, info)
+  await s.saved()
+  await s.seek(0.5)
+  await page.keyboard.press('Space')
+  await expect.poll(() => s.time(), { intervals: [10] }).toBeGreaterThan(1)
+  await page.keyboard.press('2')
+  await expect(page.locator('.switchline')).toHaveCount(1)
+  await expect.poll(() => s.time(), { intervals: [10] }).toBeGreaterThan(1.5)
+  const asked = page.waitForEvent('dialog')
+  await page.evaluate(() => { setTimeout(() => location.reload()) })
+  await (await asked).dismiss()
+  await expect(page.locator('.switchline')).toHaveCount(0)
+  await s.expectDraft((d) => d.segments.slice(0, 2).map((one: Draft) => one.angle), ['a', 'b'])
+})
+
 test('[CMP-07][MUL-01] the commands for several items have room for their names', async ({ studio: s, page }, info) => {
   await s.open()
   await cameras(s, info)

@@ -104,6 +104,9 @@ export const test = base.extend<{ launch: Launch; app: DesktopStudio }>({
     })
     for (const studio of opened) {
       const log = await studio.native().catch(() => null)
+      // A test can end with changes that are not saved, and MattCut would ask about them.
+      if (!(await studio.page.locator('.saved').getByText('Saved locally').count().catch(() => 0)))
+        await studio.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().forEach((window) => window.destroy())).catch(() => {})
       await studio.app.close().catch(() => {})
       if (log) expect(log.errorBoxes, 'no native error boxes').toEqual([])
     }

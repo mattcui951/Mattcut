@@ -223,7 +223,7 @@ for (const [name, reason, fail] of [
     await s.idle()
     changes.renamed(file)
   }],
-  ['a full disk', 'There is not enough free space, so your last changes are not saved. Free some space, or save the project as a file on another drive.', (s: Studio) => breakSaves(s, 'QuotaExceededError')],
+  ['a full disk', 'There is not enough free space. Free some space, or save the project as a file on another drive.', (s: Studio) => breakSaves(s, 'QuotaExceededError')],
 ] as const)
   test(`[ORIG-17] the question before another project opens tells of ${name}`, async ({ studio: s, original }) => {
     await s.start()

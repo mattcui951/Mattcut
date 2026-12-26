@@ -392,9 +392,32 @@ test('[PROJ-17] the list says that files in a connected draft folder stay', asyn
   expect(await files()).toEqual(before)
 })
 
-test('[PROJ-22] a reload during a save keeps the edit being saved and the one that waits', async ({ studio: s, page }) => {
+/** Reloads as a person does, and keeps the page when the browser asks. */
+async function refusedReload(page: Page) {
+  const asked = page.waitForEvent('dialog')
+  await page.evaluate(() => { setTimeout(() => location.reload()) })
+  const question = await asked
+  expect(question.type()).toBe('beforeunload')
+  await question.dismiss()
+}
+test('[PROJ-22] the browser asks before a reload during a save, and both edits are there after it', async ({ studio: s, page }) => {
   await s.start('clip.mp4')
   await s.editsBeingSaved()
+  await refusedReload(page)
+  await s.saved()
+  // With everything saved it does not ask.
+  const asked: string[] = []
+  page.on('dialog', (dialog) => {
+    asked.push(dialog.type())
+    void dialog.accept()
+  })
   await page.reload()
+  expect(asked).toEqual([])
   await s.expectBothEdits()
+})
+test('[PROJ-23] the browser asks when a number is still being typed, which is an edit then', async ({ studio: s, page }) => {
+  await s.start('quad.png')
+  await page.getByLabel('Length (s)').fill('2.5')
+  await refusedReload(page)
+  await s.expectDraft((d) => d.segments[0].end, 2.5)
 })

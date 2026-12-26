@@ -436,6 +436,7 @@ test('[CLI-27] with full storage and a refused delete a person saves a file and 
   await s.idle()
   const closed = s.app.waitForEvent('close')
   await s.menu('Window', 'Close').catch(() => {})
+  await s.button('Close without saving').click().catch(() => {})
   await closed
 })
 
