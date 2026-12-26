@@ -14,8 +14,9 @@ export const directory = async (name = folder) =>
 
 export const sizeText = (bytes: number) =>
   bytes < 1e9 ? `${bytes && Math.max(1, Math.round(bytes / 1e6))} MB` : `${(bytes / 1e9).toFixed(1)} GB`
-export const noSpace = (bytes: number, what = 'this') =>
-  new ExportError(`Not enough free space for ${what}. It needs about ${sizeText(bytes)}.`)
+/** `cause` is one more sentence that says how the lack of space was found. */
+export const noSpace = (bytes: number, what = 'this', cause?: string) =>
+  new ExportError(`Not enough free space for ${what}. It needs about ${sizeText(bytes)}.`, { cause })
 
 export type ExportFile = {
   writable: WritableStream<StreamTargetChunk>
@@ -27,7 +28,7 @@ export type ExportFile = {
 
 /** Opens a file to write to, or gives nothing where private storage is unavailable. */
 export async function openExportFile(name: string, bytes: number, where = folder): Promise<ExportFile | undefined> {
-  const full = () => noSpace(bytes, where === folder ? 'this export' : undefined)
+  const full = (cause: string) => noSpace(bytes, where === folder ? 'this export' : undefined, cause)
   let files: FileSystemDirectoryHandle
   try {
     files = await directory(where)
@@ -35,7 +36,7 @@ export async function openExportFile(name: string, bytes: number, where = folder
     return undefined
   }
   const { quota, usage = 0 } = await navigator.storage.estimate()
-  if (quota !== undefined && quota - usage < bytes) throw full()
+  if (quota !== undefined && quota - usage < bytes) throw full(`MattCut can still use ${sizeText(Math.max(0, quota - usage))}.`)
 
   let write: (chunk: StreamTargetChunk) => void | Promise<void>
   let close: () => void | Promise<void>
@@ -46,7 +47,8 @@ export async function openExportFile(name: string, bytes: number, where = folder
     if (typeof document === 'undefined') {
       const access = await (handle as WorkerFileHandle).createSyncAccessHandle()
       write = ({ data, position }) => {
-        if (access.write(data, { at: position }) < data.byteLength) throw full()
+        const stored = access.write(data, { at: position })
+        if (stored < data.byteLength) throw full(`A write stored only ${sizeText(stored)} of ${sizeText(data.byteLength)}.`)
       }
       close = () => access.close()
     } else {
@@ -58,15 +60,16 @@ export async function openExportFile(name: string, bytes: number, where = folder
     await discard()
     return undefined
   }
-  let closing: Promise<void> | undefined
+  let closing: Promise<void> | undefined, length = 0
   const closeOnce = () => (closing ??= Promise.resolve(close()))
   return {
     writable: new WritableStream<StreamTargetChunk>({
       async write(chunk) {
         try {
           await write(chunk)
+          length = Math.max(length, chunk.position + chunk.data.byteLength)
         } catch (error) {
-          throw error instanceof DOMException && error.name === 'QuotaExceededError' ? full() : error
+          throw error instanceof DOMException && error.name === 'QuotaExceededError' ? full(`The storage was full after ${sizeText(length)}.`) : error
         }
       },
       close: closeOnce,

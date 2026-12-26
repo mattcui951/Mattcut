@@ -62,7 +62,7 @@ export function ExportPanel({
   const keepFor = (copy: Promise<unknown>) => {
     copying.current = Promise.all([copying.current, copy])
   }
-  const [message, setMessage] = useState<{ text: string; error?: boolean } | null>(null)
+  const [message, setMessage] = useState<{ text: string; error?: boolean; cause?: string } | null>(null)
   const fps = p.fps ?? 30
   const visible = !!(p.segments.length || p.overlays?.length || p.texts?.length)
   const disabled = progress !== null || !!result || mixing
@@ -140,7 +140,11 @@ export function ExportPanel({
       setMessage(
         controller.signal.aborted
           ? { text: 'Export canceled.' }
-          : { text: error instanceof Error ? error.message : String(error), error: true },
+          : {
+              text: error instanceof Error ? error.message : String(error),
+              error: true,
+              cause: error instanceof Error && typeof error.cause === 'string' ? error.cause : undefined,
+            },
       )
     } finally {
       if (abort.current === controller) {
@@ -320,6 +324,7 @@ export function ExportPanel({
           {message.text}
         </p>
       )}
+      {message?.cause && <p className="export-message">{message.cause}</p>}
       {progress !== null ? (
         <>
           <progress max={1} value={progress} aria-label="Video export progress" />

@@ -22,7 +22,7 @@ export type ExportReply =
   | { type: 'bitrate'; value: number }
   | { type: 'sizes'; unsupported: Resolution[] }
   | { type: 'done'; blob: Blob }
-  | { type: 'error'; message: string }
+  | { type: 'error'; message: string; cause?: string }
   | { type: 'needs-main' }
 
 async function readImage(clip: Clip, signal: AbortSignal): Promise<ReadImage> {
@@ -76,6 +76,9 @@ globalThis.addEventListener('message', async ({ data }: MessageEvent<ExportReque
     reply({ type: 'done', blob })
   } catch (error) {
     if (error instanceof NeedsMainThread && !controller.signal.aborted) reply({ type: 'needs-main' })
-    else reply({ type: 'error', message: error instanceof Error ? error.message : String(error) })
+    else {
+      const cause = error instanceof Error && typeof error.cause === 'string' ? error.cause : undefined
+      reply({ type: 'error', message: error instanceof Error ? error.message : String(error), cause })
+    }
   }
 })

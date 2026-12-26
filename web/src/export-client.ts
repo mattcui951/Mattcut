@@ -103,7 +103,7 @@ export function exportInWorker(
         if (!signal.aborted) onProgress(data.value)
       } else if (data.type === 'bitrate') onVideoBitrate?.(data.value)
       else if (data.type === 'done') finish(() => resolve(data.blob))
-      else if (data.type === 'error') finish(() => reject(new Error(data.message)))
+      else if (data.type === 'error') finish(() => reject(new Error(data.message, { cause: data.cause })))
       else finish(() => resolve(undefined))
     }
     // The worker could not start or stopped by itself.

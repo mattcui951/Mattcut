@@ -355,7 +355,10 @@ export async function renderExport(
         return result.blob
       } catch (error) {
         signal.throwIfAborted()
-        if (error instanceof ExportError) throw error
+        if (error instanceof ExportError) {
+          if (typeof error.cause === 'string' && encodeError) error.cause += ` Before that: ${encodeError instanceof Error ? encodeError.message : String(encodeError)}`
+          throw error
+        }
         encodeError = error
       }
     }
