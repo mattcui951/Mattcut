@@ -6,6 +6,9 @@ before(() => {
   Object.defineProperty(globalThis, 'document', { value: { querySelector: () => null }, configurable: true })
 })
 
+/** What came of it. By now it must have ended, and a test must not wait for ever for it. */
+const ended = (work: Promise<string>) => Promise.race([work, new Promise<string>((ok) => setTimeout(ok, 100, 'still running'))])
+
 /** A world with a finished copy, signed in where that is needed. */
 async function installed(privateSite = true, setUp: (world: World) => void = () => {}) {
   const world = new World(privateSite)
@@ -49,7 +52,7 @@ for (const [moment, count] of moments)
       const held = world.hold
       world.hold = (label) => held(label) && label !== 'answer api/logout'
       await world.drain()
-      assert.equal(await result, 'signed out')
+      assert.equal(await ended(result), 'signed out')
       world.hold = () => false
       await world.rest()
       assert.deepEqual(world.programFiles(), [])
@@ -65,7 +68,7 @@ test('a sign-out at any moment soon after the editor is ready leaves nothing, on
     for (let i = 0; i < 12 + round * 2; i++) await world.tick()
     const result = world.signOut()
     await world.rest()
-    assert.equal(await result, 'signed out')
+    assert.equal(await ended(result), 'signed out')
     world.open()
     await world.rest()
     if (world.programFiles().length) left.push(round)
@@ -93,7 +96,7 @@ test('a refused sign-out keeps the copy open', async () => {
   world.refuseSignOut = true
   const result = world.signOut()
   await world.rest()
-  assert.equal(await result, 'refused')
+  assert.equal(await ended(result), 'refused')
   assert.equal(await world.offline(), 'editor')
 })
 
@@ -221,7 +224,7 @@ test('a sign-out waits at most 10 seconds for the editor page of an installation
   assert.ok(world.valid(), 'the sign-out did not wait')
   await world.pass(2_000)
   assert.equal(world.valid(), false, 'the sign-out waited too long')
-  assert.equal(await result, 'signed out')
+  assert.equal(await ended(result), 'signed out')
   assert.deepEqual(world.programFiles(), [])
 })
 
@@ -311,14 +314,14 @@ for (const full of ['until files go', 'for good'] as const)
       world.full = full
       const result = world.signOut()
       await world.drain()
-      assert.equal(await result, 'signed out')
+      assert.equal(await ended(result), 'signed out')
       // Room comes back, so that the held file could be stored again.
       world.full = ''
       world.hold = () => false
       await world.rest()
       assert.deepEqual(world.programFiles(), [])
       assert.notEqual(await world.offline(), 'editor')
-      assert.equal((await update) ?? 'failed', 'failed')
+      assert.equal((update && (await ended(update))) ?? 'failed', 'failed')
       assert.equal(!!world.caches.get('mattcut-session')?.size, full === 'until files go')
       world.signIn()
       world.open()
@@ -333,7 +336,7 @@ test('a refused sign-out on a full disk deletes nothing', async () => {
   world.refuseSignOut = true
   const result = world.signOut()
   await world.rest()
-  assert.equal(await result, 'refused')
+  assert.equal(await ended(result), 'refused')
   assert.equal(world.text(cacheOf(1)), copy)
   assert.equal(await world.offline(), 'editor')
 })
@@ -349,7 +352,7 @@ for (const running of [false, true])
     world.denied = true
     const result = world.signOut()
     await world.drain()
-    assert.equal(await result, 'signed out')
+    assert.equal(await ended(result), 'signed out')
     world.hold = () => false
     await world.rest()
     assert.equal(world.active, 0)
@@ -380,11 +383,11 @@ test('a copy that a sign-out could not delete stays closed, and an installation 
   world.stuck = true
   const result = world.signOut()
   await world.drain()
-  assert.equal(await result, 'signed out')
+  assert.equal(await ended(result), 'signed out')
   world.stuck = false
   world.hold = () => false
   await world.rest()
-  assert.equal(await update, 'failed')
+  assert.equal(await ended(update), 'failed')
   assert.equal(world.caches.has(cacheOf(2)), false)
   assert.ok(world.caches.has(cacheOf(1)))
   assert.notEqual(await world.offline(), 'editor')
@@ -403,7 +406,7 @@ test('a refused sign-out does not open a copy again that a 401 has closed meanwh
   await world.drain()
   world.hold = () => false
   await world.rest()
-  assert.equal(await result, 'refused')
+  assert.equal(await ended(result), 'refused')
   assert.notEqual(await world.offline(), 'editor')
 })
 
@@ -419,8 +422,8 @@ test('a filling that begins in the middle of a sign-out waits for its end', asyn
   await world.pass(1_000)
   world.hold = () => false
   await world.rest()
-  assert.equal(await result, 'signed out')
-  assert.equal(await update, 'failed')
+  assert.equal(await ended(result), 'signed out')
+  assert.equal(await ended(update), 'failed')
   assert.notEqual(await world.offline(), 'editor')
 })
 
@@ -430,7 +433,7 @@ test('an installation that is refused the editor page after a changed password c
   world.release = 2
   const result = world.update()
   await world.rest()
-  assert.equal(await result, 'failed')
+  assert.equal(await ended(result), 'failed')
   assert.deepEqual(world.programFiles(), [])
   assert.notEqual(await world.offline(), 'editor')
 })
@@ -444,7 +447,7 @@ for (const [path, status] of [['', 403], ['', 500], ['', 0], ['mark.svg', 401], 
     else world.hold = (label) => label === 'answer '
     const result = world.update()
     await world.rest()
-    assert.equal(await result, 'failed')
+    assert.equal(await ended(result), 'failed')
     assert.equal(world.text(cacheOf(1)), copy)
     assert.equal(world.caches.has(cacheOf(2)), false)
     assert.equal(await world.offline(), 'editor')
