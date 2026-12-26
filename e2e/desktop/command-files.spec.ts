@@ -139,12 +139,18 @@ test('[CLI-37] a frame is the picture of the exported video at that time', async
   const folder = folderOf(info), id = await load(t, folder, layers())
   const { result } = ok(await ask(t, folder, 'export', '--project', id, '--out', '影片 one.mp4', '--quality', 'high'))
   expect(result.path).toBe(join(folder, '影片 one.mp4'))
-  for (const [at, name] of [['0', 'first 帧.png'], ['1.5', 'b.PNG'], ['0:02.9', 'c.jpg'], ['5.234', 'd.png'], ['9.999', 'last.jpg']]) {
+  // The picture stands still at the last two times. The frames beside the right one differ there only by the noise of the encoder.
+  for (const [at, name, still] of [['0', 'first 帧.png'], ['1.5', 'b.PNG'], ['0:02.9', 'c.jpg'], ['5.234', 'd.png', true], ['9.999', 'last.jpg', true]] as [string, string, boolean?][]) {
     const frame = ok(await ask(t, folder, 'frame', '--project', id, '--at', at, '--out', name)), file = join(folder, name)
     expect(frame.result).toMatchObject({ path: file, width: 1280, height: 720 })
     const index = Math.min(Math.floor((Number(at.replace('0:0', '')) + 0.0005) * 30), 299)
     // ffmpeg gives the first frame that is not before the time.
-    expect(difference(frameBytes(file), frameBytes(result.path, Math.max(0, index - 0.25) / 30)), at).toBeLessThanOrEqual(6)
+    const picture = frameBytes(file), to = (frame: number) => difference(picture, frameBytes(result.path, Math.max(0, frame - 0.25) / 30)), own = to(index)
+    expect(own, at).toBeLessThanOrEqual(6)
+    for (const beside of [index - 1, index + 1].filter((frame) => frame >= 0 && frame < 300)) {
+      if (still) expect(own, `${at}, frame ${beside}`).toBeLessThanOrEqual(to(beside) + 0.01)
+      else expect(own, `${at}, frame ${beside}`).toBeLessThan(to(beside))
+    }
   }
   ok(await ask(t, folder, 'frame', '--project', id, '--at', '1', '--out', 'small.png', '--resolution', '480'))
   expect(probe(join(folder, 'small.png'))).toMatchObject({ height: 480 })
