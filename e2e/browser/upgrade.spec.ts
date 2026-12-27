@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Page, TestInfo } from '@playwright/test'
-import { lastApp, oldApp } from '../paths'
+import { lastApp, oldApp, releasedApp } from '../paths'
 import { cue, layers, openProject, pack, shot } from '../project'
 import { test, expect, Studio } from '../studio'
 
@@ -373,4 +373,93 @@ test('[UPG-04] without room for the copy the original stays and a notice says so
   await expect(s.notice).toContainText('There is not enough free space to keep the original of this project. Your changes are not saved. Free some space, or save the project as a file.')
   await expect(page.locator('.saved')).toHaveText('Not saved')
   expect((await s.draft('Before')).tracks).toBeUndefined()
+})
+
+test('[UPG-05] MattCut 1.2.0 lists only its own projects after the update, and everything is whole when the new version opens again', async ({ studio: s, page }, info) => {
+  test.slow()
+  const listed = async () => {
+    await s.click('Projects')
+    await expect(row(s, 'Old edit')).toHaveCount(1)
+    const names = await page.locator('.recent:not(details) button span:first-of-type').allTextContents()
+    await page.keyboard.press('Escape')
+    return names.sort()
+  }
+  let serveNewApp = await serveOldApp(page, releasedApp)
+  await s.open()
+  await openFile(s, info, 'made.mattcut', oldProject())
+  await s.saved()
+  const own = await listed(), old = await s.draft('Old edit'), original = await record(page, old.id)
+
+  await serveNewApp()
+  await s.open()
+  await expect(page.locator('.projectname')).toHaveText('Old edit')
+  await page.getByLabel('Canvas aspect ratio').selectOption('1:1')
+  await s.expectDraft((d) => d.ratio, '1:1')
+  await s.saved()
+  const upgraded = await s.draft('Old edit')
+  expect(upgraded.upgradedFrom).toBe(old.id)
+  await s.click('Projects')
+  await s.click('New project')
+  await expect(s.shots).toHaveCount(0)
+  await s.import('quad.png')
+  await s.click('Projects')
+  await page.getByLabel('Project name').fill('New one')
+  await s.expectDraft((d) => d.name, 'New one')
+  await s.saved()
+  const made = await s.draft('New one'), newer = [upgraded.id, made.id]
+  const stored = await Promise.all(newer.map((id) => record(page, id)))
+  expect(await record(page, old.id), 'the original after the update').toBe(original)
+
+  serveNewApp = await serveOldApp(page, releasedApp)
+  await s.open()
+  expect(await listed()).toEqual(own)
+  await expect(page.locator('.projectname')).toHaveText('Old edit')
+  await expect(page.getByLabel('Canvas aspect ratio')).toHaveValue('16:9')
+  expect(await Promise.all(newer.map((id) => record(page, id))), 'the newer records after 1.2.0 was open').toEqual(stored)
+
+  await serveNewApp()
+  await s.open()
+  await expect(page.locator('.projectname')).toHaveText('New one')
+  await expect(s.shots).toHaveCount(1)
+  expect(content(await s.draft('New one'))).toEqual(content(made))
+  await s.click('Projects')
+  await row(s, 'Old edit').click()
+  await expect(page.getByLabel('Canvas aspect ratio')).toHaveValue('1:1')
+  await expect(s.shots).toHaveCount(2)
+  await s.saved()
+  const again = await s.draft()
+  expect([again.id, content(again)]).toEqual([upgraded.id, content(upgraded)])
+})
+
+test('[UPG-06] a project that still has the old field is listed in its place, opens first when it is the newest, and has the new field then', async ({ studio: s, page }) => {
+  await s.open()
+  for (const name of ['First', 'Second', 'Third']) {
+    await s.click('Projects')
+    await s.click('New project')
+    await expect(s.shots).toHaveCount(0)
+    await s.click('Projects')
+    await page.getByLabel('Project name').fill(name)
+    await s.expectDraft((d) => d.name, name)
+    await s.saved()
+    await page.keyboard.press('Escape')
+  }
+  const { id } = await s.draft('Second')
+  const fields = async () => Object.keys(JSON.parse(await record(page, id))).filter((key) => key === 'updated' || key === 'changed')
+  expect(await fields()).toEqual(['changed'])
+  const withOldField = async (time: string) => {
+    await rewrite(page, `const { changed, ...one } = all.find(({ id }) => id === '${id}'); return { ...one, updated: ${time} }`)
+    expect(await fields()).toEqual(['updated'])
+    await page.reload()
+    await s.idle()
+    await s.saved()
+  }
+  await withOldField('changed')
+  await expect(page.locator('.projectname')).toHaveText('Third')
+  await s.click('Projects')
+  await expect(page.locator('.recent:not(details) .draft')).toHaveText([/^Third/, /^Second/, /^First/, /^Teton Sunrise/])
+  expect(await fields(), 'the list does not write').toEqual(['updated'])
+
+  await withOldField('Date.now()')
+  await expect(page.locator('.projectname')).toHaveText('Second')
+  await expect.poll(fields).toEqual(['changed'])
 })

@@ -4,7 +4,7 @@ import type { Answer } from '../src/commands/answering'
 import type { Project } from '../src/project'
 import { browser } from './made-up-locks'
 import { MadeUpDisk } from './made-up-indexeddb'
-import { startPage } from './made-up-pages'
+import { day, startPage } from './made-up-pages'
 import { adds, edit, kept, open, sets, whole, withFiles } from './version-example'
 
 type Commands = {
@@ -76,6 +76,22 @@ test('an original from before an update has no versions, and its copy keeps the 
   const { project, code } = await run('project set --still-seconds 2 --project project-1')
   assert.deepEqual([code, (await page.keeper.list(project.id)).length, names()], [0, 1, [project.id]])
   assert.match((await text('project versions --project project-1'))[1] as string, new RegExp(project.id))
+})
+test('project duplicate writes no original of 1.2.0, neither the copied one nor the one that opens next', async () => {
+  const { page, disk, run } = await hidden(withFiles('project-1', 'one')), row = () => disk.rows('mattcut-studio', 'projects').find(({ id }) => id === 'project-1')!
+  // As 1.2.0 stored it, and newer than all copies.
+  row().updated = Date.now() + day
+  delete row().formatVersion
+  delete row().changed
+  const before = await disk.content(), copies: string[] = []
+  for (const from of ['project-1', 'copy']) {
+    assert.equal((await page.project.projects())[0].id, 'project-1')
+    const { code, project } = await run('project duplicate --project ' + (from === 'copy' ? copies[0] : from))
+    assert.equal(code, 0)
+    copies.push(project.id)
+  }
+  const after = await disk.content(), own = (all: typeof after) => all.filter((one) => (one as string[])[2] === 'project-1')
+  assert.deepEqual([own(after), after.filter((one) => (one as string[])[1] === 'projects').length], [own(before), 3])
 })
 test('versions of the project in the window are listed here, and put back there', async () => {
   const { page, say, run, disk } = await hidden(withFiles('project-1', 'one')), { session } = await open(page, 'project-1')

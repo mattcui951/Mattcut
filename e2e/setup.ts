@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fullBrowsers, trackedFiles } from './full-browser.cjs'
-import { earlierApp, fixtures, lastApp, oldApp, root, results } from './paths'
+import { earlierApp, fixtures, lastApp, oldApp, releasedApp, root, results } from './paths'
 
 const ffmpeg = (...args: string[]) => execFileSync('ffmpeg', ['-v', 'error', '-y', ...args], { cwd: fixtures })
 
@@ -48,8 +48,10 @@ export default function setup() {
   if (!process.env.E2E_RUN) rmSync(join(results, 'controls'), { recursive: true, force: true })
   mkdirSync(join(results, 'controls'), { recursive: true })
   mkdirSync(fixtures, { recursive: true })
+  // MattCut 1.2.0, which must not find the projects of newer versions.
+  buildApp('814b416', releasedApp)
   // The last version before tracks, whose drafts and files the new version has to open unchanged.
-  // Both old versions import the Fontsource package of IBM Plex Mono, which web no longer has. They find it in e2e/node_modules.
+  // All old versions import the Fontsource package of IBM Plex Mono, which web no longer has. They find it in e2e/node_modules.
   buildApp('8324854', oldApp)
   // The last version whose drafts have no revision.
   buildApp('d121b45', lastApp)

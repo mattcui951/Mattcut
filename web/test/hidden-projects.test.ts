@@ -34,6 +34,11 @@ test('a project with the old field stays as it is when it is read, and its next 
   await edit(session, sets(3))
   assert.deepEqual([seenBy120(disk), (await page.project.storedFiles('one')).length], [[], 1])
 })
+test('a new project is hidden from 1.2.0 from its first save', async () => {
+  const disk = new MadeUpDisk(), { project } = await startPage(disk)
+  await project.saveProject(withFiles('new', 'media'))
+  assert.deepEqual([rows(disk).size, seenBy120(disk)], [1, []])
+})
 test('the upgraded copy of an original is hidden from 1.2.0 from its first save, and the original stays unchanged', async () => {
   const disk = new MadeUpDisk(), page = await startPage(disk)
   await page.project.saveProject(withFiles('original', 'media'))
@@ -42,6 +47,27 @@ test('the upgraded copy of an original is hidden from 1.2.0 from its first save,
   await page.project.saveProject(project, revision)
   assert.notEqual(project.id, 'original')
   assert.deepEqual([seenBy120(disk), rows(disk).get('original') === before, rows(disk).size], [['original'], true, 2])
+})
+test('an original of 1.2.0 is not written when it is opened, edited, deleted, restored and duplicated', async () => {
+  const disk = new MadeUpDisk(), page = await startPage(disk), { project } = page
+  await project.saveProject(withFiles('original', 'media'))
+  age(disk, 'original', 5, true)
+  const before = rows(disk).get('original'), writes = disk.writes.length
+  const same = (step: string) => assert.deepEqual([rows(disk).get('original') === before, seenBy120(disk)], [true, ['original']], step)
+  const { session } = await open(page, 'original')
+  await edit(session, sets(3))
+  assert.equal((await project.restore(session.project.id)).project.stillSeconds, 3)
+  same('opened and edited')
+  await project.deleteProject('original')
+  assert.equal((await project.projects()).find(({ id }) => id === 'original')!.deleted, true)
+  same('deleted')
+  await project.undelete('original')
+  assert.equal((await project.projects()).find(({ id }) => id === 'original')!.deleted, false)
+  same('restored')
+  await project.duplicateProject('original', session.project.id)
+  same('duplicated')
+  assert.equal(rows(disk).size, 3)
+  assert.deepEqual(disk.writes.slice(writes).filter((one) => one === 'put projects original'), [])
 })
 test('duplicate, delete and remove for good work with hidden projects', async () => {
   const disk = new MadeUpDisk(), { project } = await startPage(disk)
