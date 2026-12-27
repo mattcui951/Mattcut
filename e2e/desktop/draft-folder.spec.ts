@@ -4,7 +4,8 @@ import { appendFileSync, chmodSync, copyFileSync, mkdirSync, mkdtempSync, readdi
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { changes, content, importAndMove, oneEdit, original } from '../moved'
-import { results } from '../paths'
+import { notOfTheOwner, results } from '../paths'
+import { expectCompound, newCompound } from '../project'
 import { expect, fixture, probe } from '../studio'
 import { test as base, type DesktopStudio } from './app'
 import { choose as openProject, Terminal } from './terminal'
@@ -104,6 +105,38 @@ test('[DRAFT-06] copies arrive in a real folder, also after a restart, and open 
   await s.page.getByLabel('Open MattCut project').setInputFiles(join(folder, file))
   await expect(s.shots).toHaveCount(1)
   await expect(s.page.locator('.projectname')).toHaveText('Second')
+})
+
+/** Says where MattCut writes, and that it is no folder of the person at this computer, as Windows itself names them. */
+async function showTargets(s: DesktopStudio, folder: string) {
+  const owned = await s.app.evaluate(({ app }) => [...(['documents', 'desktop', 'downloads'] as const).map((name) => app.getPath(name)), app.getPath('appData') + '/MattCut'])
+  notOfTheOwner({ 'The profile with the saved files': s.profile, 'The drafts folder': folder }, owned)
+}
+
+test('[DRAFT-06] the copy of a new project with a compound clip opens again', async ({ app: s, folder }) => {
+  await showTargets(s, folder)
+  await newCompound(s)
+  await choose(s, folder)
+  await expect(status(s)).toHaveText('Draft saved to folder.')
+  const [file] = Object.keys(copies(folder))
+  await s.click('Stop folder saves')
+  await s.click('New project')
+  await expect(s.shots).toHaveCount(0)
+  await s.click('Projects')
+  await s.page.getByLabel('Open MattCut project').setInputFiles(join(folder, file))
+  await expectCompound(s)
+})
+
+test('[PROJ-12] the saved file of a new project with a compound clip opens again', async ({ app: s, folder }) => {
+  await showTargets(s, folder)
+  await newCompound(s)
+  await s.click('Projects')
+  const { path } = await s.download(() => s.click('Save file'))
+  await s.click('New project')
+  await expect(s.shots).toHaveCount(0)
+  await s.click('Projects')
+  await s.page.getByLabel('Open MattCut project').setInputFiles(path)
+  await expectCompound(s)
 })
 
 test('[DRAFT-07] a missing folder is reported once, and saving goes on when it is back', async ({ app: s, folder }) => {

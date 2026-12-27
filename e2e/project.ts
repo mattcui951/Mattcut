@@ -79,3 +79,28 @@ export async function openProject(s: Studio, info: TestInfo, data: Buffer, name 
   await expect(s.dialog('Projects')).toHaveCount(0)
   await s.saved()
 }
+
+/** A new project whose two pictures become a compound clip, with the playhead at the beginning. No other timeline was ever open. */
+export async function newCompound(s: Studio) {
+  await s.start('quad.png', 'brown.png')
+  await expect(s.shots).toHaveCount(2)
+  await s.shots.nth(0).click()
+  await s.shots.nth(1).click({ modifiers: ['Control'] })
+  await s.page.keyboard.press('Alt+g')
+  await expect(s.shots).toHaveCount(1)
+  await s.page.keyboard.press('Home')
+  await s.expectTime(0, 0.001)
+  await s.saved()
+}
+/** The project with that compound clip is open, on its outer timeline and with both pictures inside. */
+export async function expectCompound(s: Studio) {
+  await expect(s.shots).toHaveCount(1)
+  await expect(s.shots).toContainText('Compound 1')
+  await expect(s.page.getByRole('button', { name: /^Timelines/ })).toBeVisible()
+  await s.expectTime(0, 0.001)
+  await s.shots.dblclick()
+  await expect(s.page.locator('.sequence-open')).toHaveText('Compound 1')
+  await expect(s.shots).toHaveCount(2)
+  await s.page.locator('.sequence-back').click()
+  await expect(s.shots).toHaveCount(1)
+}

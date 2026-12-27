@@ -388,7 +388,8 @@ export async function packageProject(project: Project, dated = false, files: Fil
     ...active,
     scene: { ...active.scene, name: p.name },
     clips: items,
-    activeSequence: p.activeSequence && { ...p.activeSequence, path: undefined },
+    // A file with other timelines says which one is open, or it cannot be opened.
+    activeSequence: p.activeSequence || sequences.length ? { ...currentSequence(p), path: undefined } : undefined,
     sequences: sequences.length ? sequences : undefined,
     files: files.map(({ name, type, size, lastModified }) => ({ name, type, size, ...(dated && { lastModified }) })),
   }
@@ -459,6 +460,9 @@ export async function unpackProject(file: Blob): Promise<Project> {
   }
   const inactive = data.sequences ?? []
   const sequenceIds = new Set<string>()
+  // Older versions left out the open timeline of a project that never had another one, only compounds.
+  if (data.activeSequence === undefined && inactive.length && inactive.every((one) => object(one) && one.compound))
+    data.activeSequence = currentSequence(data)
   if (data.activeSequence !== undefined || inactive.length) {
     check(object(data.activeSequence) && data.activeSequence)
     check(

@@ -2,7 +2,8 @@ import { execFileSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import type { Page } from '@playwright/test'
 import { test, expect, frameBytes, type Draft, type RGB, type Studio } from '../studio'
-import { cue, layers, openProject, project, shot, small, tone } from '../project'
+import { notOfTheOwner } from '../paths'
+import { cue, expectCompound, layers, newCompound, openProject, project, shot, small, tone } from '../project'
 
 /** Two compounds inside each other. The outer one lasts 4 s, and 660 Hz sound from 0 to 2 s. */
 const nested = [
@@ -370,6 +371,33 @@ test('[CMP-15] nested compounds, the halves of a split one and a multicamera cli
   await openProject(s, info, readFileSync(path), 'again.mattcut')
   await expect(s.shots).toHaveCount(4)
   expect(contents(await s.draft())).toEqual(before)
+})
+
+test('[CMP-15] the file of a new project with a compound clip opens again when the playhead is at the beginning', async ({ studio: s }, info) => {
+  notOfTheOwner({ 'The project file': info.outputPath('again.mattcut') })
+  await newCompound(s)
+  const { id } = await s.draft()
+  await openProject(s, info, readFileSync(await saveFile(s)), 'again.mattcut')
+  expect((await s.draft()).id, 'the file is open').not.toBe(id)
+  await expectCompound(s)
+})
+
+test('[CMP-15] a new project with a compound clip opens again in a browser that stores no files', async ({ studio: s, page }) => {
+  await page.addInitScript(() => {
+    const put = IDBObjectStore.prototype.put
+    IDBObjectStore.prototype.put = function (value, ...key) {
+      if (!('packed' in value) && value.clips?.some((c: { file?: File }) => c.file)) throw new DOMException('No files here', 'DataCloneError')
+      return put.call(this, value, ...key)
+    }
+  })
+  await newCompound(s)
+  const draft = await s.draft()
+  expect('packed' in draft).toBe(true)
+  await page.reload()
+  await s.idle()
+  await expectCompound(s)
+  await s.saved()
+  expect((await s.draft()).id).toBe(draft.id)
 })
 
 test('[CMP-16] a file from before compound clips opens and is saved without any new field', async ({ studio: s, page }, info) => {

@@ -4,7 +4,7 @@ import { blank, clamp, uid, type Project, type Sequence, type TimelineData } fro
 
 export const sequenceNameLimit = 80
 
-export function currentSequence(p: Project) {
+export function currentSequence(p: Pick<Project, 'activeSequence'>) {
   return p.activeSequence ?? { id: 'main', name: 'Timeline 1', playhead: 0, index: 0 }
 }
 
