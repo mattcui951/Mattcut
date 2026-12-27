@@ -45,6 +45,21 @@ test('a lone caption covers a nearby audible tail without stretching distant or 
   const adjacent = { from: 28_800, to: 48_000, start: window.end, end: 48_000 }
   assert.equal(toCaptions([{ window, chunks: [single] }, { window: adjacent, chunks: [] }], 3)[0].end, 1.65)
 })
+test('a caption never ends inside a number, a time or a decimal number', () => {
+  const window = { from: 0, to: 160_000, start: 0, end: 160_000 }
+  const lines = (text: string) => toCaptions([{ window, chunks: [{ text, timestamp: [0, 10] }] }], 10).map((cue) => cue.text)
+  assert.deepEqual(lines('At 9.30 the sun comes out. It is 3.5 miles.'), ['At 9.30 the sun comes out.', 'It is 3.5 miles.'])
+  assert.deepEqual(lines('At 9 a.m. he left.'), ['At 9 a.m.', 'he left.'])
+  assert.deepEqual(lines('It was 2020. We left at 9. Then 30 came!'), ['It was 2020.', 'We left at 9.', 'Then 30 came!'])
+  assert.deepEqual(lines('你好。3个人，3.5度。明天见！'), ['你好。', '3个人，3.5度。', '明天见！'])
+  // The last space within the length of a line lies inside the number.
+  assert.deepEqual(lines('The whole city counted its people again and found as many as 10 000 of them.'),
+    ['The whole city counted its people again and found as many as', '10 000 of them.'])
+  assert.deepEqual(lines('They all agreed to meet at the station by the river at exactly 9 a.m. on Monday.'),
+    ['They all agreed to meet at the station by the river at exactly', '9 a.m.', 'on Monday.'])
+  const chinese = '山'.repeat(54) + '12345' + '水'.repeat(20)
+  assert.deepEqual(lines(chinese), ['山'.repeat(54), '12345' + '水'.repeat(20)])
+})
 test('unavailable audio has a distinct error and cancellation keeps its reason', async () => {
   const signal = new AbortController().signal
   await assert.rejects(mono(blank(), 'mix', signal), NoSpeechError)

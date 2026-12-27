@@ -98,13 +98,20 @@ export function speechWindows(samples: Float32Array) {
   if (first >= 0) push(first, last)
   return spans
 }
+/** Whether a place in a text lies inside a number or a time, as in 9.30, 1,000, 10 000 or 9 a.m. */
+const inNumber = (text: string[], at: number) =>
+  /\d[.,:]? ?$/.test(text.slice(Math.max(0, at - 3), at).join('')) && /^[.,:]? ?(\d|[ap]\.?m\b)/i.test(text.slice(at, at + 6).join(''))
 function phrases(text: string) {
   const parts: string[] = []
-  for (const line of text.trim().split(/(?<=[.!?。！？])\s*/u)) {
+  for (const line of text.trim().split(/(?<=[.!?。！？])(?<!\.(?=[a-z\d]))\s*/iu)) {
     let rest = Array.from(line)
     while (rest.length > 68) {
-      let cut = rest.slice(0, 67).lastIndexOf(' ')
-      if (cut < 24) cut = 56
+      let cut = rest.lastIndexOf(' ', 66)
+      while (cut >= 24 && inNumber(rest, cut)) cut = rest.lastIndexOf(' ', cut - 1)
+      if (cut < 24) {
+        cut = 56
+        while (cut > 24 && inNumber(rest, cut)) cut--
+      }
       parts.push(rest.splice(0, cut).join('').trim())
     }
     if (rest.length) parts.push(rest.join('').trim())
