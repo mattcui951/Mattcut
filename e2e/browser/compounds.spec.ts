@@ -367,7 +367,7 @@ test('[CMP-15] nested compounds, the halves of a split one and a multicamera cli
   await expect(s.shots).toHaveCount(4)
   expect(contents(await s.draft())).toEqual(before)
   const path = await saveFile(s)
-  await openProject(s, info, readFileSync(path))
+  await openProject(s, info, readFileSync(path), 'again.mattcut')
   await expect(s.shots).toHaveCount(4)
   expect(contents(await s.draft())).toEqual(before)
 })
