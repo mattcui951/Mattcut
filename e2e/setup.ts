@@ -7,7 +7,7 @@ import { earlierApp, fixtures, lastApp, oldApp, root, results } from './paths'
 const ffmpeg = (...args: string[]) => execFileSync('ffmpeg', ['-v', 'error', '-y', ...args], { cwd: fixtures })
 
 // Change this name when the fixtures change, so that they are made again.
-const done = 'done-11'
+const done = 'done-12'
 
 // A 3 second clip with sound: red left half, blue right half and a white bar that moves with time.
 const clip = [
@@ -79,6 +79,7 @@ export default function setup() {
   ffmpeg('-f', 'lavfi', '-i', 'color=0xc020c0:s=360x360:d=1', '-frames:v', '1', 'folder/nested/shot 2.png')
   ffmpeg('-f', 'lavfi', '-i', 'color=black:s=64x64:d=1', '-frames:v', '1', 'folder/.hidden/secret.png')
   flashes()
+  spoken()
   // Kick on every half second (120 BPM) for beat detection, 8 seconds long.
   ffmpeg('-f', 'lavfi', '-i', 'aevalsrc=0.9*sin(2*PI*70*t)*exp(-18*mod(t\\,0.5)):d=8:s=44100', '-ac', '2', 'beats.wav')
   ffmpeg('-f', 'lavfi', '-i', 'sine=frequency=660:duration=2:sample_rate=48000', 'tone.wav')
@@ -175,6 +176,12 @@ function flashes() {
   ffmpeg('-i', 'flash 48.mp4', '-itsoffset', '0.5', '-i', 'flash 48.mp4', '-map', '0:v', '-map', '1:a', '-c', 'copy', 'flash late.mp4')
   // Cut without encoding, so that half a second lies before the start.
   ffmpeg('-ss', '0.5', '-i', 'flash 48.mp4', '-c', 'copy', 'flash cut.mp4')
+}
+
+/** Beeps of half a second at 1000 Hz, every two seconds from 0.5 on, long enough to count as speech. */
+function spoken() {
+  ffmpeg('-f', 'lavfi', '-i', 'color=black:s=320x180:r=30:d=8', '-f', 'lavfi', '-i', 'aevalsrc=0.5*sin(2*PI*1000*t)*between(mod(t\\,2)\\,0.5\\,1):d=8:s=48000',
+    '-pix_fmt', 'yuv420p', '-c:v', 'libx264', '-c:a', 'aac', '-b:a', '160k', 'spoken beeps.mp4')
 }
 
 /** Recordings of one made-up scene with their own start, volume, noise 10 dB below the sound, rate and codec. */

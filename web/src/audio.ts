@@ -1,6 +1,7 @@
-import type { TrackItem } from './model'
+import type { TrackItem, TrackKind } from './model'
 import { innerTimelines, shownClips } from './compounds'
 import type { Media, Project, TimelineData } from './project'
+import { toNatural, type Stretch, type Voice } from './natural'
 import { heard } from './tracks'
 import type { WrappedAudioBuffer } from 'mediabunny'
 
@@ -21,7 +22,8 @@ export type AudioItem = TrackItem & {
 
 /** An `exact` source meets the parts next to it to the sample. */
 type AudioRange = Pick<AudioItem, 'start' | 'end' | 'offset' | 'mix' | 'speed' | 'loopDuration'> & { exact?: boolean }
-type PreparedAudio = AudioRange & { buffer: AudioBuffer }
+/** `place` is how far the track lies from the main one. For the speech model, `by` is the speed of the stretch, by which the sound is slower. */
+type PreparedAudio = AudioRange & { buffer: AudioBuffer; place: number; music?: boolean; by?: number }
 type Report = (message: string) => void
 
 const sampleRate = 48000
@@ -215,7 +217,7 @@ export async function prepareAudio(p: Project, report?: Report, lead = 0): Promi
     if (!told.has(message)) report?.(message)
     told.add(message)
   }
-  const add = (range: AudioRange, name: string, decode: () => Promise<AudioBuffer | null>) => {
+  const add = (range: AudioRange & { place: number }, name: string, decode: () => Promise<AudioBuffer | null>) => {
     if (!level(range.mix) || range.end <= range.start || range.start >= p.duration) return
     pending.push(
       decode()
@@ -235,12 +237,20 @@ export async function prepareAudio(p: Project, report?: Report, lead = 0): Promi
         offset: 0,
         mix: p.musicMix,
         buffer,
+        place: 0,
+        music: true,
       }),
     )
   }
   const clips = new Map(p.clips.map((clip) => [clip.id, clip]))
   const { segments, overlays, audio } = heard({ ...p, sound: p.activeSequence?.multicam?.sound })
-  for (const segment of [...segments, ...overlays]) {
+  // Of two tracks at the same distance from the main one, the one above it comes first.
+  const row = (kind: TrackKind, track?: string) => p.tracks.filter((one) => one.kind === kind).findIndex(({ id }) => id === track) + 1
+  const shots = [
+    ...segments.map((segment) => ({ ...segment, place: 0 })),
+    ...overlays.map((segment) => ({ ...segment, place: row('overlay', segment.track) })),
+  ]
+  for (const segment of shots) {
     const clip = clips.get(segment.clipId)
     const file = clip?.file
     if (clip?.kind === 'compound') {
@@ -257,7 +267,7 @@ export async function prepareAudio(p: Project, report?: Report, lead = 0): Promi
   }
   for (const item of audio) {
     const { file, loopDuration } = item
-    add(item, file.name, () => (loopDuration ? decodeCameraAudio(file, loopDuration) : decodeAudioFile(file)))
+    add({ ...item, place: row('audio', item.track) + 0.5 }, file.name, () => (loopDuration ? decodeCameraAudio(file, loopDuration) : decodeAudioFile(file)))
   }
   return (await Promise.all(pending)).filter((source): source is PreparedAudio => Boolean(source))
 }
@@ -274,6 +284,13 @@ export function betweenSamples(start: number, offset: number, speed: number, con
   return early < 0.001 || early >= 1 || early > first ? [first / contextRate, Math.round(position) / bufferRate] : [(first - early) / contextRate, whole / bufferRate]
 }
 
+const speedOf = ({ speed, by = 1 }: PreparedAudio) => rate(speed) / by
+const loopEndOf = ({ loopDuration, buffer }: PreparedAudio) => between(finite(loopDuration, 0), 0, buffer.duration)
+const soundEnd = (source: PreparedAudio) =>
+  loopEndOf(source)
+    ? source.end
+    : Math.min(source.end, source.start + (source.buffer.duration - Math.max(0, finite(source.offset, 0))) / speedOf(source))
+
 export function scheduleAudio(
   context: BaseAudioContext,
   destination: AudioNode,
@@ -284,15 +301,12 @@ export function scheduleAudio(
 ) {
   const stops: (() => void)[] = []
   for (const source of sources) {
-    const speed = rate(source.speed)
+    const speed = speedOf(source)
     const offset = Math.max(0, finite(source.offset, 0))
     const duration = source.end - source.start
     const begin = Math.max(source.start, playhead)
-    const loopEnd = between(finite(source.loopDuration, 0), 0, source.buffer.duration)
-    const last = loopEnd
-      ? source.end
-      : Math.min(source.end, source.start + (source.buffer.duration - offset) / speed)
-    const end = Math.min(endTime, last)
+    const loopEnd = loopEndOf(source)
+    const end = Math.min(endTime, soundEnd(source))
     if (end <= begin || duration <= 0) continue
 
     const node = context.createBufferSource()
@@ -334,9 +348,10 @@ export function scheduleAudio(
     for (const point of [source.start + fadeIn, source.end - fadeOut, end]) {
       if (point > begin && point <= end) gain.gain.linearRampToValueAtTime(valueAt(point), at(point))
     }
-    const startOffset = offset + (begin - source.start) * speed
+    const position = offset + (begin - source.start) * speed
+    const startOffset = loopEnd ? position % loopEnd : position
     if (source.exact) node.start(...betweenSamples(at(begin), startOffset, speed, context.sampleRate, source.buffer.sampleRate))
-    else node.start(at(begin), loopEnd ? startOffset % loopEnd : startOffset)
+    else node.start(at(begin), startOffset)
     node.stop(at(end))
     stops.push(() => {
       if (!node.onended) return
@@ -349,13 +364,58 @@ export function scheduleAudio(
   }
 }
 
+/** What sounds in the mix of a compound, in the time of that mix. */
+const insideMix = new WeakMap<AudioBuffer, Voice[]>()
+const whole: Voice[] = [{ start: 0, end: Infinity, speed: 1, place: [] }]
+/** Everything that sounds, also inside compounds. */
+export const voices = (sources: PreparedAudio[]): Voice[] =>
+  sources.flatMap((source) => {
+    const speed = speedOf(source), end = soundEnd(source)
+    const at = (time: number) => source.start + (time - Math.max(0, finite(source.offset, 0))) / speed
+    return (insideMix.get(source.buffer) ?? whole)
+      .map((voice) => ({
+        start: Math.max(source.start, at(voice.start)),
+        end: Math.min(end, at(voice.end)),
+        speed: voice.speed * speed,
+        place: [source.place, ...voice.place],
+        music: source.music || voice.music,
+      }))
+      .filter((voice) => voice.end > voice.start)
+  })
+
+/**
+ * Renders the sound for the speech model up to a time of the timeline, each stretch at its original speed.
+ * The speeds change before rendering, because a finished 16 kHz sound has already lost its high tones.
+ */
+export function renderNatural(sources: PreparedAudio[], table: Stretch[], channels: number, contextRate: number, end: number) {
+  const context = new OfflineAudioContext(channels, Math.ceil(toNatural(table, end) * contextRate), contextRate)
+  for (const [i, { start, natural, speed }] of table.entries()) {
+    const until = Math.min(end, table[i + 1]?.start ?? end)
+    const parts = sources
+      .filter((source) => source.start < until && source.end > start)
+      .map((source) => ({
+        ...source,
+        start: source.start * speed,
+        end: source.end * speed,
+        by: speed,
+        mix: source.mix && { ...source.mix, fadeIn: finite(source.mix.fadeIn, 0) * speed, fadeOut: finite(source.mix.fadeOut, 0) * speed },
+        // What goes on over a border continues between two samples, so that nothing clicks.
+        exact: source.exact || (i > 0 && source.start < start),
+      }))
+    scheduleAudio(context, context.destination, parts, natural, start * speed, until * speed)
+  }
+  return context.startRendering()
+}
+
 export async function mixdown(p: Project, report?: Report, lead = 0): Promise<AudioBuffer | null> {
   if (!Number.isFinite(p.duration) || p.duration <= 0) return null
   const sources = await prepareAudio(p, report, lead)
   if (!sources.length) return null
   const context = new OfflineAudioContext(2, Math.ceil((lead + p.duration) * sampleRate), sampleRate)
   scheduleAudio(context, context.destination, sources, lead, 0, p.duration)
-  return context.startRendering()
+  const mix = await context.startRendering()
+  insideMix.set(mix, voices(sources).map((voice) => ({ ...voice, start: voice.start + lead, end: voice.end + lead })))
+  return mix
 }
 
 export function encodeWav(buffer: AudioBuffer): ArrayBuffer {

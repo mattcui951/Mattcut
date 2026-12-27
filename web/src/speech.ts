@@ -1,4 +1,5 @@
-import { prepareAudio, scheduleAudio } from './audio'
+import { prepareAudio, renderNatural, voices } from './audio'
+import { cuesOnTimeline, stretches, toNatural } from './natural'
 import { uid, type Project } from './project'
 import { heard } from './tracks'
 import type { TextCue } from './titles'
@@ -41,6 +42,7 @@ export function solo(p: Project, source: string): Project {
     overlays: p.overlays?.filter((s) => keep(s.clipId)).map((s) => ({ ...s, mix: undefined })),
   }
 }
+/** The sound that the speech model hears, and the table between its time and the timeline. */
 export async function mono(p: Project, source: string, signal: AbortSignal) {
   signal.throwIfAborted()
   const clips = await prepareAudio(solo(p, source))
@@ -51,10 +53,9 @@ export async function mono(p: Project, source: string, signal: AbortSignal) {
     clips.reduce((end, c) => Math.max(end, c.end), 0),
   )
   if (!duration) throw new NoSpeechError('Add some speech to the timeline first.')
-  const ctx = new OfflineAudioContext(1, Math.ceil(duration * rate), rate)
-  scheduleAudio(ctx, ctx.destination, clips, 0, 0, duration)
-  const result = await ctx.startRendering()
-  return result.getChannelData(0)
+  const table = stretches(voices(clips), p.duration)
+  const result = await renderNatural(clips, table, 1, rate, duration)
+  return { samples: result.getChannelData(0), table }
 }
 // Split at pauses, using a quiet boundary near 25 s for continuous speech.
 // Surround each utterance with context, but keep cue times on the original clock.
@@ -160,7 +161,7 @@ export async function recognize(
   if (typeof OfflineAudioContext === 'undefined' || typeof WebAssembly === 'undefined')
     throw Error('Use current Chrome on Mac or Windows for on-device captions.')
   progress({ fraction: 0, label: 'Preparing local audio' })
-  const samples = await mono(p, source, signal)
+  const { samples, table } = await mono(p, source, signal)
   signal.throwIfAborted()
   const windows = speechWindows(samples)
   if (!windows.length) throw new NoSpeechError('No speech detected. Check the selected track and its timing.')
@@ -179,7 +180,7 @@ export async function recognize(
       }
       worker.postMessage({ samples, windows, language, model }, [samples.buffer])
     })
-    const cues = toCaptions(results, p.duration)
+    const cues = cuesOnTimeline(table, toCaptions(results, toNatural(table, p.duration)))
     if (!cues.length) throw new NoSpeechError('No speech recognized. Try another audio source or language.')
     return cues
   } finally {

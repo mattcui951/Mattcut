@@ -7,6 +7,7 @@ import './captions.css'
 import { overlapSources, recognizeOverlap } from './overlap'
 import { identifySpeakers } from './speakers'
 import { canTranslate, translateCaptions, translationLanguages } from './translation'
+import { cuesInNatural } from './natural'
 import { labelSpeakers, translatedCues } from './caption-track'
 
 const labels = new Intl.DisplayNames(['en'], { type: 'language' })
@@ -193,9 +194,9 @@ export function AutoCaptions({ p, seek, time, apply }: Props) {
       }
       if (tagging) {
         show({ label: 'Preparing audio for speaker identification', fraction: 0 })
-        const samples = await mono(p, source, signal)
+        const { samples, table } = await mono(p, source, signal)
         signal.throwIfAborted()
-        const groups = await identifySpeakers(samples, cues, count, signal, show)
+        const groups = await identifySpeakers(samples, cuesInNatural(table, cues), count, signal, show)
         signal.throwIfAborted()
         cues = labelSpeakers(cues, groups)
       }

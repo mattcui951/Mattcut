@@ -1,5 +1,6 @@
-import { prepareAudio, scheduleAudio, type AudioItem } from './audio'
+import { prepareAudio, renderNatural, voices, type AudioItem } from './audio'
 import type { Segment } from './model'
+import { cuesOnTimeline, stretches, toNatural, type Stretch } from './natural'
 import { emptyAnalysis, type Project } from './project'
 import { NoSpeechError, solo, speechSources, type Progress } from './speech'
 import type { TextCue } from './titles'
@@ -87,9 +88,8 @@ async function renderStereo(project: Project, signal: AbortSignal) {
     throw Error('Choose a stereo recording with a separate microphone on each channel.')
   const duration = Math.min(project.duration, clips.reduce((end, clip) => Math.max(end, clip.end), 0))
   if (!Number.isFinite(duration) || duration <= 0) throw Error('Add some speech to the timeline first.')
-  const context = new OfflineAudioContext(2, Math.ceil(duration * speechRate), speechRate)
-  scheduleAudio(context, context.destination, clips, 0, 0, duration)
-  const buffer = await context.startRendering()
+  const table = stretches(voices(clips), project.duration)
+  const buffer = await renderNatural(clips, table, 2, speechRate, duration)
   signal.throwIfAborted()
   const left = buffer.getChannelData(0)
   const right = buffer.getChannelData(1)
@@ -106,7 +106,7 @@ async function renderStereo(project: Project, signal: AbortSignal) {
   // Dual mono can have different gain or inverted polarity between channels.
   if (similarity ** 2 >= 0.995 ** 2 * leftEnergy * rightEnergy)
     throw Error('Both stereo channels carry the same audio. Choose a recording with separate left and right microphones.')
-  return buffer
+  return { buffer, table }
 }
 
 export async function recognizeOverlap(
@@ -125,7 +125,7 @@ export async function recognizeOverlap(
       throw Error('An audio source is no longer audible. Choose the recordings again.')
     if (tracks.length < 2) throw Error('Choose at least two audible, separate recordings.')
   }
-  let stereo: AudioBuffer | undefined
+  let stereo: { buffer: AudioBuffer; table: Stretch[] } | undefined
   if (input.mode === 'stereo') {
     progress({ label: 'Preparing left and right audio', fraction: 0 })
     stereo = await renderStereo(stereoProject(project, groups, input.source), signal)
@@ -138,9 +138,15 @@ export async function recognizeOverlap(
     const label = stereo ? (i === 0 ? 'Left channel' : 'Right channel') : tracks[i].label
     let isolated: Project
     if (stereo) {
-      const buffer = new AudioBuffer({ numberOfChannels: 1, length: stereo.length, sampleRate: stereo.sampleRate })
-      buffer.copyToChannel(stereo.getChannelData(i), 0)
-      isolated = { ...solo(project, 'song'), song: { name: label, buffer, analysis: emptyAnalysis } }
+      const { length, sampleRate } = stereo.buffer
+      const buffer = new AudioBuffer({ numberOfChannels: 1, length, sampleRate })
+      buffer.copyToChannel(stereo.buffer.getChannelData(i), 0)
+      // This sound already has its natural speed, so its captions come back in natural time.
+      isolated = {
+        ...solo(project, 'song'),
+        duration: toNatural(stereo.table, project.duration),
+        song: { name: label, buffer, analysis: emptyAnalysis },
+      }
     } else {
       isolated = isolate(project, tracks[i])
     }
@@ -149,7 +155,7 @@ export async function recognizeOverlap(
         progress({ label: `${label} · ${status.label}`, fraction: (i + status.fraction) / count }),
       )
       signal.throwIfAborted()
-      cues.push(...result.map((cue) => ({ ...cue, speaker, hideSpeaker: false })))
+      cues.push(...(stereo ? cuesOnTimeline(stereo.table, result) : result).map((cue) => ({ ...cue, speaker, hideSpeaker: false })))
     } catch (error) {
       signal.throwIfAborted()
       if (!(error instanceof NoSpeechError)) throw error

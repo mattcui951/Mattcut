@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { test, expect, fixture, type Draft, type Studio } from '../studio'
+import { openProject, project, shot } from '../project'
 import { fakeTranslator, translate } from '../translator'
 
 const texts = (d: Draft) => (d.texts ?? []).map((c: Draft) => c.text)
@@ -167,6 +168,46 @@ test.describe('Caption tools', () => {
     await page.getByLabel('Caption text', { exact: true }).fill('Good morning, my friend.')
     await translate(s, 'zh')
     expect((await s.draft()).texts[0].translation.text).toMatch(/\p{Script=Han}{2}/u)
+  })
+
+  test('[AUTO-05][AUTO-08] clips at 2x and 0.5x are heard at their own pitch, and their captions land where they sound (stand-in for the model)', async ({ studio: s, page }, info) => {
+    // Answers with one caption for each piece of speech. Its text is the pitch that the model would hear.
+    await page.addInitScript(() => {
+      const Real = window.Worker
+      window.Worker = new Proxy(Real, { construct(target, args: ConstructorParameters<typeof Worker>) {
+        if (!String(args[0]).endsWith('/speech/recognize.js')) return new target(...args)
+        const stub = {
+          onmessage: undefined as ((event: { data: unknown }) => void) | undefined, terminate() {},
+          postMessage({ samples, windows }: { samples: Float32Array; windows: { from: number; start: number; end: number }[] }) {
+            const results = windows.map((window) => {
+              const { from, start, end } = window, loud: number[] = []
+              for (let i = start; i < end; i++) if (Math.abs(samples[i]) > 0.1) loud.push(i)
+              const first = loud[0], last = loud.at(-1)!
+              let waves = 0
+              for (let i = first + 1; i <= last; i++) if (samples[i - 1] <= 0 && samples[i] > 0) waves++
+              const hz = (waves * 16000) / (last - first)
+              return { window, chunks: [{ text: Math.round(hz / 50) * 50 + ' Hz', timestamp: [(first - from) / 16000, (last - from) / 16000] }] }
+            })
+            setTimeout(() => stub.onmessage?.({ data: { type: 'done', results } }))
+          },
+        }
+        return stub
+      } })
+    })
+    await s.open()
+    await openProject(s, info, project({ segments: [shot('fast', 'clip', 0, 4, { speed: 2 }), shot('slow', 'clip', 4, 12, { speed: 0.5 })] }, 'spoken beeps.mp4'))
+    await s.tool('Text')
+    const dialog = await tool(s)
+    await s.button('Generate captions', dialog).click()
+    await expect(dialog).toBeHidden()
+    await s.saved()
+    const cues = (await s.draft()).texts
+    const wanted = [[0.25, 0.5], [1.25, 1.5], [2.25, 2.5], [3.25, 3.5], [5, 6], [9, 10]]
+    expect(cues.map((cue: Draft) => cue.text)).toEqual(wanted.map(() => '1000 Hz'))
+    for (const [i, [start, end]] of wanted.entries()) {
+      expect(Math.abs(cues[i].start - start), `start ${i}`).toBeLessThan(0.02)
+      expect(Math.abs(cues[i].end - end), `end ${i}`).toBeLessThan(0.02)
+    }
   })
 
   test.describe('speech', () => {
