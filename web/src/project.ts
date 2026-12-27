@@ -258,6 +258,10 @@ type Saved = Omit<Project, 'song' | 'otherSequences'> & {
   revision?: number
 }
 type DraftInfo = Pick<Saved, 'id' | 'name' | 'updated' | 'upgradedFrom'> & { revision?: number; formatVersion?: number }
+/** MattCut 1.2.0 finds projects only by an index on `updated`, and would damage newer ones. So they are stored with their time as `changed`. */
+const hide = <T extends { updated: number }>({ updated, ...record }: T) => ({ ...record, changed: updated })
+/** A record as the rest of MattCut knows it, whichever field it was stored with. */
+const show = <T extends { updated: number }>({ changed, ...record }: Partial<T> & { changed?: number }) => ({ updated: changed, ...record }) as T
 function saveSong(song: Song | null): SavedSong | null {
   return song && { file: song.file, name: song.name, analysis: song.analysis }
 }
@@ -268,6 +272,7 @@ function db() {
       const req = indexedDB.open('mattcut-studio', 1)
       req.onupgradeneeded = () => {
         const s = req.result.createObjectStore('projects', { keyPath: 'id' })
+        // Only for MattCut 1.2.0.
         s.createIndex('recent', 'updated')
       }
       req.onsuccess = () => ok(req.result)
@@ -338,7 +343,7 @@ async function writeProject(open: Project, revision: number, byCommand: boolean)
     pace.save(mediaIn(value), () => new Promise<void>((ok, bad) => {
       const tx = base.transaction('projects', 'readwrite'), before = sources.get(p.id)
       // It can throw, and then there is no new record.
-      tx.objectStore('projects').put(value)
+      tx.objectStore('projects').put(hide(value))
       source(p.id, revision, files)
       tx.oncomplete = () => {
         sources.set(p.id, new Map([[revision, sources.get(p.id)!.get(revision)!]]))
@@ -373,12 +378,12 @@ export async function projects() {
   await Promise.allSettled(saves.values())
   const base = await db()
   const drafts = await new Promise<DraftInfo[]>((ok, bad) => {
-    const req = base.transaction('projects').objectStore('projects').index('recent').openCursor(null, 'prev')
+    const req = base.transaction('projects').objectStore('projects').openCursor()
     const items: DraftInfo[] = []
     req.onsuccess = () => {
       const c = req.result
-      if (!c) return ok(items)
-      const { id, name, updated, upgradedFrom, revision, formatVersion } = c.value
+      if (!c) return ok(items.sort((a, b) => b.updated - a.updated))
+      const { id, name, updated, upgradedFrom, revision, formatVersion } = show<DraftInfo>(c.value)
       items.push({ id, name, updated, upgradedFrom, revision, formatVersion })
       c.continue()
     }
@@ -419,8 +424,8 @@ export async function removeForGood(ids: string[]) {
     await new Promise<void>((ok, bad) => {
       const tx = base.transaction('projects', 'readwrite'), store = tx.objectStore('projects'), request = store.get(id)
       request.onsuccess = () => {
-        if (request.result && isDeleted(request.result, trash.get(id))) store.delete(id)
-        removed = !request.result || isDeleted(request.result, trash.get(id))
+        removed = !request.result || isDeleted(show(request.result), trash.get(id))
+        if (removed) store.delete(id)
       }
       tx.oncomplete = () => ok()
       tx.onabort = () => bad(tx.error)
@@ -434,7 +439,7 @@ export async function removeExpired(remove = removeForGood) {
   const old = [...(await deletedAt())].filter(([, at]) => Date.now() - at > keptFor)
   await remove(old.map(([id]) => id))
 }
-/** Saves a copy without opening it. An old draft becomes an upgraded copy. The project `current` stays the last one saved, which opens next time. Returns the copy. */
+/** Saves a copy without opening it. An old draft becomes an upgraded copy. The project `current` stays the last one saved, which opens next time. Only when it is an original of MattCut 1.2.0, which is never written, the copy opens next. Returns the copy. */
 export async function duplicateProject(id: string, current: string) {
   await saves.get(id)
   const { project: p } = await restore(id), copy = { ...p, id: uid(), upgradedFrom: undefined, name: p.name + ' copy' }
@@ -450,10 +455,11 @@ export async function duplicateProject(id: string, current: string) {
     const tx = base.transaction('projects', 'readwrite'), store = tx.objectStore('projects'), request = store.get(current)
     request.onsuccess = () => {
       // One more, in case the copy was saved within the same millisecond.
-      if (!request.result || isDeleted(request.result, deleted)) return
+      const last = request.result && show(request.result)
+      if (!last?.formatVersion || isDeleted(last, deleted)) return
       const updated = Date.now() + 1
-      store.put({ ...request.result, updated })
-      before = request.result.updated
+      store.put(hide({ ...last, updated }))
+      before = last.updated
       after = updated
     }
     tx.oncomplete = () => ok()
@@ -478,7 +484,7 @@ async function saved(id: string) {
   const base = await db()
   return new Promise<Saved | BinaryDraft | undefined>((ok, bad) => {
     const req = base.transaction('projects').objectStore('projects').get(id)
-    req.onsuccess = () => ok(req.result)
+    req.onsuccess = () => ok(req.result && show(req.result))
     req.onerror = () => bad(req.error)
   })
 }

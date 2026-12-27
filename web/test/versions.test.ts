@@ -667,7 +667,7 @@ test('a drop that was under way counts also in a kept file with one stamp for al
   const table = disk.databases.get('mattcut-versions')!.tables.get('kept')!, [[key, { value }]] = table.rows, { stamps: _, ...note } = value as { stamps: unknown }
   // The record that is there now, and the one before it.
   for (const [revision, left] of [[session.revision, ['one']], [session.revision - 1, []]] as const) {
-    const [{ updated }] = disk.rows('mattcut-studio', 'projects')
+    const [{ changed: updated }] = disk.rows('mattcut-studio', 'projects')
     table.rows.set(key, { value: { ...note, stamp: `${id} ${updated} ${revision} ${crypto.randomUUID()}` }, bytes: 0 })
     await (await startPage(disk)).keeper.start(async () => {})
     assert.deepEqual(kept(disk), left)
