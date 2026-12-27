@@ -170,6 +170,19 @@ test.describe('Caption tools', () => {
     expect((await s.draft()).texts[0].translation.text).toMatch(/\p{Script=Han}{2}/u)
   })
 
+  test('[AUTO-09] every spoken language has a name, in the order of the alphabet', async ({ studio: s }) => {
+    await s.start('tone.wav')
+    await s.tool('Text')
+    await tool(s)
+    const languages = await box(s, 'Spoken language').getByRole('option').evaluateAll((all) =>
+      (all as HTMLOptionElement[]).filter(({ value }) => value).map(({ value, text }) => ({ value, text })))
+    expect(languages).toHaveLength(99)
+    expect(languages.filter(({ value, text }) => text === value || !/^[A-Z]/.test(text))).toEqual([])
+    expect(languages).toContainEqual({ value: 'ba', text: 'Bashkir' })
+    expect(languages).toContainEqual({ value: 'bo', text: 'Tibetan' })
+    const names = languages.map(({ text }) => text)
+    expect(names).toEqual([...names].sort((a, b) => a.localeCompare(b)))
+  })
   test('[AUTO-05][AUTO-08] clips at 2x and 0.5x are heard at their own pitch, and their captions land where they sound (stand-in for the model)', async ({ studio: s, page }, info) => {
     // Answers with one caption for each piece of speech. Its text is the pitch that the model would hear.
     await page.addInitScript(() => {

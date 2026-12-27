@@ -11,10 +11,13 @@ import { cuesInNatural } from './natural'
 import { labelSpeakers, translatedCues } from './caption-track'
 
 const labels = new Intl.DisplayNames(['en'], { type: 'language' })
+// Chrome has no names for these two.
+const unnamed: Record<string, string> = { ba: 'Bashkir', bo: 'Tibetan' }
+const labelOf = (language: string) => unnamed[language] ?? labels.of(language) ?? language
 const languages =
   'af am ar as az ba be bg bn bo br bs ca cs cy da de el en es et eu fa fi fo fr gl gu haw ha he hi hr ht hu hy id is it ja jw ka kk km kn ko la lb ln lo lt lv mg mi mk ml mn mr ms mt my ne nl nn no oc pa pl ps pt ro ru sa sd si sk sl sn so sq sr su sv sw ta te tg th tk tl tr tt uk ur uz vi yi yo zh'
     .split(' ')
-    .sort((a, b) => (labels.of(a) ?? a).localeCompare(labels.of(b) ?? b))
+    .sort((a, b) => labelOf(a).localeCompare(labelOf(b)))
 
 const desktop = location.protocol === 'mattcut:'
 const actions = {
@@ -363,7 +366,7 @@ export function AutoCaptions({ p, seek, time, apply }: Props) {
                       {generating && <option value="">Detect automatically</option>}
                       {(generating ? languages : translationLanguages).map((s) => (
                         <option key={s} value={s}>
-                          {labels.of(s) ?? s}
+                          {labelOf(s)}
                         </option>
                       ))}
                     </select>
@@ -378,7 +381,7 @@ export function AutoCaptions({ p, seek, time, apply }: Props) {
                       {generating && <option value="">Off</option>}
                       {targets.map((s) => (
                         <option key={s} value={s}>
-                          {labels.of(s) ?? s}
+                          {labelOf(s)}
                         </option>
                       ))}
                     </select>
