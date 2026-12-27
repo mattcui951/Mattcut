@@ -80,14 +80,19 @@ export async function openProject(s: Studio, info: TestInfo, data: Buffer, name 
   await s.saved()
 }
 
-/** A new project whose two pictures become a compound clip, with the playhead at the beginning. No other timeline was ever open. */
-export async function newCompound(s: Studio) {
+/** A new project whose two pictures become a compound clip. No other timeline was ever open. The playhead is in the middle of the first picture. */
+export async function makeCompound(s: Studio) {
   await s.start('quad.png', 'brown.png')
   await expect(s.shots).toHaveCount(2)
   await s.shots.nth(0).click()
   await s.shots.nth(1).click({ modifiers: ['Control'] })
   await s.page.keyboard.press('Alt+g')
   await expect(s.shots).toHaveCount(1)
+  await s.saved()
+}
+/** The same with the playhead at the beginning. */
+export async function newCompound(s: Studio) {
+  await makeCompound(s)
   await s.page.keyboard.press('Home')
   await s.expectTime(0, 0.001)
   await s.saved()

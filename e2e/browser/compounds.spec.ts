@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs'
 import type { Page } from '@playwright/test'
 import { test, expect, frameBytes, type Draft, type RGB, type Studio } from '../studio'
 import { notOfTheOwner } from '../paths'
-import { cue, expectCompound, layers, newCompound, openProject, project, shot, small, tone } from '../project'
+import { cue, expectCompound, layers, makeCompound, newCompound, openProject, project, shot, small, tone } from '../project'
 
 /** Two compounds inside each other. The outer one lasts 4 s, and 660 Hz sound from 0 to 2 s. */
 const nested = [
@@ -387,10 +387,21 @@ test('[CMP-15] a new project with a compound clip opens again in a browser that 
     const put = IDBObjectStore.prototype.put
     IDBObjectStore.prototype.put = function (value, ...key) {
       if (!('packed' in value) && value.clips?.some((c: { file?: File }) => c.file)) throw new DOMException('No files here', 'DataCloneError')
+      if ('packed' in value) {
+        const { activeSequence } = JSON.parse(new TextDecoder().decode(new Uint8Array(value.packed, 12, new DataView(value.packed).getUint32(8))))
+        if (!activeSequence?.playhead) document.documentElement.dataset.atBeginning = value.updated
+      }
       return put.call(this, value, ...key)
     }
   })
-  await newCompound(s)
+  await makeCompound(s)
+  const { updated } = await s.draft()
+  await page.keyboard.press('Home')
+  // A moved playhead is stored a moment after it rests, and the page does not say so.
+  await expect.poll(async () => {
+    const { updated: now } = await s.draft()
+    return now > updated && (await page.locator('html').getAttribute('data-at-beginning')) === String(now)
+  }, { message: 'the playhead at the beginning is stored' }).toBe(true)
   const draft = await s.draft()
   expect('packed' in draft).toBe(true)
   await page.reload()
