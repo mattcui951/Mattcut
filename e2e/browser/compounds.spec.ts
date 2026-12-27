@@ -78,6 +78,38 @@ test('[CMP-05][CMP-06] speed, offset, crop, keyframes, transition and fades of a
   expect(loud(1.3, 1.6)).toBeGreaterThan(0.02)
 })
 
+test('[CMP-05] a compound at 2x whose beginning was cut off between two samples plays and exports', async ({ studio: s, page }, info) => {
+  await s.open()
+  await openProject(s, info, project({ compounds: nested, segments: [shot('main', 'Outer', 0, 1.8701, { speed: 2 })] }))
+  // A click on the ruler is not rounded to a frame.
+  await s.seek(0.5)
+  await page.keyboard.press('b')
+  await s.expectDraft((d) => d.segments.length, 2)
+  await s.item('main').click({ position: { x: 12, y: 8 } })
+  await page.keyboard.press('Delete')
+  await s.expectDraft((d) => d.segments.map(({ start }: Draft) => start), [0])
+  const { offset } = (await s.draft()).segments[0], part = (offset * 48000) % 1
+  expect(Math.min(part, 1 - part), `the cut at ${offset} s lies between two samples`).toBeGreaterThan(0.01)
+
+  await page.keyboard.press('Home')
+  await page.getByTitle('Play (Space)').click()
+  await expect.poll(() => s.time()).toBeGreaterThan(0.5)
+  await expect(page.getByTitle('Play (Space)')).toBeVisible()
+  await s.click('Export')
+  const dialog = s.dialog('Export video'), saved = page.waitForEvent('download')
+  await s.click('Save audio as WAV')
+  const path = await Promise.race([saved.then((file) => file.path()), dialog.getByRole('alert').innerText({ timeout: 0 })])
+  expect(path, 'a file, not a message').toMatch(/^([A-Z]:)?[\\/]/)
+  const raw = execFileSync('ffmpeg', ['-v', 'error', '-i', path, '-ac', '1', '-ar', '48000', '-f', 'f32le', 'pipe:1'])
+  const samples = new Float32Array(raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.length)).subarray(0, 0.3 * 48000)
+  // The tone of 660 Hz is heard from the first moment, twice as high.
+  const crossings = samples.reduce((count, one, i) => count + (i && one > 0 !== samples[i - 1] > 0 ? 1 : 0), 0)
+  expect(crossings / 0.6).toBeGreaterThan(1300)
+  expect(crossings / 0.6).toBeLessThan(1340)
+  await page.keyboard.press('Escape')
+  await s.exportVideo()
+})
+
 const menu = (page: Page) => page.getByRole('menu', { name: 'Selected items' })
 const entry = (page: Page, name: string) => menu(page).getByRole('menuitem', { name })
 const inner = (d: Draft, name = 'Compound 1') => d.otherSequences.find((one: Draft) => one.name === name)?.timeline

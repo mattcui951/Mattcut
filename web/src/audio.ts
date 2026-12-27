@@ -270,7 +270,8 @@ export function betweenSamples(start: number, offset: number, speed: number, con
   const first = Math.ceil(start * contextRate - 0.001), step = (speed * bufferRate) / contextRate
   const position = (offset + (first / contextRate - start) * speed) * bufferRate
   const whole = Math.floor(position + 0.001), early = Math.max(0, position - whole) / step
-  return early < 0.001 || early >= 1 ? [first / contextRate, Math.round(position) / bufferRate] : [(first - early) / contextRate, whole / bufferRate]
+  // No sound can start before the beginning.
+  return early < 0.001 || early >= 1 || early > first ? [first / contextRate, Math.round(position) / bufferRate] : [(first - early) / contextRate, whole / bufferRate]
 }
 
 export function scheduleAudio(
