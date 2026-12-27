@@ -389,7 +389,7 @@ test('[CMP-15] a new project with a compound clip opens again in a browser that 
       if (!('packed' in value) && value.clips?.some((c: { file?: File }) => c.file)) throw new DOMException('No files here', 'DataCloneError')
       if ('packed' in value) {
         const { activeSequence } = JSON.parse(new TextDecoder().decode(new Uint8Array(value.packed, 12, new DataView(value.packed).getUint32(8))))
-        if (!activeSequence?.playhead) document.documentElement.dataset.atBeginning = value.updated
+        if (!activeSequence?.playhead) document.documentElement.dataset.atBeginning = value.changed
       }
       return put.call(this, value, ...key)
     }
