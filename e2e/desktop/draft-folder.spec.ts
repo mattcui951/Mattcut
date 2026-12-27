@@ -807,3 +807,27 @@ test('[DRAFT-22] an edit while Stop folder saves removes the notes starts no new
   await expect(s.page.getByLabel('Project name')).toHaveValue('Edited')
   expect((await keys(s)).filter((key) => /^(waiting|failed)\//.test(key))).toEqual([])
 })
+
+test('[DRAFT-24] a first copy that was broken off right after its file was made leaves no empty file', async ({ app: s, folder }) => {
+  await start(s)
+  await s.page.evaluate(() => {
+    const proto = FileSystemDirectoryHandle.prototype, original = proto.getFileHandle
+    proto.getFileHandle = async function (...words) {
+      const handle = await original.apply(this, words)
+      return words[1]?.create ? new Promise(() => {}) : handle
+    }
+  })
+  await choose(s, folder)
+  // The empty file is there, and MattCut waits for the answer.
+  await expect.poll(() => names(folder)).toEqual([''])
+  await s.saved()
+  const files = readdirSync(folder)
+  await s.page.reload()
+  await s.page.locator('.preview').waitFor()
+  await expect.poll(() => names(folder)).toEqual(['Untitled edit'])
+  await s.click('Projects')
+  await expect(status(s)).toHaveText('Draft saved to folder.')
+  await expect(word(s)).toHaveText('Connected')
+  expect(names(folder)).toEqual(['Untitled edit'])
+  expect(readdirSync(folder)).toEqual(files)
+})

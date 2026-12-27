@@ -101,7 +101,8 @@ async function newFileName(folder: DraftFolder, project: Project, key: string, m
   while (true) {
     const name = `${stem} (${crypto.randomUUID()}).mattcut`
     if (await fileIn(folder, name)) continue
-    await store({ [key]: name, [key + '/moved']: moved })
+    // A note never speaks of another file than the one with the stored name.
+    await store({ [key]: name, [key + '/moved']: moved, [key + '/written']: null })
     return name
   }
 }
@@ -212,8 +213,9 @@ async function writeCopy(folder: DraftFolder, project: Project, signal: AbortSig
     signal.throwIfAborted()
     if ((await readDraftFolder())?.id !== folder.id) throw Error('Folder settings have changed.')
     const key = `${folder.id}/${project.id}`
+    /** In an empty file without a note nothing can be lost. MattCut leaves one when it is stopped right after making it. */
     const isForeign = async (file: File, note?: Written) =>
-      !(await isLastWrite(file, note)) && !(await sameContents(file, packed, signal))
+      !(!file.size && !note) && !(await isLastWrite(file, note)) && !(await sameContents(file, packed, signal))
     let name = (await setting<string>(key)) ?? (await newFileName(folder, project, key))
     /** Also from an earlier write that failed after it went to a new file. */
     let moved = await setting<Moved>(key + '/moved')

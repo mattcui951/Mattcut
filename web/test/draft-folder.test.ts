@@ -316,6 +316,46 @@ test('when MattCut is stopped before the note, nothing is lost and at most one m
   assert.equal(await made.text(made.names[1]), await copy('Five'))
 })
 
+test('when MattCut is stopped right after it made a file, the next write goes into that file', async () => {
+  const { made, save, copy } = await start('made')
+  // Not earlier, because the name is stored together with the removed note.
+  const stopped = async (name: string) => {
+    made.made = () => (lose = '/written')
+    await assert.rejects(save(name), { message: 'MattCut was stopped.' })
+    made.made = () => {}
+    lose = ''
+    assert.equal(await made.text(made.names.at(-1)!), '')
+  }
+  await stopped('One')
+  assert.equal(await save(), undefined)
+  assert.equal(made.names.length, 1)
+  assert.equal(await made.text(made.names[0]), await copy())
+  // Also when it is a new file beside one that was changed elsewhere, whose note must not count for the new one.
+  made.put(made.names[0], 'Changed elsewhere')
+  await stopped('Two')
+  assert.equal(await save('Two'), 'changed')
+  assert.equal(made.names.length, 2)
+  assert.equal(await made.text(made.names[0]), 'Changed elsewhere')
+  assert.equal(await made.text(made.names[1]), await copy('Two'))
+})
+
+for (const [what, content, noted, reason] of [
+  ['with content and without a note', 'Whose is it?', false, 'unknown'],
+  ['that was emptied after a real copy', '', true, 'changed'],
+] as const)
+  test(`a file ${what} stays untouched`, async () => {
+    const { made, save, copy, key } = await start(what)
+    await save()
+    const [name] = made.names
+    made.put(name, content)
+    if (!noted) settings.delete(key + '/written')
+    const before = made.files.get(name)
+    assert.equal(await save('Two'), reason)
+    assert.equal(made.files.get(name), before)
+    assert.equal(made.names.length, 2)
+    assert.equal(await made.text(made.names[1]), await copy('Two'))
+  })
+
 const inUse = () => new DOMException('In use.', 'InvalidStateError')
 /** The module as a MattCut that was started again has it. */
 let starts = 0
