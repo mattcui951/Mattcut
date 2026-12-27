@@ -93,3 +93,7 @@ Speaker labels group similar voices within the selected audio. They can be wrong
 ## Credits
 
 [Demo footage and music](web/public/demo/credits.txt) · [Transcription](web/public/speech/notices.txt) · [Speaker models](web/public/speakers/NOTICE.txt) · [Translation models](web/public/translation/credits.txt)
+
+## Licence
+
+You may use the MattCut app for free, at home or at work. The source code is public to read, but not to reuse. See [LICENSE](LICENSE) and the [terms](https://mattcui.com/terms/).
