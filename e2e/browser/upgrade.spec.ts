@@ -233,12 +233,14 @@ test('[UPG-01] an old draft with several timelines opens as a copy that looks an
   console.log(`upgrade parity: worst mean ${worst.mean}, worst share far off ${worst.far}, most samples one step off ${worst.samples}`)
 })
 
+/** A project in the list of the Projects dialog, in every version. */
+const row = (s: Studio, name: string) => s.page.locator('.recent:not(details)').getByRole('button', { name: new RegExp('^' + name) })
 /** What a project holds, without what differs in every record. */
 const content = ({ id, updated, revision, clips, ...draft }: Json) =>
   ({ ...draft, clips: (clips as Json[]).map((clip) => ({ ...clip, url: 0 })) })
 
 for (const packed of [false, true])
-  test(`drafts and files go to the version without revisions and back, ${packed ? 'packed' : 'as records'}`, async ({ studio: s, page }, info) => {
+  test(`drafts come from the version without revisions, which does not list them afterwards but opens their files, ${packed ? 'packed' : 'as records'}`, async ({ studio: s, page }, info) => {
     test.slow()
     if (packed) await page.addInitScript(() => {
       const put = IDBObjectStore.prototype.put
@@ -279,10 +281,30 @@ for (const packed of [false, true])
     const changed = await read(), later = await save()
     expect(later.includes('"revision"')).toBe(false)
 
+    const { id } = await s.draft('Layers'), stored = await record(page, id)
     serveNewApp = await serveOldApp(page, lastApp)
-    await reopen()
+    await s.open()
+    await s.click('Projects')
+    await expect(row(s, 'Teton Sunrise')).toHaveCount(1)
+    await expect(row(s, 'Layers')).toHaveCount(0)
+    await page.keyboard.press('Escape')
+    await serveNewApp()
+    await s.open()
+    expect(await record(page, id), 'the record after the older version was open').toBe(stored)
+    await s.click('Projects')
+    await row(s, 'Layers').click()
+    await expect(page.locator('.projectname')).toHaveText('Layers')
     await expect(page.getByLabel('Canvas aspect ratio')).toHaveValue('1:1')
+    await s.saved()
     expect(await read()).toEqual(changed)
+    expect((await save()).equals(later), 'the same file').toBe(true)
+
+    serveNewApp = await serveOldApp(page, lastApp)
+    await s.open()
+    await openProject(s, info, later)
+    await expect(page.locator('.projectname')).toHaveText('Layers')
+    await expect(page.getByLabel('Canvas aspect ratio')).toHaveValue('1:1')
+    await s.saved()
     expect((await save()).equals(later), 'the same file').toBe(true)
     await serveNewApp()
   })
@@ -296,7 +318,7 @@ const rewrite = (page: Page, change: string) =>
     })
     const store = db.transaction('projects', 'readwrite').objectStore('projects')
     const all = await new Promise<Json[]>((ok) => { store.getAll().onsuccess = (e) => ok((e.target as IDBRequest).result) })
-    const next = new Function('all', code)(all.sort((a, b) => (b.updated as number) - (a.updated as number)))
+    const next = new Function('all', code)(all.sort((a, b) => ((b.updated ?? b.changed) as number) - ((a.updated ?? a.changed) as number)))
     await new Promise((ok) => { store.put(next).onsuccess = ok })
     db.close()
   }, change)
@@ -332,14 +354,14 @@ test('[UPG-02] an old draft kept as one packed file is upgraded in the same way'
 
 test('[UPG-03] a draft of a newer version asks for an update', async ({ studio: s, page }) => {
   await s.start('quad.png')
-  await rewrite(page, 'return { ...all[0], formatVersion: 4, updated: Date.now() + 1000 }')
+  await rewrite(page, 'return { ...all[0], formatVersion: 4, changed: Date.now() + 1000 }')
   await page.reload()
   await expect(s.notice).toContainText('This project was saved by a newer version of MattCut. Update MattCut to open it.')
 })
 
 test('[UPG-04] without room for the copy the original stays and a notice says so', async ({ studio: s, page }) => {
   await s.start('quad.png')
-  await rewrite(page, 'const { formatVersion, tracks, magnet, follow, ...old } = all[0]; return { ...old, name: "Before", updated: Date.now() + 1000 }')
+  await rewrite(page, 'const { formatVersion, tracks, magnet, follow, changed, ...old } = all[0]; return { ...old, name: "Before", updated: Date.now() + 1000 }')
   await page.addInitScript(() => {
     const put = IDBObjectStore.prototype.put
     IDBObjectStore.prototype.put = function (value, ...key) {

@@ -142,7 +142,7 @@ export class Studio {
     await this.idle()
   }
 
-  /** The project as stored in IndexedDB. Files become {file, size}. */
+  /** The project as stored in IndexedDB, with its time as `updated`, whichever field it was stored with. Files become {file, size}. */
   draft(name?: string): Promise<Draft> {
     return this.page.evaluate(async (wanted) => {
       const db = await new Promise<IDBDatabase>((ok, bad) => {
@@ -150,13 +150,13 @@ export class Studio {
         request.onsuccess = () => ok(request.result)
         request.onerror = () => bad(request.error)
       })
-      const all = await new Promise<{ name: string; updated: number }[]>((ok, bad) => {
+      const all = await new Promise<{ name: string; updated: number; changed?: number }[]>((ok, bad) => {
         const request = db.transaction('projects').objectStore('projects').getAll()
         request.onsuccess = () => ok(request.result)
         request.onerror = () => bad(request.error)
       })
       db.close()
-      const latest = all.filter((p) => !wanted || p.name === wanted).sort((a, b) => b.updated - a.updated)[0]
+      const latest = all.map(({ changed, ...p }) => ({ ...p, updated: p.updated ?? changed! })).filter((p) => !wanted || p.name === wanted).sort((a, b) => b.updated - a.updated)[0]
       return JSON.parse(JSON.stringify(latest ?? null, (key, value) =>
         value instanceof File ? { file: value.name, size: value.size }
           : key === 'peaks' || key === 'thumb' ? undefined : value))

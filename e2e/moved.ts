@@ -76,9 +76,9 @@ export async function content(s: Studio) {
   const bytes = await s.page.evaluate(async () => {
     const ask = <T>(request: IDBRequest<T>) => new Promise<T>((done, failed) => { request.onsuccess = () => done(request.result); request.onerror = () => failed(request.error) })
     const base = await ask(indexedDB.open('mattcut-studio'))
-    const all: { updated: number; clips: { file: File }[] }[] = await ask(base.transaction('projects').objectStore('projects').getAll())
+    const all: { updated?: number; changed?: number; clips: { file: File }[] }[] = await ask(base.transaction('projects').objectStore('projects').getAll())
     base.close()
-    const [{ file }] = all.sort((a, b) => b.updated - a.updated)[0].clips
+    const [{ file }] = all.sort((a, b) => (b.updated ?? b.changed!) - (a.updated ?? a.changed!))[0].clips
     return [...new Uint8Array(await file.arrayBuffer())]
   })
   return {

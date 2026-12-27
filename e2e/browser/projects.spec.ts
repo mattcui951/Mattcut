@@ -48,7 +48,7 @@ test('[PROJ-15] a row shows the last change, and Duplicate saves a copy without 
   const copy = (await record(page, 'First copy'))!
   expect(copy.key).not.toBe(before!.key)
   // Addresses of files are new each time a project is opened.
-  const plain = ({ value }: Draft) => ({ ...value, id: 0, name: 0, updated: 0, revision: 0, clips: value.clips.map((clip: Draft) => ({ ...clip, url: 0 })) })
+  const plain = ({ value }: Draft) => ({ ...value, id: 0, name: 0, changed: 0, revision: 0, clips: value.clips.map((clip: Draft) => ({ ...clip, url: 0 })) })
   expect(plain(copy)).toEqual(plain(before!))
   expect(await record(page, 'First')).toEqual(before)
   // The open project stays the one that MattCut opens next time.
@@ -74,9 +74,9 @@ test('[PROJ-15] after Duplicate the open project is opened next time, unless ano
   const before = (await record(page, 'Open one'))!
   await s.button('Duplicate Open one').click()
   await expect(s.button('Delete Open one copy')).toBeVisible()
-  const { updated, ...rest } = (await record(page, 'Open one'))!.value, { updated: earlier, ...kept } = before.value
+  const { changed, ...rest } = (await record(page, 'Open one'))!.value, { changed: earlier, ...kept } = before.value
   expect(rest).toEqual(kept)
-  expect(updated).toBeGreaterThan((await record(page, 'Open one copy'))!.value.updated)
+  expect(changed).toBeGreaterThan((await record(page, 'Open one copy'))!.value.changed)
   expect(await reopened()).toBe('Open one')
   const other = await context.newPage()
   await other.goto(page.url())
@@ -258,7 +258,7 @@ test('[PROJ-17][PROJ-18] 30 days after the deletion a project goes for good, and
   for (const name of ['Old', 'Young', 'Odd']) {
     const { key, value } = (await record(page, name))!
     ids[name] = key
-    await write(page, 'mattcut-studio', 'projects', { ...value, updated: Date.now() - 40 * day })
+    await write(page, 'mattcut-studio', 'projects', { ...value, changed: Date.now() - 40 * day })
   }
   await write(page, 'mattcut-trash', 'deleted', Date.now() - 31 * day, ids.Old)
   await write(page, 'mattcut-trash', 'deleted', Date.now() - 29 * day, ids.Young)
@@ -293,7 +293,7 @@ test('[PROJ-15][PROJ-16] an old draft, its original and its copy can be duplicat
   await s.start('quad.png')
   await make(s, 'Open one')
   const { value } = (await record(page, 'Open one'))!
-  const { formatVersion, tracks, magnet, follow, ...old } = value
+  const { formatVersion, tracks, magnet, follow, changed, ...old } = value
   const plain = { ...old, name: 'Old', updated: 1000 }
   const shown = async () => {
     await page.keyboard.press('Escape')
@@ -303,14 +303,14 @@ test('[PROJ-15][PROJ-16] an old draft, its original and its copy can be duplicat
     for (const one of [originals(s), trash(s)]) if (await one.count() && await one.getAttribute('open') === null) await one.locator('summary').click()
     return { list: (await names(list(s))).filter((n) => n!.startsWith('Old')), originals: await names(originals(s)), trash: await names(trash(s)) }
   }
-  const put = (id: string, more: Draft = {}) => write(page, 'mattcut-studio', 'projects', { ...plain, id, ...more })
+  const put = (draft: Draft) => write(page, 'mattcut-studio', 'projects', draft)
   const forever = async () => {
     await s.button('Empty', trash(s)).click()
     await s.button('Delete forever', trash(s).getByRole('alert')).click()
     await expect(trash(s)).toHaveCount(0)
   }
   await test.step('duplicating the old draft makes an upgraded copy and leaves it alone', async () => {
-    await put('old-1')
+    await put({ ...plain, id: 'old-1' })
     await shown()
     await s.button('Duplicate Old').click()
     await expect(s.button('Delete Old copy')).toBeVisible()
@@ -323,7 +323,7 @@ test('[PROJ-15][PROJ-16] an old draft, its original and its copy can be duplicat
     await shown()
     await forever()
   })
-  const upgraded = () => put('new-1', { ...value, id: 'new-1', name: 'Old upgraded', updated: 2000, upgradedFrom: 'old-1' })
+  const upgraded = () => put({ ...value, id: 'new-1', name: 'Old upgraded', changed: 2000, upgradedFrom: 'old-1' })
   await test.step('the copy goes first', async () => {
     await upgraded()
     expect(await shown()).toEqual({ list: ['Old upgraded'], originals: ['Old'], trash: [] })

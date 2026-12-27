@@ -46,7 +46,7 @@ const putOld = (s: DesktopStudio, id: string) => s.page.evaluate(async (id) => {
   await new Promise<void>((ok) => {
     const store = db.transaction('projects', 'readwrite').objectStore('projects'), all = store.getAll()
     all.onsuccess = () => {
-      const [{ formatVersion, tracks, magnet, follow, revision, ...old }] = all.result.sort((a, b) => b.updated - a.updated)
+      const [{ formatVersion, tracks, magnet, follow, revision, changed, ...old }] = all.result.sort((a, b) => (b.updated ?? b.changed) - (a.updated ?? a.changed))
       store.put({ ...old, id, name: 'Old', updated: 1000 }).onsuccess = () => ok()
     }
   })

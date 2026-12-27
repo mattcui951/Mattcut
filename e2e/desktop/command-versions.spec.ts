@@ -20,7 +20,7 @@ const state = async (t: Terminal, id: string) => ok(await t.ask('state', '--proj
 const media = async (t: Terminal, id: string): Promise<Draft[]> => (await state(t, id)).media
 /** A record without what every save changes: the time, the revision, and the addresses that each opening makes for its files. A part without a value counts as absent. */
 const lasting = (text: string) => {
-  const { updated: _, revision: __, ...rest } = Object.fromEntries(JSON.parse(text, (_, value) => Array.isArray(value)
+  const { updated: _, changed: __, revision: ___, ...rest } = Object.fromEntries(JSON.parse(text, (_, value) => Array.isArray(value)
     ? value.filter((one) => !(Array.isArray(one) && one.length === 2 && (one[1] === 'undefined' || (one[0] === 'url' && String(one[1]).startsWith('blob:'))))) : value))
   return rest
 }
@@ -283,7 +283,7 @@ async function launchEarlier(profile: string) {
   await s.idle()
   return s
 }
-test('[CLI-55] a project goes from a MattCut without versions to this one, back and here again, and keeps its version', async ({ launch }, info) => {
+test('[CLI-55] a project from a MattCut without versions keeps its version here, also after that MattCut was open again, which does not list it', async ({ launch }, info) => {
   const profile = realpathSync(mkdtempSync(join(tmpdir(), 'mattcut-e2e-'))), open: DesktopStudio[] = []
   try {
     const first = await launchEarlier(profile)
@@ -301,21 +301,27 @@ test('[CLI-55] a project goes from a MattCut without versions to this one, back 
     const version = await drop(t, id)
     await expect(here.shots).toHaveCount(2)
     await here.saved()
-    const after = await content(here, id)
+    const after = await content(here, id), stored = await record(here, id)
     await here.app.close()
 
     const again = await launchEarlier(profile)
     open.push(again)
-    await expect(again.shots).toHaveCount(2)
-    expect(await content(again, id)).toEqual(after)
-    await again.page.getByLabel('Canvas aspect ratio').selectOption('1:1')
-    await again.expectDraft((draft) => draft.ratio, '1:1')
+    await expect(again.page.locator('.projectname')).toHaveText('Teton Sunrise')
     await again.saved()
+    await again.click('Projects')
+    const listed = again.page.locator('.projects > .recent').first()
+    await expect(listed).toContainText('Teton Sunrise')
+    await expect(listed.getByRole('button', { name: /^One/ })).toHaveCount(0)
+    expect(await record(again, id)).toBe(stored)
     await again.app.close()
 
     const back = await launch(profile)
     open.push(back)
-    await expect(back.page.getByLabel('Canvas aspect ratio')).toHaveValue('1:1')
+    expect(await record(back, id)).toBe(stored)
+    await choose(back, 'One')
+    await expect(back.shots).toHaveCount(2)
+    await back.saved()
+    expect(await content(back, id)).toEqual(after)
     expect((await versions(t, id)).map((one) => one.id)).toEqual([version])
     ok(await t.ask('project', 'restore', '--version', version, '--project', id))
     await expect(back.shots).toHaveCount(3)

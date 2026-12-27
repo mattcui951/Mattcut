@@ -128,10 +128,10 @@ test('[DSK-32] an old draft is upgraded in a copy, Select All takes every item, 
     await new Promise<void>((ok, bad) => {
       const all = store.getAll()
       all.onsuccess = () => {
-        const newest = all.result.sort((a, b) => b.updated - a.updated)[0]
+        const newest = all.result.sort((a, b) => (b.updated ?? b.changed) - (a.updated ?? a.changed))[0]
         const plain = (items: { track?: string }[]) => items.map(({ track, ...item }) => item)
-        const { formatVersion, tracks, magnet, follow, ...old } = newest
-        const put = store.put({ ...old, id: 'old', name: 'Old draft', updated: newest.updated + 1, overlays: plain(old.overlays), texts: plain(old.texts), audio: plain(old.audio) })
+        const { formatVersion, tracks, magnet, follow, changed, ...old } = newest
+        const put = store.put({ ...old, id: 'old', name: 'Old draft', updated: (newest.updated ?? changed) + 1, overlays: plain(old.overlays), texts: plain(old.texts), audio: plain(old.audio) })
         put.onsuccess = () => ok()
         put.onerror = () => bad(put.error)
       }

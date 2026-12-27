@@ -83,7 +83,7 @@ test('[NEW-10] the empty project of a start without a readable draft has the def
   await page.evaluate(async () => {
     const db = await new Promise<IDBDatabase>((ok) => { const r = indexedDB.open('mattcut-studio', 1); r.onsuccess = () => ok(r.result) })
     const store = db.transaction('projects', 'readwrite').objectStore('projects')
-    await new Promise((ok) => { store.put({ id: 'later', name: 'Later', updated: Date.now() + 1000, formatVersion: 99 }).onsuccess = ok })
+    await new Promise((ok) => { store.put({ id: 'later', name: 'Later', changed: Date.now() + 1000, formatVersion: 99 }).onsuccess = ok })
     db.close()
   })
   await page.reload()
