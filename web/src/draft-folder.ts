@@ -304,8 +304,6 @@ export class DraftQueue {
   private deleted = new Set<string>()
   /** The projects with a note, so that the next start writes their copies. */
   private waiting = new Set<string>()
-  /** Those of them that this start still has to write. */
-  private late = new Set<string>()
   private lastFailure = 0
   private timer?: ReturnType<typeof setTimeout>
   private active: { folder: DraftFolder; controller: AbortController } | null = null
@@ -333,10 +331,11 @@ export class DraftQueue {
     return [...this.failures.values()].filter(({ shown }) => shown).map(({ mark }) => mark)
   }
 
-  /** Whether the copies are there. A project that waits for the timer of its next try is not being saved. */
+  /** Whether the copies are there. A project that is shown as missing and waits for the timer of its next try is not being saved. */
   get word() {
     const { missing } = this
-    if (!missing.length) return this.late.size ? 'Saving…' : 'Connected'
+    // Every failure is one that is not shown yet here, so its next try is still to come.
+    if (!missing.length) return this.active && (this.queue.size || this.current || this.failures.size) ? 'Saving…' : 'Connected'
     return missing.every(({ id }) => this.queue.has(id) || this.current === id) ? 'Saving…' : 'Not saving'
   }
 
@@ -366,8 +365,7 @@ export class DraftQueue {
     this.active = { folder, controller: new AbortController() }
     if (this.justChosen || this.reconnected) this.queueMissing()
     this.reconnected = false
-    this.late = new Set(this.waiting)
-    for (const id of this.late) if (!this.queue.has(id)) this.put(id)
+    for (const id of this.waiting) if (!this.queue.has(id)) this.put(id)
   }
 
   /** Ends all writing. What failed is still known. */
@@ -378,10 +376,11 @@ export class DraftQueue {
       failure.count = 0
       failure.shown = true
     })
-    this.active?.controller.abort()
+    const { active } = this
+    active?.controller.abort()
     this.active = null
     this.queue.clear()
-    this.late.clear()
+    if (active) this.changed()
   }
 
   /** Removes all notes, because there is no folder any more. */
@@ -507,7 +506,6 @@ export class DraftQueue {
           this.failed(error, denied, id)
         } finally {
           this.current = undefined
-          if (this.active === target) this.late.delete(id)
           this.changed()
         }
       }

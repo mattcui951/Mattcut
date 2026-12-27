@@ -348,8 +348,8 @@ test('[DRAFT-14] a copy arrives by itself when another program used the file for
   await rename(s, 'In use')
   await expect.poll(() => closed(s)).toBe(1)
   expect(names(folder)).toEqual(['Untitled edit'])
-  await expect(word(s)).toHaveText('Connected')
-  await expect(status(s)).toHaveText('Draft saved to folder.')
+  await expect(word(s)).toHaveText('Saving…')
+  await expect(status(s)).toHaveCount(0)
   await closeProjects(s)
   await expect.poll(() => names(folder)).toEqual(['In use'])
   expect(await closed(s)).toBe(2)
@@ -363,8 +363,8 @@ test('[DRAFT-14] a file that stays in use is reported after three tries', async 
   await failToClose(s, Infinity)
   await rename(s, 'In use')
   await expect.poll(() => closed(s)).toBe(2)
-  await expect(word(s)).toHaveText('Connected')
-  await expect(status(s)).toHaveText('Draft saved to folder.')
+  await expect(word(s)).toHaveText('Saving…')
+  await expect(status(s)).toHaveCount(0)
   await notSaving(s, 15_000)
   await expect(status(s)).toHaveText('Folder save failed for “In use”. MattCut cannot write there. The folder may be read-only, or another program may be using the file.')
   expect(await closed(s)).toBe(3)
@@ -830,4 +830,39 @@ test('[DRAFT-24] a first copy that was broken off right after its file was made 
   await expect(word(s)).toHaveText('Connected')
   expect(names(folder)).toEqual(['Untitled edit'])
   expect(readdirSync(folder)).toEqual(files)
+})
+
+test('[DRAFT-25] the panel says that the draft is saved only when the copy with the last edit is complete', async ({ app: s, folder }) => {
+  await start(s)
+  await choose(s, folder)
+  await expect(status(s)).toHaveText('Draft saved to folder.')
+  const [file] = Object.keys(copies(folder))
+  // Each copy is held back right before its file is replaced.
+  await s.page.evaluate(() => {
+    const proto = FileSystemWritableFileStream.prototype, original = proto.close, held: (() => void)[] = []
+    Object.assign(window, { held })
+    proto.close = async function () {
+      await new Promise<void>((done) => held.push(done))
+      return original.call(this)
+    }
+  })
+  const held = () => s.page.evaluate(() => (window as unknown as { held: unknown[] }).held.length)
+  const finish = (copy: number) => s.page.evaluate((copy) => (window as unknown as { held: (() => void)[] }).held[copy](), copy)
+  const saving = async () => {
+    await expect(word(s)).toHaveText('Saving…')
+    await expect(status(s)).toHaveCount(0)
+  }
+  await rename(s, 'First')
+  await expect.poll(held).toBe(1)
+  await saving()
+  await rename(s, 'Second')
+  await saving()
+  await finish(0)
+  await expect.poll(held).toBe(2)
+  expect(copies(folder)).toEqual({ [file]: 'First' })
+  await saving()
+  await finish(1)
+  await expect(word(s)).toHaveText('Connected')
+  await expect(status(s)).toHaveText('Draft saved to folder.')
+  expect(copies(folder)).toEqual({ [file]: 'Second' })
 })

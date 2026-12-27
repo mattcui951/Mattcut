@@ -208,7 +208,7 @@ export function useDraftFolder(
 
   const failed = connected && word === 'Not saving'
   const named = missing.map((one) => ({ ...one, name: one.id === p.id ? p.name : (drafts.find(({ id }) => id === one.id)?.name ?? one.name) }))
-  const ownStatus = connected && missing.length > 0 && status === copySaved ? '' : status
+  const ownStatus = connected && (missing.length > 0 || word === 'Saving…') && status === copySaved ? '' : status
   const text = failed ? `${missingCopies(named)} ${ownStatus}`.trim() : ownStatus
   const panel = (
     <section className="draft-folder" aria-label="Drafts folder">

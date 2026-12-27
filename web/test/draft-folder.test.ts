@@ -508,14 +508,15 @@ function queued(t: TestContext, earlier?: { store: ReturnType<typeof madeUpMarks
   const log: string[] = []
   const fails = new Map<string, string>(), errors = new Map<string, Error>()
   const store = earlier?.store ?? madeUpMarks(), states = earlier?.states ?? new Map<string, string>()
-  const during = { write: () => {} }
+  /** Runs during each write, and holds it back until its promise is done. */
+  const during = { write: (): unknown => undefined }
   const library = { list: async () => [...store.kept.keys(), ...store.waits].map((id) => ({ id, deleted: false })) }
   const queue = new DraftQueue(
     (_moved, id) => (log.push('saved'), reported.push(id)),
     (error, _denied, id) => (log.push('failed ' + (error as Error).name), reported.push(id)),
     async (_folder, { id, name }) => {
       log.push(`${id} ${name}`)
-      during.write()
+      await during.write()
       if (errors.has(id)) throw errors.get(id)
       if (fails.has(id)) throw new DOMException('From the browser.', fails.get(id))
       return undefined
@@ -974,13 +975,13 @@ test('says Saving… while every missing copy is queued or written, and Not savi
   const { add, during, fails, pass, queue } = queued(t), seen = words(queue)
   add('a', 'One')
   await pass(650)
-  assert.deepEqual(seen(), ['Connected'])
+  assert.deepEqual(seen(), ['Saving…', 'Connected'])
   queue.justChosen = true
   fails.set('a', 'InvalidStateError')
   add('a', 'Two', true)
   await pass(0)
   // It waits for the timer of its next try now.
-  assert.deepEqual(seen(), ['Connected', 'Not saving'])
+  assert.deepEqual(seen(), ['Saving…', 'Not saving'])
   during.write = () => assert.equal(queue.word, 'Saving…')
   await pass(2000)
   assert.deepEqual(seen(), ['Saving…', 'Not saving'])
@@ -993,6 +994,60 @@ test('says Saving… while every missing copy is queued or written, and Not savi
   await pass(0)
   assert.deepEqual(seen(), ['Saving…', 'Connected'])
 })
+
+test('says Saving… from an edit until the copy with the last edit is complete', async (t) => {
+  const { add, during, pass, queue } = queued(t), seen = words(queue), finish: (() => void)[] = []
+  during.write = () => new Promise<void>((done) => finish.push(done))
+  assert.equal(queue.word, 'Connected')
+  add('a', 'One')
+  assert.equal(queue.word, 'Saving…')
+  assert.deepEqual(await pass(650), ['a One'])
+  assert.equal(queue.word, 'Saving…')
+  add('a', 'Two')
+  finish[0]()
+  assert.deepEqual(await pass(0), ['saved', 'a Two'])
+  assert.equal(queue.word, 'Saving…')
+  // Also not for a moment between the two copies.
+  assert.deepEqual(seen(), ['Saving…'])
+  finish[1]()
+  assert.deepEqual(await pass(0), ['saved'])
+  assert.deepEqual([queue.word, seen()], ['Connected', ['Connected']])
+})
+
+test('says Saving… during the tries that are not shown, until the copy is complete', async (t) => {
+  const { add, fails, missing, pass, queue } = queued(t), seen = words(queue)
+  fails.set('a', 'InvalidStateError')
+  add('a', 'One', true)
+  for (const time of [0, 1999, 1, 9999]) {
+    await pass(time)
+    assert.deepEqual([queue.word, missing()], ['Saving…', []])
+  }
+  fails.clear()
+  assert.deepEqual(await pass(1), ['a One', 'saved'])
+  assert.deepEqual(seen(), ['Saving…', 'Connected'])
+})
+
+for (const [what, now, error, word] of [
+  ['before a write', false, '', 'Connected'],
+  ['during a write', true, '', 'Connected'],
+  ['between the tries', true, 'InvalidStateError', 'Not saving'],
+] as const)
+  test(`stopping ${what} does not leave Saving…`, async (t) => {
+    const { add, during, fails, pass, queue } = queued(t), seen = words(queue)
+    let finish = () => {}
+    if (error) fails.set('a', error)
+    else during.write = () => new Promise<void>((done) => (finish = done))
+    add('a', 'One', now)
+    await pass(0)
+    assert.equal(queue.word, 'Saving…')
+    queue.stop()
+    // The panel hears of it at once, not only when the write has ended.
+    assert.deepEqual([queue.word, seen()], [word, ['Saving…', word]])
+    finish()
+    await pass(60_000)
+    assert.equal(queue.word, word)
+    assert.ok(!seen().includes('Saving…'))
+  })
 
 test('says Not saving as soon as one missing copy is neither queued nor written', async (t) => {
   const { add, fails, pass, queue, states } = queued(t), seen = words(queue)
@@ -1087,9 +1142,9 @@ test('the next start writes the copies that waited, and says Saving… and never
   add('b', 'Open', true)
   assert.deepEqual(await pass(60_000), ['a a', 'saved', 'b Open', 'saved'])
   assert.deepEqual([seen(), missing(), store.waits.size], [['Saving…', 'Connected'], [], 0])
-  // An edit alone does not change the word.
+  // An edit alone changes the word too, because its copy is still to come.
   add('b', 'Edited')
-  assert.equal(queue.word, 'Connected')
+  assert.equal(queue.word, 'Saving…')
 })
 
 test('a copy that waited and fails counts as missing from then on, and is not written by the next start', async (t) => {
