@@ -28,6 +28,7 @@ win:
 nsis:
   createDesktopShortcut: true
   preCompressedFileExtensions: []
+  packElevateHelper: false
 mac:
   artifactName: "${productName}-${version}-Mac-${arch}.${ext}"
   category: public.app-category.video
