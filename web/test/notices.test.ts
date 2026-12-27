@@ -6,7 +6,7 @@ import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { build, type Rolldown } from 'vite'
 // @ts-ignore The build scripts have no types.
-import { packageFolder, readPackage } from '../scripts/notices.mjs'
+import { installerEntries, packageFolder, readPackage } from '../scripts/notices.mjs'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
 const versionOf = (name: string) => JSON.parse(readFileSync(join(root, 'node_modules', name, 'package.json'), 'utf8')).version
@@ -47,6 +47,18 @@ test('a build contains the notices of everything it ships', async () => {
     assert.ok(entry(`${name} (Adapted by Transformers.js 3.8.1)`).includes(`\nLicence: ${license}\n`), name)
   for (const model of ['CAM++', 'OPUS-MT Chinese to English', 'OPUS-MT English to Chinese', 'Silero VAD', 'Whisper Base', 'Whisper Tiny'])
     assert.ok(text.includes('='.repeat(80) + '\n' + model + ' '), model)
+  assert.ok(text.includes('\nWINDOWS INSTALLER\n\nThese parts are only in the installer for Windows.\n\n' + '='.repeat(80) + '\nNSIS 3.04\n'))
+  for (const [title, license, source, words] of [
+    ['NSIS 3.04', 'zlib/libpng license', 'https://github.com/kichik/nsis/tree/v304', 'The origin of this software must not be misrepresented'],
+    ['Nsis7z plug-in 19.00', undefined, 'https://nsis.sourceforge.io/Nsis7z_plug-in', 'use this plugin under LGPL license (7z uses one)'],
+    ['SpiderBanner plug-in (no version named, file of 24 June 2016)', undefined, 'https://nsis.sourceforge.io/SpiderBanner_plug-in', 'no licence for the plug-in'],
+    ['StdUtils plug-in 1.14', 'GNU Lesser General Public License, version 2.1 or (at your option) any later version', 'https://github.com/lordmulder/stdutils/tree/1.14', 'GNU LESSER GENERAL PUBLIC LICENSE\n                       Version 2.1'],
+    ['WinShell plug-in (no version in the file, which is of 5 October 2014)', 'Freeware', 'https://nsis.sourceforge.io/WinShell_plug-in', 'License: Freeware'],
+  ] as const) {
+    const part = entry(title)
+    assert.equal(/^Licence: (.*)$/m.exec(part)?.[1], license, title)
+    assert.ok(part.includes(`\nSource: ${source}\n`) && part.includes(words), title)
+  }
   assert.equal(text.match(/no licence stated for the conversion/g)?.length, 2)
   assert.ok(!text.includes('\r') && !/[A-Z]:[\\/]/.test(text))
 })
@@ -86,12 +98,25 @@ test('a package needs a licence file and an accepted licence', () => {
     assert.throws(make('bare', 'MIT'), /bare has no licence file/)
     assert.throws(make('strict', 'GPL-3.0', text), /strict has the licence "GPL-3\.0", which is not accepted/)
     assert.throws(make('shared', 'CC-BY-SA-4.0', text), /shared has the licence "CC-BY-SA-4\.0", which is not accepted/)
+    for (const license of ['LGPL-2.1-or-later', 'Zlib', 'zlib/libpng license', 'Freeware'])
+      assert.throws(make(license.replace('/', ' '), license, text), /which is not accepted/)
     assert.throws(make('either', 'MIT OR GPL-3.0', text), /either has the licence/)
     assert.throws(make('silent', undefined, text), /silent has the licence undefined/)
     const good = make('good', 'MIT', text)()
     assert.deepEqual(good.copyright, ['Copyright (c) 2026 Somebody'])
     assert.equal(good.text, 'MIT License\n\nCopyright (c) 2026 Somebody')
     assert.deepEqual(good.source, ['https://example.com/good', 'https://registry.npmjs.org/good/-/good-1.2.3.tgz'])
+  } finally {
+    rmSync(folder, { recursive: true, force: true })
+  }
+})
+
+test('a part of the Windows installer without its text stops the build', () => {
+  const folder = mkdtempSync(join(tmpdir(), 'mattcut-notices-'))
+  try {
+    writeFileSync(join(folder, 'empty.txt'), '\n')
+    for (const text of [undefined, 'none.txt', 'empty.txt'])
+      assert.throws(() => installerEntries([{ name: 'Part', version: '1', text }], folder), /Part has no licence text/)
   } finally {
     rmSync(folder, { recursive: true, force: true })
   }

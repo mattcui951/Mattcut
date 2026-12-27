@@ -1,0 +1,11 @@
+The page of the plug-in names its author and no licence for the plug-in. It says:
+
+The SpiderBanner plugin was purly created for the InstallSpider user interface, but can be used for any installer.
+
+The file SpiderBanner.txt in the package of the plug-in says:
+
+SpiderBanner plugin for NSIS
+
+Coded by Jason Ross aka JasonFriday13 on the forums.
+
+2006-2007, 2010-2011, 2013-2014, 2016 MouseHelmet Software

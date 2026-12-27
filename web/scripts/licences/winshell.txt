@@ -1,0 +1,8 @@
+The page of the plug-in says:
+
+Version: 20121005
+License: Freeware
+
+Written by Anders (For fun and profit?)
+
+The package of the plug-in holds no text file.

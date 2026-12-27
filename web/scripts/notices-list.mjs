@@ -157,3 +157,51 @@ export const sharedTexts = {
   'Apache-2.0': 'public/speakers/LICENSE-CAMPPlus.txt',
   'CC-BY-4.0': 'public/translation/cc-by-4.0.txt',
 }
+
+const nsisWiki = (page) => `https://nsis.sourceforge.io/${page}`
+/**
+ * Parts that electron-builder puts into the Windows installer. No package names them, and the versions are those of
+ * its files nsis-3.0.4.1 and nsis-resources-3.4.1. The licences are in the words of the makers. Nsis7z and
+ * SpiderBanner have no `license`, because their makers name none clearly.
+ */
+export const installer = [
+  {
+    name: 'NSIS',
+    version: '3.04',
+    copyright: 'Copyright (C) 1999-2018 Contributors',
+    license: 'zlib/libpng license',
+    source: ['https://github.com/kichik/nsis/tree/v304', nsisWiki('License')],
+    note: 'The installer and the uninstaller hold its start program with the zlib compression module, its plug-ins System and nsExec, and the windows and language texts of its Modern UI. They do not use its bzip2 and LZMA compression modules, so the licences of those are left out below.',
+    text: 'scripts/licences/nsis.txt',
+  },
+  {
+    name: 'Nsis7z plug-in',
+    version: '19.00',
+    copyright: 'Copyright (c) 1999-2016 Igor Pavlov, Nik Medved, Marek Mizanin, Stuart Welch',
+    source: [nsisWiki('Nsis7z_plug-in'), nsisWiki('mediawiki/images/6/69/Nsis7z_19.00.7z')],
+    text: 'scripts/licences/nsis7z.txt',
+  },
+  {
+    name: 'SpiderBanner plug-in',
+    version: '(no version named, file of 24 June 2016)',
+    copyright: '2006-2007, 2010-2011, 2013-2014, 2016 MouseHelmet Software',
+    source: [nsisWiki('SpiderBanner_plug-in'), nsisWiki('mediawiki/images/4/4c/SpiderBanner_plugin.zip')],
+    text: 'scripts/licences/spiderbanner.txt',
+  },
+  {
+    name: 'StdUtils plug-in',
+    version: '1.14',
+    copyright: 'Copyright (C) 2004-2018 LoRd_MuldeR',
+    license: 'GNU Lesser General Public License, version 2.1 or (at your option) any later version',
+    source: 'https://github.com/lordmulder/stdutils/tree/1.14',
+    text: 'scripts/licences/stdutils.txt',
+  },
+  {
+    name: 'WinShell plug-in',
+    version: '(no version in the file, which is of 5 October 2014)',
+    copyright: 'Anders',
+    license: 'Freeware',
+    source: [nsisWiki('WinShell_plug-in'), nsisWiki('mediawiki/images/5/54/WinShell.zip')],
+    text: 'scripts/licences/winshell.txt',
+  },
+]

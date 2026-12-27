@@ -1,6 +1,6 @@
-import { readFileSync, readdirSync } from 'node:fs'
+import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { join, resolve } from 'node:path'
-import { adapted, answers, fonts, models, sharedTexts } from './notices-list.mjs'
+import { adapted, answers, fonts, installer, models, sharedTexts } from './notices-list.mjs'
 
 const file = 'THIRD-PARTY-NOTICES.txt'
 const accepted = [
@@ -80,6 +80,15 @@ const key = ({ name, version }) => `${name.toLowerCase()} ${version}`
 const section = (title, list) =>
   `${title}\n\n` + [...list].sort((a, b) => (key(a) < key(b) ? -1 : 1)).map(entry).join('')
 
+/** The parts of the Windows installer with their texts. Their licences are written by hand and allow nothing for a package. */
+export function installerEntries(list, root) {
+  return list.map((one) => {
+    const text = one.text && existsSync(join(root, one.text)) && read(join(root, one.text))
+    if (!text) throw Error(`Third-party notices: ${one.name} has no licence text.`)
+    return { ...one, text }
+  })
+}
+
 /** The whole file, from the folders of the shipped packages. */
 export function noticesText(folders, root) {
   const packages = new Map()
@@ -107,6 +116,7 @@ export function noticesText(folders, root) {
   return (
     'THIRD-PARTY NOTICES\n\nMattCut includes the following software, fonts and models.\n\n' +
     section('SOFTWARE', [...packages.values(), ...adaptedEntries]) + section('FONTS', fontEntries) + section('MODELS', modelEntries) +
+    section('WINDOWS INSTALLER\n\nThese parts are only in the installer for Windows.', installerEntries(installer, root)) +
     'LICENCE TEXTS OF THE MODELS\n\n' +
     Object.entries(sharedTexts).map(([license, path]) => `${bar}\n${license}\n\n${read(join(root, path))}\n`).join('\n')
   )
