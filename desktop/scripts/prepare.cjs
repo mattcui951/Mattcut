@@ -1,6 +1,7 @@
 const fs = require('node:fs')
 const path = require('node:path')
 const { Resvg } = require('@resvg/resvg-js')
+const { preparePlugin } = require('./stdutils.cjs')
 
 const desktop = path.resolve(__dirname, '..')
 const web = path.join(desktop, '../web')
@@ -47,3 +48,4 @@ const icon = new Resvg(artwork, { fitTo: { mode: 'width', value: 512 } })
 const output = path.join(desktop, 'out')
 fs.mkdirSync(output, { recursive: true })
 fs.writeFileSync(path.join(output, 'icon.png'), icon.render().asPng())
+if (process.platform === 'win32') preparePlugin(output)

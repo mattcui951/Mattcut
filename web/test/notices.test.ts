@@ -52,7 +52,7 @@ test('a build contains the notices of everything it ships', async () => {
     ['NSIS 3.04', 'zlib/libpng license', 'https://github.com/kichik/nsis/tree/v304', 'The origin of this software must not be misrepresented'],
     ['Nsis7z plug-in 19.00', undefined, 'https://nsis.sourceforge.io/Nsis7z_plug-in', 'use this plugin under LGPL license (7z uses one)'],
     ['SpiderBanner plug-in (no version named, file of 24 June 2016)', undefined, 'https://nsis.sourceforge.io/SpiderBanner_plug-in', 'no licence for the plug-in'],
-    ['StdUtils plug-in 1.14', 'GNU Lesser General Public License, version 2.1 or (at your option) any later version', 'https://github.com/lordmulder/stdutils/tree/1.14', 'GNU LESSER GENERAL PUBLIC LICENSE\n                       Version 2.1'],
+    ['StdUtils plug-in 1.16', 'GNU Lesser General Public License, version 2.1 or (at your option) any later version', 'https://github.com/lordmulder/stdutils/tree/1.16', 'GNU LESSER GENERAL PUBLIC LICENSE\n                       Version 2.1'],
     ['WinShell plug-in (no version in the file, which is of 5 October 2014)', 'Freeware', 'https://nsis.sourceforge.io/WinShell_plug-in', 'License: Freeware'],
   ] as const) {
     const part = entry(title)

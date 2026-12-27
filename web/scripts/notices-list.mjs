@@ -161,8 +161,8 @@ export const sharedTexts = {
 const nsisWiki = (page) => `https://nsis.sourceforge.io/${page}`
 /**
  * Parts that electron-builder puts into the Windows installer. No package names them, and the versions are those of
- * its files nsis-3.0.4.1 and nsis-resources-3.4.1. The licences are in the words of the makers. Nsis7z and
- * SpiderBanner have no `license`, because their makers name none clearly.
+ * its files nsis-3.0.4.1 and nsis-resources-3.4.1, but StdUtils comes from desktop/scripts/stdutils.cjs. The licences
+ * are in the words of the makers. Nsis7z and SpiderBanner have no `license`, because their makers name none clearly.
  */
 export const installer = [
   {
@@ -190,10 +190,13 @@ export const installer = [
   },
   {
     name: 'StdUtils plug-in',
-    version: '1.14',
-    copyright: 'Copyright (C) 2004-2018 LoRd_MuldeR',
+    version: '1.16',
+    copyright: 'Copyright (C) 2004-2026 LoRd_MuldeR',
     license: 'GNU Lesser General Public License, version 2.1 or (at your option) any later version',
-    source: 'https://github.com/lordmulder/stdutils/tree/1.14',
+    source: [
+      'https://github.com/lordmulder/stdutils/tree/1.16',
+      'https://github.com/lordmulder/stdutils/releases/download/1.16/StdUtils.2026-12-14.zip',
+    ],
     text: 'scripts/licences/stdutils.txt',
   },
   {

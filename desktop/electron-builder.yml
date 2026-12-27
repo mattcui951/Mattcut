@@ -16,6 +16,7 @@ extraResources:
     to: web-dist
     filter:
       - "**/*"
+afterAllArtifactBuild: ./scripts/stdutils.cjs
 electronFuses:
   runAsNode: false
   enableNodeOptionsEnvironmentVariable: false
@@ -29,6 +30,7 @@ nsis:
   createDesktopShortcut: true
   preCompressedFileExtensions: []
   packElevateHelper: false
+  include: installer.nsh
 mac:
   artifactName: "${productName}-${version}-Mac-${arch}.${ext}"
   category: public.app-category.video
