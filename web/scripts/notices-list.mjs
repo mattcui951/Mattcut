@@ -197,6 +197,7 @@ export const installer = [
       'https://github.com/lordmulder/stdutils/tree/1.16',
       'https://github.com/lordmulder/stdutils/releases/download/1.16/StdUtils.2026-12-14.zip',
     ],
+    note: 'It also holds code of RHash and BLAKE2. Their notices are below, after those of the plug-in.',
     text: 'scripts/licences/stdutils.txt',
   },
   {

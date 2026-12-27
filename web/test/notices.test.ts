@@ -59,6 +59,16 @@ test('a build contains the notices of everything it ships', async () => {
     assert.equal(/^Licence: (.*)$/m.exec(part)?.[1], license, title)
     assert.ok(part.includes(`\nSource: ${source}\n`) && part.includes(words), title)
   }
+  // The DLL of StdUtils holds code of two others.
+  for (const words of [
+    'It also holds code of RHash and BLAKE2.',
+    'https://github.com/lordmulder/stdutils/tree/1.16/Contrib/StdUtils/src/rhash\n',
+    'Copyright (c) 2005-2014 Aleksey Kravchenko <rhash.admin@gmail.com>\n\nPermission is hereby granted, free of charge,',
+    'https://github.com/lordmulder/stdutils/tree/1.16/Contrib/StdUtils/src/blake2\n',
+    'Written in 2012 by Samuel Neves <sneves@dei.uc.pt>\n',
+    'CC0 1.0 Universal\n',
+  ])
+    assert.ok(entry('StdUtils plug-in 1.16').includes(words), words)
   assert.equal(text.match(/no licence stated for the conversion/g)?.length, 2)
   assert.ok(!text.includes('\r') && !/[A-Z]:[\\/]/.test(text))
 })
