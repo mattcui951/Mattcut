@@ -1,6 +1,6 @@
-import { framePixel, type Draft, type RGB } from '../studio'
+import { expect, framePixel, type Draft, type RGB } from '../studio'
 import { openProject, project, shot } from '../project'
-import { expect, test } from './app'
+import { test } from './app'
 
 // The case as it was seen, with H.264 videos: after 180 steps the label showed 6 s and the preview the shot before the cut.
 test('180 steps to a cut at 6 s show the new shot, and Freeze frame, a marker and the export take it', async ({ app: s }, info) => {
