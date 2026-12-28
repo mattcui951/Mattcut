@@ -1,5 +1,5 @@
 // Scope is the editor directory only. Never intercept review, account, API,
-// portable project, imported media, or unrelated Tonalette requests.
+// portable project, imported media, or unrelated requests of the site.
 const root = self.registration.scope
 const prefix = 'mattcut-static-'
 const version = prefix + manifest.build

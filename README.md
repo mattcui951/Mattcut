@@ -1,10 +1,10 @@
 # MattCut
 
-[Open the browser editor](https://tonalette.com/mattcut/) · [Check this browser](https://tonalette.com/mattcut/?check=1) · [Editing guide and tests](web/README.md)
+[Download the desktop app](https://github.com/mattcui951/Mattcut/releases/latest) · [Editing guide and tests](web/README.md)
 
 MattCut is a local-first video editor built with React, TypeScript, Web Audio, WebGL 2 and WebCodecs. Press Space to play the sample or open **Projects** to start an edit.
 
-The hosted editor and browser check require the site password. Local development builds and the downloadable Windows and Mac apps work without a password. Video processing, caption generation and rendering run on the device.
+Local development builds and the downloadable Windows and Mac apps work without a password. Video processing, caption generation and rendering run on the device.
 
 - Import folders or record your screen, camera or both. Review takes before adding them to the timeline.
 - Cut, trim, arrange and retime shots across timelines with named markers, layered visuals, blend modes, custom backgrounds, keyframes and transitions.
@@ -93,3 +93,7 @@ Speaker labels group similar voices within the selected audio. They can be wrong
 ## Credits
 
 [Demo footage and music](web/public/demo/credits.txt) · [Transcription](web/public/speech/notices.txt) · [Speaker models](web/public/speakers/NOTICE.txt) · [Translation models](web/public/translation/credits.txt)
+
+## Licence
+
+You may use the MattCut app for free, at home or at work. The source code is public to read, but not to reuse. See [LICENSE](LICENSE) and the [terms](https://mattcui.com/terms/).
