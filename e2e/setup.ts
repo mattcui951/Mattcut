@@ -2,12 +2,12 @@ import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fullBrowsers, trackedFiles } from './full-browser.cjs'
-import { earlierApp, fixtures, lastApp, oldApp, releasedApp, root, results } from './paths'
+import { earlierApp, fixtures, lastApp, oldApp, releasedApp, root, results, versionOneApp } from './paths'
 
 const ffmpeg = (...args: string[]) => execFileSync('ffmpeg', ['-v', 'error', '-y', ...args], { cwd: fixtures })
 
 // Change this name when the fixtures change, so that they are made again.
-const done = 'done-13'
+const done = 'done-15'
 
 // A 3 second clip with sound: red left half, blue right half and a white bar that moves with time.
 const clip = [
@@ -55,6 +55,8 @@ export default function setup() {
   buildApp('8324854', oldApp)
   // The last version whose drafts have no revision.
   buildApp('d121b45', lastApp)
+  // The last version whose rendered parts have version 1.
+  buildApp('bdc42c8', versionOneApp)
   // The last version without commands and versions.
   buildDesktop('72374bc', earlierApp)
   if (existsSync(join(fixtures, done))) return
@@ -71,8 +73,16 @@ export default function setup() {
   // Recorded sideways with rotation metadata, as phones do. Shown upright, red is at the top and blue at the bottom.
   ffmpeg('-display_rotation', '-90', '-i', 'clip.mp4', '-c', 'copy', 'phone.mp4')
   ffmpeg('-f', 'lavfi', '-i', 'color=green:s=640x360:r=30:d=3', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', 'silent.mp4')
+  // Clips whose first picture has a colour of its own, to tell a file that begins again from one that goes on.
+  const begins = (first: string, rest: string, seconds: number) =>
+    ['-f', 'lavfi', '-i', `color=${rest}:s=640x360:r=30:d=${seconds}`, '-vf', `drawbox=c=${first}:t=fill:enable='eq(n,0)'`, '-c:v', 'libx264', '-pix_fmt', 'yuv420p']
+  ffmpeg('-f', 'lavfi', '-i', 'sine=frequency=440:duration=0.9:sample_rate=48000', ...begins('red', 'blue', 0.9), '-c:a', 'pcm_s16le', 'begins tone.mov')
+  ffmpeg(...begins('yellow', 'green', 0.9), 'begins silent.mp4')
+  ffmpeg(...begins('red', 'blue', 2), 'begins 2s.mp4')
   // Two seconds of picture and sound for one picture longer, so that the file is stored as 2.033333 s: a third of a millionth short of picture 61.
   ffmpeg('-f', 'lavfi', '-i', 'color=red:s=640x360:r=30:d=2', '-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=48000', '-af', 'atrim=end_sample=97600', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'pcm_s16le', 'sound one picture longer.mov')
+  // Red for one second, then blue: a source time a hair before 1 s gives a picture of the other colour.
+  ffmpeg('-f', 'lavfi', '-i', 'color=blue:s=640x360:r=30:d=4', '-vf', "drawbox=c=red:t=fill:enable='lt(n,30)'", '-c:v', 'libx264', '-pix_fmt', 'yuv420p', 'turns at 1s.mp4')
   // Quadrants: red, green / blue, yellow. Each transform moves a known colour to a known place.
   ffmpeg('-f', 'lavfi', '-i', 'color=red:s=640x360:d=1', '-vf',
     'drawbox=x=320:y=0:w=320:h=180:color=0x00ff00:t=fill,drawbox=x=0:y=180:w=320:h=180:color=blue:t=fill,drawbox=x=320:y=180:w=320:h=180:color=yellow:t=fill',

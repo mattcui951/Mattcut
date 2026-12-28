@@ -7,6 +7,7 @@ export const releasedApp = join(fixtures, 'released-app')
 export const oldApp = join(fixtures, 'old-app')
 export const lastApp = join(fixtures, 'last-app')
 export const earlierApp = join(fixtures, 'earlier-app')
+export const versionOneApp = join(fixtures, 'version-one-app')
 export const results = join(import.meta.dirname, '.results')
 export const fixture = (name: string) => join(fixtures, name)
 

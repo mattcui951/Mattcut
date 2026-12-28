@@ -157,6 +157,9 @@ function runOf(shots: Shot[], index: number, anyAngle = false): [first: number, 
 
 /** The part of a timeline that may be seen of a shot. `runsOn` tells that the shot goes on past its end, for a transition. */
 export type Range = { from: number; until: number; runsOn?: boolean }
+/** A shot whose start or end is stored this little late still counts as on the frame, and the end of the timeline as this much earlier. */
+const hair = 1e-6
+
 /** Where a frame is drawn: the keys of the readers begin with `path`. `outgoing` runs on past the end of the timeline, for a transition. */
 type Place = Range & { path: string; speed: number; outgoing: boolean }
 export const outside: Place = { path: '', speed: 1, outgoing: false, from: 0, until: Infinity }
@@ -165,9 +168,10 @@ function layer(shot: Shot, time: number, { path, speed: around, outgoing, ...see
   const { clip, segment } = shot
   const inSource = (time: number) => segment.offset + (time - segment.start) * speedOf(segment)
   const from = Math.max(0, inSource(Math.max(range.from, seen.from))), until = inSource(Math.min(range.until, seen.until))
-  const localTime = time - segment.start
+  // Never below 0: a shot found a hair before its stored start would ask for the picture before its first one.
+  const localTime = Math.max(0, time - segment.start)
   const key = path + readerOf(segment), speed = around * speedOf(segment)
-  const sourceTime = Math.max(0, inSource(time))
+  const sourceTime = Math.max(0, segment.offset + localTime * speedOf(segment))
   return {
     clip,
     segment,
@@ -325,14 +329,16 @@ export class Composition {
 
   /** The nearest times around this one where a shot begins or ends, also inside compounds. */
   edges(time: number, { from, until }: Range = outside): Range {
+    const at = time + hair
     for (const [index, { segment, inside }] of [...this.shots, ...this.overlays].entries()) {
       const { start, end, offset } = segment
       for (const edge of [start, end])
-        if (edge <= time) from = Math.max(from, edge)
+        if (edge <= at) from = Math.max(from, edge)
         else until = Math.min(until, edge)
-      if (!inside || time < start || time >= end + (index < this.shots.length ? this.mixInto(index + 1) : 0)) continue
+      if (!inside || at < start || at >= end + (index < this.shots.length ? this.mixInto(index + 1) : 0)) continue
       const speed = speedOf(segment), inSource = (time: number) => offset + (time - start) * speed, inTime = (source: number) => start + (source - offset) / speed
-      const inner = inside().edges(inSource(time), { from: inSource(from), until: inSource(until) })
+      // Held at the start, as in layer(): before it lies nothing of the compound, and at a high speed one hair does not reach back.
+      const inner = inside().edges(inSource(Math.max(time, start)), { from: inSource(from), until: inSource(until) })
       from = Math.max(from, inTime(inner.from))
       until = Math.min(until, inTime(inner.until))
     }
@@ -341,12 +347,14 @@ export class Composition {
 
   frame(requestedTime: number, place = outside): Frame {
     // The end shows the last frame. Any closer to it, a shot that ends with its video would begin again.
-    const time = Math.max(0, Math.min(requestedTime, this.scene.duration - 1e-6))
-    const index = floorIndex(this.shots, time, (shot) => shot.segment.start)
+    const time = Math.max(0, Math.min(requestedTime, this.scene.duration - hair))
+    // Only what is on screen is looked up a hair later. Every value comes from the requested time.
+    const at = Math.max(0, Math.min(requestedTime + hair, this.scene.duration - hair))
+    const index = floorIndex(this.shots, at, (shot) => shot.segment.start)
     const shot = this.shots[index]
     const next = this.shots[index + 1]
     const mainLayer = (index: number, time: number, place: Place) => layer(this.shots[index], time, place, this.range(index, place))
-    const current = shot && time < shot.segment.end ? mainLayer(index, time, place) : undefined
+    const current = shot && at < shot.segment.end ? mainLayer(index, time, place) : undefined
     const neighbor = this.shots[index - 1]
     const previousShot = shot && neighbor && Math.abs(neighbor.segment.end - shot.segment.start) < tolerance ? neighbor : undefined
     const transition = current?.segment.transition ?? this.scene.transition
@@ -356,14 +364,14 @@ export class Composition {
     const length = current ? this.lengthAt(shot, 'first') : 0
     const span = current ? this.mixInto(index) : 0
     if (current && span > 0) {
-      const progress = (time - current.segment.start) / span
-      if (progress < 1 - 1e-7) {
+      const progress = Math.max(0, time - current.segment.start) / span
+      if ((at - current.segment.start) / span < 1 - 1e-7) {
         previous = mainLayer(index - 1, time, { ...place, outgoing: true })
         mix = progress * progress * (3 - 2 * progress)
       }
     }
 
-    const beatIndex = floorIndex(this.beats, time, (beat) => beat.time)
+    const beatIndex = floorIndex(this.beats, at, (beat) => beat.time)
     const latestBeat = this.beats[beatIndex]
     const upcomingBeat = this.beats[beatIndex + 1]
     const pulse = Math.max(beatPulse(latestBeat, time, 0.05, 0.25), beatPulse(upcomingBeat, time, 0.05, 0.25))
@@ -371,7 +379,7 @@ export class Composition {
     if (current && transition === 'flash') {
       const { start, transitionDuration, transition: override } = current.segment
       const span = transitionDuration === undefined ? 0.14 : between(transitionDuration, 0, length)
-      const cutFlash = previousShot && span > 0 ? clamp(1 - (time - start) / span) ** 2 * 0.44 : 0
+      const cutFlash = previousShot && span > 0 ? clamp(1 - Math.max(0, time - start) / span) ** 2 * 0.44 : 0
       const musicFlash =
         override === undefined
           ? Math.max(beatPulse(latestBeat, time, 0.035, 0.115), beatPulse(upcomingBeat, time, 0.035, 0.115))
@@ -384,7 +392,7 @@ export class Composition {
       previous,
       next: next ? mainLayer(index + 1, next.segment.start, place) : undefined,
       overlays: this.overlays.flatMap((shot) =>
-        time >= shot.segment.start && time < shot.segment.end ? [layer(shot, time, place, { from: shot.segment.start, until: shot.segment.end })] : [],
+        at >= shot.segment.start && at < shot.segment.end ? [layer(shot, time, place, { from: shot.segment.start, until: shot.segment.end })] : [],
       ),
       transition,
       mix,
@@ -394,7 +402,8 @@ export class Composition {
       canvasFill: this.scene.canvasFill,
       backgroundPicture: this.backdrop?.picture,
       texts: this.texts,
-      time,
+      // Titles only ask it which of them are on screen.
+      time: at,
       ratio: this.scene.ratio,
     }
   }
