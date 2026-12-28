@@ -36,6 +36,7 @@ import { followAndScroll, followPointer } from './gesture'
 import { useWheel } from './wheel'
 import { useDragging, type EditMain } from './dragging'
 import { snapPoints, snapTo } from './items'
+import { restAt, stepFrom } from './sequences'
 import { withCommand } from './popover'
 import { allItems, selectBox, selectRange, toggleSelected, wholeGroups, type AnyItem } from './selection'
 import { TrackLabel } from './TrackLabel'
@@ -120,7 +121,7 @@ export function Timeline({
     ruler = useRef<HTMLDivElement>(null)
   const body = useRef<HTMLDivElement>(null)
   useWheel(body, scroller, zoom, setZoom)
-  const { view, dragItem, dragEdge, dragCut } = useDragging({ p, time, snap, chosen, choose, pick, edit, editMain, report, scroller, sheet: ruler })
+  const { view, dragItem, dragEdge, dragCut } = useDragging({ p, time, snap, chosen, choose, pick: (item, t) => pick(item, aimed(t)), edit, editMain, report, scroller, sheet: ruler })
   const markerMenu = useRef<MarkerMenuHandle>(null)
   const len = p.duration || 16
   const pos = (s: number) => (s / len) * 100 + '%'
@@ -206,14 +207,17 @@ export function Timeline({
     const rect = ruler.current!.getBoundingClientRect()
     return clamp(((x - rect.left) / rect.width) * len, 0, len)
   }
+  const onFrame = (t: number) => Math.round(t * (p.fps ?? 30)) / (p.fps ?? 30)
+  /** Where a click or a drag of the pointer goes: the nearest frame, and the end from the end on. */
+  const aimed = (t: number) => (t < p.duration ? Math.min(onFrame(t), p.duration) : p.duration)
   function scrub(e: PointerEvent<HTMLElement>) {
     if (e.button !== 0 || !p.duration) return
-    jump(pointerTime(e.clientX))
+    jump(aimed(pointerTime(e.clientX)))
     const target = e.currentTarget
     target.setPointerCapture(e.pointerId)
     target.onpointermove = (m) => {
       if (target.hasPointerCapture(m.pointerId)) {
-        hear(pointerTime(m.clientX))
+        hear(aimed(pointerTime(m.clientX)))
       }
     }
     target.onlostpointercapture = () => {
@@ -241,7 +245,7 @@ export function Timeline({
         if (!moved) {
           if (add) return
           choose([])
-          seek(pointerTime(up.clientX))
+          seek(aimed(pointerTime(up.clientX)))
           return
         }
         const rect = area(up)
@@ -279,15 +283,15 @@ export function Timeline({
     else if (e.shiftKey) choose(selectRange(p, chosen.at(-1), item.id))
     else if (e.pointerType === 'touch' && !picked.has(item.id)) {
       // A finger scrolls. Only a tap selects.
-      followPointer(e, 10, { move() {}, end: (moved, up) => up && !moved && pick(item, pointerTime(up.clientX)) })
+      followPointer(e, 10, { move() {}, end: (moved, up) => up && !moved && pick(item, aimed(pointerTime(up.clientX))) })
     } else dragItem(e, item)
   }
   const knife = useRef<HTMLDivElement>(null)
   /** Where the blade cuts: on a frame, or on a point to snap to. */
   function bladeTime(x: number) {
-    const t = pointerTime(x), fps = p.fps ?? 30
+    const t = pointerTime(x)
     const near = snap && snapTo(snapPoints(p, [], time), [t], (8 * len) / ruler.current!.clientWidth)
-    return near ? near.at : Math.round(t * fps) / fps
+    return near ? near.at : onFrame(t)
   }
   /** The line moves without a render, because it follows every movement of the pointer. */
   function showBlade(e: PointerEvent<HTMLElement>) {
@@ -326,7 +330,8 @@ export function Timeline({
   }
   function pick(item: AnyItem, t: number) {
     choose([item.id])
-    seek(clamp(t, item.start, item.end - 0.001))
+    // A click never leaves this clip: its last frame at the latest, and its start when that lies between frames.
+    seek(Math.max(item.start, restAt(p, Math.min(t, stepFrom(p.fps ?? 30, item.end, -1)))))
   }
 
   function toggleMagnet() {

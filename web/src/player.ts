@@ -6,11 +6,23 @@ import type { Clip } from './model'
 import { partAt } from './parts'
 import { Preview, type AngleGrid, type PreviewQuality } from './render'
 import { clamp, type Project } from './project'
+import { restAt } from './sequences'
 
 const scrubLength = 0.08
 const scrubFade = 0.005
 const scrubPause = 0.06
 type Output = { sink: string; fail: (device: string) => void }
+
+/** Where the playhead stays after playback, so that the picture stays: not before a shown start or end that it has passed. */
+function stoppedAt(p: Project, time: number) {
+  const hidden = new Set(p.tracks.filter((track) => track.hidden).map(({ id }) => id))
+  const rested = restAt(p, time)
+  const passed = [...p.segments, ...(p.overlays ?? []), ...(p.texts ?? [])]
+    .filter((item) => !hidden.has(item.track ?? 'main'))
+    .flatMap(({ start, end }) => [start, end])
+    .filter((point) => point > rested && point <= time)
+  return Math.max(rested, ...passed)
+}
 
 export function usePlayer(p: Project, quality: PreviewQuality, output: Output, onError?: (error: unknown) => void, unreadable?: () => void) {
   const canvas = useRef<HTMLCanvasElement>(null),
@@ -58,6 +70,11 @@ export function usePlayer(p: Project, quality: PreviewQuality, output: Output, o
   useEffect(() => {
     scene.current = p
     shownQuality.current = quality
+    // A new frame rate or a removed point. Playback keeps its running time.
+    if (!running.current) {
+      pos.current = restAt(p, pos.current)
+      show(pos.current)
+    }
     preview.current?.draw(p, pos.current, running.current && !reversing.current)
   }, [p, quality])
   useEffect(() => {
@@ -120,15 +137,25 @@ export function usePlayer(p: Project, quality: PreviewQuality, output: Output, o
     stopAudio.current?.()
     stopAudio.current = undefined
   }
-  function stop() {
+  /** Ends playback and reverse and draws the playhead. */
+  function halt() {
     cancelPlayback()
     setPlaying(false)
     preview.current?.draw(scene.current, pos.current, false)
   }
-  function seek(t: number) {
-    pos.current = Math.max(0, t)
+  function stop() {
+    if (running.current) {
+      pos.current = stoppedAt(scene.current, pos.current)
+      show(pos.current)
+    }
+    halt()
+  }
+  /** `project` is the one the time is meant for, when the player does not have it yet. Returns where the playhead rests. */
+  function seek(t: number, project = scene.current) {
+    pos.current = restAt(project, t)
     show(pos.current)
-    stop()
+    halt()
+    return pos.current
   }
   /** Shows another time without moving the playhead. Without a time the preview returns to the playhead. */
   function peek(t?: number) {

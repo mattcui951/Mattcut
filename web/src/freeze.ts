@@ -1,6 +1,6 @@
 import { assertEditable, followMain, timed } from './editing'
 import { canSplit, splitItem } from './items'
-import type { Segment } from './model'
+import { pictureAt, type Segment } from './model'
 import { atTime, uid, type Media, type Project } from './project'
 import { loopTime, resolveVisual, speedOf } from './render-composition'
 import { allItems, updateItems, type AnyItem } from './selection'
@@ -25,7 +25,7 @@ export function sourceTime(clip: Pick<Media, 'duration'>, shot: Segment, time: n
 
 /** The name of the picture, with the time of the playhead in minutes, seconds and frames. */
 export function freezeName(source: string, time: number, fps: number) {
-  const frame = Math.floor(time * fps + 1e-6), seconds = Math.floor(frame / fps)
+  const frame = pictureAt(fps, time), seconds = Math.floor(frame / fps)
   const two = (value: number) => String(value).padStart(2, '0')
   return `${source.replace(/\.[^.]+$/, '')} frame ${Math.floor(seconds / 60)}-${two(seconds % 60)}-${two(frame % fps)}.png`
 }

@@ -26,6 +26,7 @@ import {
   type VisualKeyframe,
 } from './model'
 import { paintFilterThumbnail } from './compositor'
+import { keyframeTime } from './sequences'
 import { resolveVisual, visualGeometry } from './render-composition'
 import './visual.css'
 
@@ -449,7 +450,7 @@ export function VisualEditor({
             const previous = track.findLast((key) => key.time < anchor)
             const next = track.find((key) => key.time > anchor)
             const jump = (key: VisualKeyframe) =>
-              onSeek(Math.min(segment.start + key.time, segment.end - 0.001))
+              onSeek(keyframeTime(segment, key))
             const toggle = () => {
               const values = snapshot(visual, channels)
               if (!current) {

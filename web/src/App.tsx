@@ -55,7 +55,7 @@ import { downloadBlob, newerVersion, packageProject, unpackProject } from './por
 import { Timeline } from './Timeline'
 import { adjacentMarker, markerNear } from './markers'
 import { Templates, Slots } from './TemplatePicker'
-import { currentSequence, switchSequence, withSequenceTime } from './sequences'
+import { currentSequence, restAt, stepFrom, switchSequence, withSequenceTime } from './sequences'
 import { canSplit, splitItem, underPlayhead } from './items'
 import type { Trim } from './TrimButtons'
 import type { EditMain } from './dragging'
@@ -113,7 +113,7 @@ import { renderParts, useParts } from './parts'
 import { SmoothPlayback } from './SmoothPlayback'
 import { previewDimensions, previewQualities, type PreviewQuality } from './render'
 
-import { exportDimensions, resolutions, type Segment } from './model'
+import { exportDimensions, pictureAt, resolutions, type Segment } from './model'
 
 const offlineMedia = 'Video unavailable here. Relink it in Media or try Chrome. Only a still preview is shown.'
 const clickKey = isMac ? '⌘' : 'Ctrl'
@@ -224,9 +224,11 @@ export default function App() {
     showPanel(items.get(next.at(-1) ?? ''))
   }
   const select = (id: string) => choose(id ? [id] : [])
+  /** Moves the playhead, also right after an edit, when the player does not have the new project yet. */
+  const goTo = (t: number) => { seek(t, session.project) }
   /** Moves the playhead. A single shot of the main track gives way to the one at the new time. */
-  const jump = (t: number, move = seek) => {
-    const next = clamp(t, 0, p.duration)
+  const jump = (t: number, move: (t: number) => void = goTo) => {
+    const next = restAt(p, t)
     if (chosen.length === 1 && primary && isShot(primary) && !primary.track)
       setIds([atTime(p.segments, next)?.id ?? ''])
     move(next)
@@ -236,8 +238,7 @@ export default function App() {
   cursor.current = { time, ids }
   /** Moves the playhead with a change of the project. */
   const place = (t: number) => {
-    cursor.current = { ...cursor.current, time: Math.max(0, t) }
-    seek(t)
+    cursor.current = { ...cursor.current, time: seek(t, session.project) }
   }
   session.view = {
     cursor: () => cursor.current,
@@ -256,7 +257,7 @@ export default function App() {
     },
   }
   /** Dragging the playhead and stepping by frames can be heard. */
-  const hear = (t: number) => jump(t, scrubSound === 'on' ? (at) => void scrub(at).catch(() => {}) : seek)
+  const hear = (t: number) => jump(t, scrubSound === 'on' ? (at) => void scrub(at).catch(() => {}) : goTo)
   const keyboardFocus = useRef(false)
   /** Every edit goes through here. Returns false when it would change something locked. */
   function edit(n: Project, t = time, removed = 0): boolean {
@@ -933,10 +934,10 @@ export default function App() {
     },
     start: () => jump(0),
     end: () => jump(p.duration),
-    back: () => hear(time - 1 / fps),
-    on: () => hear(time + 1 / fps),
-    backFar: () => hear(time - step / fps),
-    onFar: () => hear(time + step / fps),
+    back: () => hear(stepFrom(fps, time, -1)),
+    on: () => hear(stepFrom(fps, time, 1)),
+    backFar: () => hear(stepFrom(fps, time, -step)),
+    onFar: () => hear(stepFrom(fps, time, step)),
     previousCut: () => next(-1),
     nextCut: () => next(1),
     previousMarker: () => toMarker(-1),
@@ -1040,7 +1041,7 @@ export default function App() {
   const { width, height } = previewDimensions(p.ratio, p.resolution ?? 720, quality)
   const frameCode = (t: number) => {
     // Repeated jumps can end a hair before a whole second.
-    const frame = Math.floor(t * fps + 1e-6)
+    const frame = pictureAt(fps, t)
     return clock(Math.floor(frame / fps)) + ':' + String(frame % fps).padStart(2, '0')
   }
   const upload = () =>
@@ -1201,7 +1202,7 @@ export default function App() {
       key="tools"
       previewCut={(shot) => {
         tab('preview')
-        seek(Math.max(0, shot.start - 0.5))
+        goTo(Math.max(0, shot.start - 0.5))
         void play(Math.min(shot.end - 0.001, shot.start + (shot.transitionDuration ?? 0.21) + 0.5))
       }}
       {...{
@@ -1213,7 +1214,7 @@ export default function App() {
         switchTool,
         time,
         activeId,
-        seek,
+        seek: goTo,
         change,
         isLayer,
         trim,
@@ -1368,7 +1369,7 @@ export default function App() {
                 report={say}
                 fail={setProblems}
                 frame={(id, t) => {
-                  seek(t)
+                  goTo(t)
                   setIds([id])
                   setTool('Clip')
                   tab('beat')
@@ -1420,7 +1421,7 @@ export default function App() {
           selected,
           chosen,
           choose,
-          seek,
+          seek: goTo,
           jump,
           edit,
           editMain,

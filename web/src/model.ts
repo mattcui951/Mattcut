@@ -63,6 +63,12 @@ const exportRates = [24, 25, 30, 60]
 /** The frame rate of an export. */
 export const frameRate = ({ fps }: Pick<Scene, 'fps'>) => (fps && exportRates.includes(fps) ? fps : 30)
 
+/**
+ * The number of the whole picture at a time. Two millionths of a second more than the time, so that every point that the
+ * playhead rests on, up to a millionth short of its picture, counts as that picture.
+ */
+export const pictureAt = (fps: number, time: number) => Math.floor((time + 2e-6) * fps)
+
 /** The frame of an export at a time of the project. Times that were read from the state are rounded to a thousandth. */
 export const frameAt = (scene: Pick<Scene, 'fps' | 'duration'>, time: number) => {
   const fps = frameRate(scene)

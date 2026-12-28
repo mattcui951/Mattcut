@@ -7,7 +7,7 @@ import { earlierApp, fixtures, lastApp, oldApp, releasedApp, root, results } fro
 const ffmpeg = (...args: string[]) => execFileSync('ffmpeg', ['-v', 'error', '-y', ...args], { cwd: fixtures })
 
 // Change this name when the fixtures change, so that they are made again.
-const done = 'done-12'
+const done = 'done-13'
 
 // A 3 second clip with sound: red left half, blue right half and a white bar that moves with time.
 const clip = [
@@ -71,6 +71,8 @@ export default function setup() {
   // Recorded sideways with rotation metadata, as phones do. Shown upright, red is at the top and blue at the bottom.
   ffmpeg('-display_rotation', '-90', '-i', 'clip.mp4', '-c', 'copy', 'phone.mp4')
   ffmpeg('-f', 'lavfi', '-i', 'color=green:s=640x360:r=30:d=3', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', 'silent.mp4')
+  // Two seconds of picture and sound for one picture longer, so that the file is stored as 2.033333 s: a third of a millionth short of picture 61.
+  ffmpeg('-f', 'lavfi', '-i', 'color=red:s=640x360:r=30:d=2', '-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=48000', '-af', 'atrim=end_sample=97600', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'pcm_s16le', 'sound one picture longer.mov')
   // Quadrants: red, green / blue, yellow. Each transform moves a known colour to a known place.
   ffmpeg('-f', 'lavfi', '-i', 'color=red:s=640x360:d=1', '-vf',
     'drawbox=x=320:y=0:w=320:h=180:color=0x00ff00:t=fill,drawbox=x=0:y=180:w=320:h=180:color=blue:t=fill,drawbox=x=320:y=180:w=320:h=180:color=yellow:t=fill',

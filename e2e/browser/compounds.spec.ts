@@ -81,8 +81,8 @@ test('[CMP-05][CMP-06] speed, offset, crop, keyframes, transition and fades of a
 
 test('[CMP-05] a compound at 2x whose beginning was cut off between two samples plays and exports', async ({ studio: s, page }, info) => {
   await s.open()
-  await openProject(s, info, project({ compounds: nested, segments: [shot('main', 'Outer', 0, 1.8701, { speed: 2 })] }))
-  // A click on the ruler is not rounded to a frame.
+  await openProject(s, info, project({ compounds: nested, segments: [shot('main', 'Outer', 0, 1.8701, { speed: 2, offset: 0.00001 })] }))
+  // The offset puts the cut between two samples, though it is made on a whole frame.
   await s.seek(0.5)
   await page.keyboard.press('b')
   await s.expectDraft((d) => d.segments.length, 2)

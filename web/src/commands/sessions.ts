@@ -1,6 +1,6 @@
 import type { Owner } from '../owner'
 import type { Project } from '../project'
-import { currentSequence } from '../sequences'
+import { currentSequence, restAt } from '../sequences'
 import { Session } from '../session'
 import { busy, made } from './answering'
 import { CommandError } from './command'
@@ -68,7 +68,7 @@ export class Sessions {
   make(project: Project, revision: number): Session {
     const session = new Session(this.store.saveProject, this.store.versions)
     // Nobody moves the playhead here, so it stays where the project has it.
-    session.view = { cursor: () => ({ time: currentSequence(session.project).playhead, ids: [] }) }
+    session.view = { cursor: () => ({ time: restAt(session.project, currentSequence(session.project).playhead), ids: [] }) }
     session.open(project, revision, false)
     return session
   }

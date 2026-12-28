@@ -67,7 +67,7 @@ test('[CPY-03] the clipboard survives a change of timeline', async ({ studio: s,
   await s.click('Create timeline')
   await s.expectDraft((d) => d.texts?.length ?? 0, 0)
   await page.keyboard.press('Control+v')
-  await s.expectDraft((d) => [d.tracks.map(({ kind }: Draft) => kind), d.texts.map((x: Draft) => `${x.text} ${span(x)}`)], [
+  await s.expectDraft((d) => [d.tracks.map(({ kind }: Draft) => kind), d.texts?.map((x: Draft) => `${x.text} ${span(x)}`)], [
     ['main', 'title', 'title'], ['Low title 0-3', 'Top title 2-5'],
   ])
 })
