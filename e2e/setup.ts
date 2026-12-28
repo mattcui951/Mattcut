@@ -7,7 +7,7 @@ import { earlierApp, fixtures, lastApp, oldApp, releasedApp, root, results, vers
 const ffmpeg = (...args: string[]) => execFileSync('ffmpeg', ['-v', 'error', '-y', ...args], { cwd: fixtures })
 
 // Change this name when the fixtures change, so that they are made again.
-const done = 'done-15'
+const done = 'done-16'
 
 // A 3 second clip with sound: red left half, blue right half and a white bar that moves with time.
 const clip = [
@@ -172,6 +172,8 @@ function copySources() {
   ffmpeg('-f', 'lavfi', '-i', picture(4.2, ',scale=960:544:flags=neighbor,format=yuv420p'), ...h264, 'numbers untagged.mp4')
   ffmpeg('-f', 'lavfi', '-i', 'color=red@0.5:s=1280x720:r=30:d=1,format=yuva420p', '-c:v', 'libvpx-vp9', '-deadline', 'realtime', 'clear.webm')
   ffmpeg('-f', 'lavfi', '-i', 'testsrc2=s=3840x2160:r=30:d=3', ...sound(3), '-preset', 'veryfast', '-pix_fmt', 'yuv420p', ...h264.slice(0, 2), '-c:a', 'aac', '4k.mp4')
+  // Long enough that its preview copy is not finished while a test opens a dialog.
+  ffmpeg('-f', 'lavfi', '-i', 'testsrc2=s=3840x2160:r=30:d=12', ...sound(12), '-preset', 'veryfast', '-pix_fmt', 'yuv420p', ...h264.slice(0, 2), '-c:a', 'aac', '4k long.mp4')
   ffmpeg('-f', 'lavfi', '-i', 'color=lime:s=960x540:r=30:d=30', ...h264, 'wrong.mp4')
   for (const [from, to] of [['scenes.mp4', 'large scenes.mp4'], ['camera one.mp4', 'large one.mp4'], ['camera two.webm', 'large two.mp4']])
     ffmpeg('-i', from, '-vf', 'scale=1280:720', '-c:v', 'libx264', '-preset', 'ultrafast', '-c:a', 'aac', to)
