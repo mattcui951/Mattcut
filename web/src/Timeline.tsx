@@ -70,7 +70,7 @@ type Props = {
   /** Shows a time in the preview without moving the playhead, or returns to the playhead. */
   peek: (time?: number) => void
   /** Moves the playhead with sound, if that is chosen. */
-  hear: (time: number) => void
+  hear: (time: number) => boolean
   /** The scroll position stays at the same time when this changes. */
   layout: string
   menu: ReactNode
@@ -212,12 +212,16 @@ export function Timeline({
   const aimed = (t: number) => (t < p.duration ? Math.min(onFrame(t), p.duration) : p.duration)
   function scrub(e: PointerEvent<HTMLElement>) {
     if (e.button !== 0 || !p.duration) return
+    let stands = restAt(p, aimed(pointerTime(e.clientX))), due = false
     jump(aimed(pointerTime(e.clientX)))
     const target = e.currentTarget
     target.setPointerCapture(e.pointerId)
     target.onpointermove = (m) => {
       if (target.hasPointerCapture(m.pointerId)) {
-        hear(aimed(pointerTime(m.clientX)))
+        const t = aimed(pointerTime(m.clientX)), next = restAt(p, t)
+        due ||= next !== stands
+        stands = next
+        if (due) due = !hear(t)
       }
     }
     target.onlostpointercapture = () => {

@@ -105,13 +105,17 @@ export function usePlayer(p: Project, quality: PreviewQuality, output: Output, o
     level.linearRampToValueAtTime(0, now + scrubFade)
     piece.current = null
   }
-  /** Moves the playhead and plays a short piece of the sound from there. */
-  async function scrub(t: number) {
+  /** Moves the playhead and plays a short piece of the sound from there. False when the last piece is too recent for one. */
+  function scrub(t: number) {
     const now = performance.now() / 1000
     seek(t)
-    if (muted.current || typeof AudioContext === 'undefined' || now - lastPiece.current < scrubPause) return
-    const at = pos.current, session = version.current
+    if (muted.current || typeof AudioContext === 'undefined') return true
+    if (now - lastPiece.current < scrubPause) return false
     lastPiece.current = now
+    void sound(pos.current, version.current).catch(() => {})
+    return true
+  }
+  async function sound(at: number, session: number) {
     // Sound that is decoded is there at once. Otherwise this move stays silent and the decoding goes on.
     const sources = await Promise.race([prepareAudio(scene.current), new Promise<undefined>((done) => setTimeout(done))])
     if (!sources || session !== version.current || pending.current || running.current) return

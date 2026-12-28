@@ -102,6 +102,74 @@ test('[SND-01] dragging the playhead and frame steps play 80 ms from the new tim
   await expect(s.dialog('Settings').getByLabel('Sound while scrubbing')).toBeChecked()
 })
 
+/** A 3 s video with sound while scrubbing, decoded. `x` is where the pointer aims at a time `part` of a picture away from that picture. */
+async function scrubbing(s: Studio, page: Page) {
+  await listen(page)
+  await s.start('clip.mp4')
+  await scrubSound(s, true)
+  // The first move only decodes.
+  await expect(async () => {
+    await page.keyboard.press('ArrowRight')
+    await page.waitForTimeout(80)
+    expect((await pieces(s)).length).toBeGreaterThan(0)
+  }).toPass()
+  await page.waitForTimeout(100)
+  await clear(s)
+  const box = (await page.locator('.ruler').boundingBox())!, wide = box.width / 90
+  expect(wide).toBeGreaterThan(8)
+  return { y: box.y + 8, x: (picture: number, part = 0) => box.x + (picture + part) * wide }
+}
+/** After 100 ms, so that the 60 ms between two pieces are over. */
+const move = async (page: Page, x: number, y: number) => {
+  await page.mouse.move(x, y)
+  await page.waitForTimeout(100)
+}
+/** Waits for the pieces to be at these pictures. */
+const heard = (s: Studio, pictures: number[]) => expect(async () => {
+  const offsets = (await pieces(s)).map(({ offset }) => offset)
+  expect(offsets).toHaveLength(pictures.length)
+  for (const [i, picture] of pictures.entries()) expect(Math.abs(offsets[i] - picture / 30)).toBeLessThan(0.002)
+}).toPass()
+
+test('[SND-04] while dragging, a sound comes with each new picture, also on the way back, and none while the playhead stays', async ({ studio: s, page }) => {
+  const { x, y } = await scrubbing(s, page)
+  await move(page, x(30, 0.1), y)
+  await page.mouse.down()
+  for (const part of [-0.2, 0.2]) await move(page, x(30, part), y)
+  await heard(s, [])
+  await move(page, x(31), y)
+  await heard(s, [31])
+  for (const part of [-0.2, 0.2, 0.1]) await move(page, x(31, part), y)
+  await heard(s, [31])
+  await move(page, x(32), y)
+  await heard(s, [31, 32])
+  await move(page, x(31), y)
+  await heard(s, [31, 32, 31])
+  for (const part of [-0.2, 0.2, 0.1]) await move(page, x(31, part), y)
+  await heard(s, [31, 32, 31])
+  await page.mouse.up()
+  await page.waitForTimeout(100)
+  await heard(s, [31, 32, 31])
+})
+
+test('[SND-05] the picture that a fast drag ends on sounds with the next small movement', async ({ studio: s, page }) => {
+  const { x, y } = await scrubbing(s, page)
+  await move(page, x(10), y)
+  await page.mouse.down()
+  // Five pictures at once, within the 60 ms that follow the first of them.
+  await page.locator('.sequence').evaluate((el, places) => {
+    for (const clientX of places) el.dispatchEvent(new PointerEvent('pointermove', { pointerId: 1, clientX, bubbles: true }))
+  }, [11, 12, 13, 14, 15].map((picture) => x(picture)))
+  await page.waitForTimeout(100)
+  expect((await pieces(s)).filter(({ offset }) => Math.abs(offset - 15 / 30) < 0.002), 'the last picture did not sound').toEqual([])
+  await clear(s)
+  await move(page, x(15, 0.1), y)
+  await heard(s, [15])
+  await move(page, x(15, -0.1), y)
+  await heard(s, [15])
+  await page.mouse.up()
+})
+
 const outputs = (...names: string[]) => names.map((name) => ({ deviceId: 'id ' + name, label: name, kind: 'audiooutput' }))
 /** Replaces the computer's devices. */
 async function devices(page: Page, list: ReturnType<typeof outputs>) {

@@ -257,7 +257,11 @@ export default function App() {
     },
   }
   /** Dragging the playhead and stepping by frames can be heard. */
-  const hear = (t: number) => jump(t, scrubSound === 'on' ? (at) => void scrub(at).catch(() => {}) : goTo)
+  const hear = (t: number) => {
+    let settled = true
+    jump(t, scrubSound === 'on' ? (at) => { settled = scrub(at) } : goTo)
+    return settled
+  }
   const keyboardFocus = useRef(false)
   /** Every edit goes through here. Returns false when it would change something locked. */
   function edit(n: Project, t = time, removed = 0): boolean {
