@@ -76,6 +76,22 @@ test('a build contains the notices of everything it ships', async () => {
   assert.ok(!text.includes('\r') && !/[A-Z]:[\\/]/.test(text))
 })
 
+test('a build names the Microsoft file of the Windows app', async () => {
+  const file = (await built).output.find(({ fileName }) => fileName === 'THIRD-PARTY-NOTICES.txt')
+  assert.ok(file?.type === 'asset')
+  const text = String(file.source)
+  assert.equal(text.match(/^WINDOWS APP$/gm)?.length, 1)
+  const part = text.slice(text.indexOf('\nWINDOWS APP\n'), text.indexOf('\nWINDOWS INSTALLER\n'))
+  for (const words of [
+    '\nThis part is only in the app for Windows.\n',
+    '\nd3dcompiler_47.dll (Direct3D HLSL Compiler)\n',
+    'unchanged',
+    'https://learn.microsoft.com/en-us/legal/windows-sdk/license\n',
+    'https://learn.microsoft.com/en-us/legal/windows-sdk/redist\n',
+  ])
+    assert.ok(part.includes(words), words)
+})
+
 test('a build has one IBM Plex Mono face, with the unchanged file and without Chinese', async () => {
   const assets = (await built).output.filter((one) => one.type === 'asset')
   const faces = assets

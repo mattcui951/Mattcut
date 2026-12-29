@@ -1,6 +1,6 @@
 import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { join, resolve } from 'node:path'
-import { adapted, answers, fonts, installer, models, sharedTexts } from './notices-list.mjs'
+import { adapted, answers, fonts, installer, models, sharedTexts, windowsApp } from './notices-list.mjs'
 
 const file = 'THIRD-PARTY-NOTICES.txt'
 const accepted = [
@@ -116,6 +116,7 @@ export function noticesText(folders, root) {
   return (
     'THIRD-PARTY NOTICES\n\nMattCut includes the following software, fonts and models.\n\n' +
     section('SOFTWARE', [...packages.values(), ...adaptedEntries]) + section('FONTS', fontEntries) + section('MODELS', modelEntries) +
+    section('WINDOWS APP\n\nThis part is only in the app for Windows.', windowsApp) +
     section('WINDOWS INSTALLER\n\nThese parts are only in the installer for Windows.', installerEntries(installer, root)) +
     'LICENCE TEXTS OF THE MODELS\n\n' +
     Object.entries(sharedTexts).map(([license, path]) => `${bar}\n${license}\n\n${read(join(root, path))}\n`).join('\n')

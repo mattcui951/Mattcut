@@ -158,6 +158,21 @@ export const sharedTexts = {
   'CC-BY-4.0': 'public/translation/cc-by-4.0.txt',
 }
 
+/** Files from others that only the app for Windows holds. No package names them. */
+export const windowsApp = [
+  {
+    name: 'd3dcompiler_47.dll',
+    version: '(Direct3D HLSL Compiler)',
+    copyright: '© Microsoft Corporation. All rights reserved.',
+    source: 'Electron, https://github.com/electron/electron',
+    text: [
+      'This file is made by Microsoft. It comes with Electron, and MattCut passes it on unchanged. Electron uses it on Windows to prepare instructions for the graphics card.',
+      "Microsoft's terms for the Windows SDK, which this file is part of: https://learn.microsoft.com/en-us/legal/windows-sdk/license",
+      "Microsoft's list with this file: https://learn.microsoft.com/en-us/legal/windows-sdk/redist",
+    ].join('\n'),
+  },
+]
+
 const nsisWiki = (page) => `https://nsis.sourceforge.io/${page}`
 /**
  * Parts that electron-builder puts into the Windows installer. No package names them, and the versions are those of
