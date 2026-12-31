@@ -1,5 +1,5 @@
 // Reads sources through the page's own video and image elements, for what the export worker cannot decode.
-import type { Clip } from './model'
+import { hair, type Clip } from './model'
 import { disposeVideo, loopTime, videoElement } from './render-composition'
 import { abortable, type ReadImage, type ReadVideo, type Readers } from './render-media'
 
@@ -52,7 +52,8 @@ function nativeVideo(clip: Clip, signal: AbortSignal): ReadVideo {
   return {
     async frame(time) {
       await waitForVideo(video, () => video.readyState >= HTMLMediaElement.HAVE_METADATA, signal)
-      const target = loopTime(time, video.duration)
+      // A hair later: currentTime is cut to microseconds, which can give the picture before.
+      const target = Math.min(loopTime(time, video.duration) + hair, video.duration)
       if (Math.abs(video.currentTime - target) > 0.0001) video.currentTime = target
       await waitForVideo(
         video,

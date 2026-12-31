@@ -2,7 +2,7 @@ import { Compositor } from './compositor'
 import { exportInWorker, exportScene } from './export-client'
 import { holdExport, openExportFile } from './export-file'
 import { partLength } from './signatures'
-import { exportDimensions, type Clip, type EncoderChoice, type Resolution, type Scene, type Segment } from './model'
+import { exportDimensions, type Clip, type EncoderChoice, type Resolution, type Scene, type Segment, hair } from './model'
 import {
   BACKGROUND,
   Composition,
@@ -102,8 +102,6 @@ export type Sources = {
   unreadable?: () => void
 }
 
-/** Times that were added up from frames, and the stamps of pictures, are rounded by less than this. */
-const hair = 0.0005
 /** Whether a picture with this stamp and length belongs to what may be seen of its source. */
 export const belongs = (stamp: number, length: number, { from, until }: Range) =>
   stamp + length > from + hair && stamp < Math.max(until - hair, from + 2 * hair)
