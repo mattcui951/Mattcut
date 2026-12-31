@@ -57,8 +57,8 @@ export type Outcome = {
 }
 /** A linked item that went along with its shot, and its new start. */
 export type Moved = { id: string; start: number }
-/** How a command from the command line gets its files. The interface hands over the files themselves. */
-export type Reading = Partial<Pick<Port, 'read' | 'signal'>>
+/** How a command from the command line gets its files. The interface hands over the files themselves. `project` is the project as it is before they are read. */
+export type Reading = Partial<Pick<Port, 'read' | 'signal'>> & { project?: Project }
 export type Command = {
   /** The words typed on the command line. */
   name: string
@@ -72,7 +72,7 @@ export type Command = {
   guide?: { find?: string; read?: string; fill?: string; look?: string; save?: string }
   /** Refuses values that do not go together. */
   valid?: (values: Values) => void
-  /** Reads files. It does not see the project, which can change until they are read. */
+  /** Reads files. The project can change until they are read. */
   load?: (values: Values, reading: Reading) => Promise<unknown>
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   apply?: (project: Project, values: Values, loaded: any) => Outcome

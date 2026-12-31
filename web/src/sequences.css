@@ -118,7 +118,17 @@
   margin-top: 20px;
 }
 
+/* The dialog gives the focus to its first button, which is on the right. */
+.unread .sequence-dialog-actions {
+  flex-direction: row-reverse;
+  justify-content: flex-start;
+}
+
 @media (max-width: 620px) {
+  .unread .sequence-dialog-actions {
+    flex-direction: column;
+  }
+
   .tools button.sequence-trigger {
     max-width: 106px;
   }

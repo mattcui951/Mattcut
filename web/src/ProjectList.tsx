@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useRef, useState } from 'react'
 import { Check, ChevronRight, Copy, FolderOpen, History, Trash2, Undo2 } from 'lucide-react'
 import { notDuplicated } from './not-saved'
+import { unreadTitle } from './UnreadProjects'
 import { deleteProject, duplicateProject, undelete, versions, type Draft } from './project'
 import type { Version } from './versions'
 
@@ -8,8 +9,10 @@ const nameOf = (draft: Draft) => draft.name || 'Untitled edit'
 const when = new Intl.DateTimeFormat('en', { dateStyle: 'medium', timeStyle: 'short' })
 
 /** The saved projects with what can be done to them, and those that were deleted. */
-export function ProjectList({ drafts, current, inFolder, open, own, removeForGood, restoreVersion, leave, save, refresh }: {
+export function ProjectList({ drafts, unread, current, inFolder, open, own, removeForGood, restoreVersion, leave, save, refresh }: {
   drafts: Draft[]
+  /** The last search for them failed. */
+  unread: boolean
   current: string
   /** A drafts folder is connected. */
   inFolder: boolean
@@ -48,7 +51,7 @@ export function ProjectList({ drafts, current, inFolder, open, own, removeForGoo
       setNote(error instanceof DOMException && error.name === 'QuotaExceededError' ? 'There is not enough free space for this.'
         : error instanceof Error ? error.message : 'Could not complete this action.')
     }
-    await refresh().catch(() => {})
+    await refresh()
     setBusy(false)
     // The button that was pressed may be gone.
     root.current?.focus()
@@ -117,6 +120,7 @@ export function ProjectList({ drafts, current, inFolder, open, own, removeForGoo
   return (
     <div ref={root} tabIndex={-1} className="projects">
       {note && <p role="status">{note}</p>}
+      {unread && <p role="status">{unreadTitle}</p>}
       <div className="recent">{drafts.filter((draft) => !draft.original && !draft.deleted).map(row)}</div>
       {originals.length > 0 && (
         <details className="recent originals">

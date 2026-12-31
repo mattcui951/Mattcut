@@ -1,15 +1,16 @@
+import type { AudioItem } from '../audio'
 import type { TextCue } from '../titles'
 import { readCaptions } from '../caption-files'
 import { arrange, assertEditable, shortestShot } from '../editing'
 import { importMedia, whyNot } from '../import-problems'
 import { nearestCut } from '../items'
 import { pipDefaults, type Segment } from '../model'
-import { loadSong, uid, type Media, type Project, type Song } from '../project'
+import { defaultsOf } from '../new-project'
+import { loadSong, sampleFor, sampleSong, uid, type Media, type Project, type Song } from '../project'
 import { removeItems } from '../selection'
-import { usesClipInOtherSequence } from '../sequences'
+import { currentSequence, usesClipInOtherSequence } from '../sequences'
 import { keyOf } from '../shortcuts'
-import { templateSlots } from '../templates'
-import { mainLocked } from '../tracks'
+import { mainLocked, same } from '../tracks'
 import { CommandError, rounded, type Command } from './command'
 
 const lengthOf = (p: Project, { kind, duration }: Media) => (kind === 'image' ? (p.stillSeconds ?? duration) : duration)
@@ -23,13 +24,31 @@ export function append(p: Project, clips: Media[]): Project {
   })
   return { ...p, segments: [...p.segments, ...added], duration: t }
 }
-/** Own footage takes the place of the sample as long as nobody has worked on it. */
-export const replacesSample = (p: Project) =>
-  p.clips.length > 0 && p.clips.every((clip) => !clip.file && !clip.linked) && !mainLocked(p) && !p.overlays?.length && !p.otherSequences?.length &&
-  !templateSlots(p).length && !p.segments.some((shot) => shot.locked || shot.visual || shot.speed || shot.visualKeyframes?.length)
+const ownName = 'My edit'
+/** What a person can change in a project apart from its name, to compare. What is off, empty or a default counts as not there, and ids do not count. */
+const content = (p: Project) => {
+  // The items say how long it is.
+  const { name: _name, song: _song, duration: _duration, upgradedFrom: _from, activeSequence, ...rest } = p, all = { ...rest, ...defaultsOf(p), timeline: currentSequence({ activeSequence }).name }
+  return JSON.parse(JSON.stringify(all, (key, value) => (key === 'id' || value === false || (Array.isArray(value) && !value.length) ? undefined : value)))
+}
+/** The names that the Audio panel gives to recordings. */
+const isVoice = ({ name }: AudioItem) => /^Voiceover\.(webm|m4a|ogg)$/.test(name)
+/** The project without own music, and with beats as in the sample when nobody changed those of an own soundtrack. */
+const withoutMusic = (p: Project, sample: Project): Project => ({
+  ...p, audio: p.audio?.filter(isVoice), tracks: p.tracks.filter(({ kind }) => kind !== 'audio'),
+  ...(p.song?.file && { musicMix: undefined, beats: same(p.beats, p.song.analysis.beats, 0) ? sample.beats : p.beats }),
+})
+/** Own footage takes the place of the sample as long as it is as MattCut made it, apart from own music. `music` is what `sampleSong` gave. */
+export function replacesSample(p: Project, music?: Song | null) {
+  const sample = sampleFor(p, music)
+  // Undo of the import brings the sample back with the name that the import gave it.
+  return !!sample && [sample.name, ownName].includes(p.name) && same(content(sample), content(withoutMusic(p, sample)), 0)
+}
+/** What stays when own footage takes the place of the sample: only own music. */
+export const withoutSample = (p: Project): Project => ({ ...p, name: ownName, clips: [], segments: [], duration: 0, ...(!p.song?.file && { song: null, beats: [] }) })
 
 type Named = Pick<File, 'name' | 'type'>
-export type Imported = { media: Media[]; song?: Song; cues: TextCue[]; problems: string[]; songs: number }
+export type Imported = { media: Media[]; song?: Song; cues: TextCue[]; problems: string[]; songs: number; sampleMusic?: Song | null }
 const isCaptions = ({ name }: Named) => /\.(srt|ass|lrc|txt|vtt)$/i.test(name)
 export const isMusic = (file: Named) => !isCaptions(file) && (file.type.startsWith('audio/') || /\.(wav|mp3|m4a|aac|flac|ogg)$/i.test(file.name))
 
@@ -40,7 +59,7 @@ const importFiles: Command = {
     'Videos and pictures go to Media and to the end of the main track. The first music file becomes the soundtrack, and captions go on the timeline.',
     'Captions are linked to the shots they start in while state shows text among the linked items: they move with their shot and are deleted with it, unless they are locked. So put the shots in order first.',
     'The soundtrack ends with the last item on the timeline, also when the music is longer.',
-    'Own footage takes the place of the sample project as long as nobody has edited it.',
+    'Own footage takes the place of the sample project as long as nobody has edited it. Own music does not count as an edit and stays.',
   ],
   guide: { fill: 'Bring in sources with import, which also puts them on the timeline. With --media-only videos and pictures go only into Media, and add places them.' },
   examples: ['mattcut import intro.mp4 photo.jpg --project current', 'mattcut import song.mp3 lyrics.lrc --project current'],
@@ -52,7 +71,7 @@ const importFiles: Command = {
   valid({ files }) {
     if (files?.includes('-')) throw new CommandError(2, 'import takes files by path, not from standard input.')
   },
-  async load({ files: given, mediaOnly }, { read, signal }): Promise<Imported> {
+  async load({ files: given, mediaOnly }, { read, signal, project }): Promise<Imported> {
     const paths = (given as (File | string)[]).filter((one) => typeof one === 'string'), got = paths.length ? await read!(paths) : []
     // A file that is not there is known by its path.
     const all = (given as (File | string)[]).map((one): { path?: string; file: File | string } => (typeof one === 'string' ? { path: one, file: got.shift()! } : { file: one }))
@@ -68,7 +87,8 @@ const importFiles: Command = {
       problems.push(why)
       bad.set(file, why)
     }
-    for (const file of files.filter((one) => !captions.includes(one) && !music.includes(one))) {
+    const footage = files.filter((one) => !captions.includes(one) && !music.includes(one)), sampleMusic = footage.length && !mediaOnly && project ? sampleSong(project) : undefined
+    for (const file of footage) {
       if (signal?.aborted) break
       const loaded = await importMedia(file)
       if (loaded.media) media.push(loaded.media)
@@ -96,20 +116,20 @@ const importFiles: Command = {
       signal?.throwIfAborted()
       throw new CommandError(5, why.join(' '), undefined, why)
     }
-    return { media, song, cues, problems, songs: music.length }
+    return { media, song, cues, problems, songs: music.length, sampleMusic: await sampleMusic }
   },
-  apply(p, { mediaOnly }, { media, song: loaded, cues, problems, songs }: Imported) {
+  apply(p, { mediaOnly }, { media, song: loaded, cues, problems, songs, sampleMusic }: Imported) {
     if (!media.length && !loaded && !cues.length) {
       if (problems.length) throw new CommandError(5, problems.join(' '), undefined, problems)
       return { project: p }
     }
     if (mediaOnly) return { project: { ...p, clips: [...p.clips, ...media] }, ids: media.map(({ id }) => id), problems }
-    const sample = media.length > 0 && replacesSample(p), locked = mainLocked(p), kept = p.song?.file ? p.song : null
-    const song = loaded ?? (sample ? kept : p.song)
+    const sample = media.length > 0 && replacesSample(p, sampleMusic), locked = mainLocked(p), base = sample ? withoutSample(p) : p
+    const song = loaded ?? base.song
     let project: Project = {
-      ...p, song, clips: sample ? media : [...p.clips, ...media], texts: [...(p.texts ?? []), ...cues],
-      beats: song ? (loaded ? loaded.analysis.beats : p.beats) : [],
-      ...(loaded && { musicMix: undefined, emphasis: 'all' }), ...(sample && { name: 'My edit', segments: [], overlays: [], duration: 0 }),
+      ...base, song, clips: [...base.clips, ...media], texts: [...(p.texts ?? []), ...cues],
+      beats: song ? (loaded ? loaded.analysis.beats : base.beats) : [],
+      ...(loaded && { musicMix: undefined, emphasis: 'all' }),
     }
     const before = project.segments.length
     if (!locked) project = append(project, media)

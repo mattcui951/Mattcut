@@ -191,11 +191,47 @@ export async function loadSong(file?: File): Promise<Song> {
   const buffer = await decode(file)
   return { name: file?.name ?? 'First Light.wav', file, buffer, analysis: await analyzeInWorker(buffer) }
 }
+const sampleClips = ['Alpenglow', 'Snake River', 'Moulton Barn', 'Oxbow Bend'], sampleMedia = '/mattcut/demo/'
+/** The sample project with these sources and this music. */
+function sampleOf(clips: Media[], song: Song | null): Project {
+  const base = { ...blank(), name: 'Teton Sunrise', song, clips }
+  if (song) return recut({ ...base, beats: song.analysis.beats })
+  return {
+    ...base,
+    duration: 16,
+    segments: Array.from({ length: 8 }, (_, i) => ({
+      id: uid(),
+      clipId: clips[i % 4].id,
+      start: i * 2,
+      end: i * 2 + 2,
+      locked: false,
+      offset: 0,
+    })),
+  }
+}
+const hasSampleClips = ({ clips }: Project) => clips.length === sampleClips.length && clips.every(({ file, linked, name, url }, i) =>
+  !file && !linked && name.startsWith(sampleClips[i] + '.') && url.startsWith(`${sampleMedia}${i + 1}.`))
+let bundled: Promise<Song> | undefined
+/** The music of the sample, which is read and analyzed once at most. */
+const bundledSong = () => (bundled ??= loadSong().catch((error) => {
+  bundled = undefined
+  throw error
+}))
+/** The music that the sample of this project was made with. Without an answer nobody can tell. */
+export async function sampleSong(p: Project): Promise<Song | null | undefined> {
+  if (hasSampleClips(p)) return p.song?.file ? bundledSong().catch(() => undefined) : p.song
+}
+/** The same sample for a project that has its sources, or nothing for any other project. `music` is what `sampleSong` gave, for a project with an own soundtrack. */
+export function sampleFor(p: Project, music?: Song | null) {
+  const song = p.song?.file ? music : p.song
+  // Only a browser that cannot decode music makes the sample without it.
+  if (hasSampleClips(p) && (song || (song === null && typeof OfflineAudioContext === 'undefined'))) return sampleOf(p.clips, song)
+}
 export async function demo() {
-  const song = typeof OfflineAudioContext === 'undefined' ? null : await loadSong()
+  const song = typeof OfflineAudioContext === 'undefined' ? null : await bundledSong()
   const clips: Media[] = await Promise.all(
-    ['Alpenglow', 'Snake River', 'Moulton Barn', 'Oxbow Bend'].map(async (name, i) => {
-      const base = '/mattcut/demo/' + (i + 1),
+    sampleClips.map(async (name, i) => {
+      const base = sampleMedia + (i + 1),
         video = document.createElement('video')
       const wait = ready(video, 'loadedmetadata')
       video.preload = 'metadata'
@@ -228,21 +264,7 @@ export async function demo() {
       }
     }),
   )
-  const base = { ...blank(), name: 'Teton Sunrise', song, clips }
-  if (!song)
-    return {
-      ...base,
-      duration: 16,
-      segments: Array.from({ length: 8 }, (_, i) => ({
-        id: uid(),
-        clipId: clips[i % 4].id,
-        start: i * 2,
-        end: i * 2 + 2,
-        locked: false,
-        offset: 0,
-      })),
-    }
-  return recut({ ...base, beats: song.analysis.beats })
+  return sampleOf(clips, song)
 }
 
 type SavedSong = Omit<Song, 'buffer'>
@@ -268,15 +290,23 @@ function saveSong(song: Song | null): SavedSong | null {
 let opening: Promise<IDBDatabase> | undefined
 function db() {
   if (!opening)
-    opening = new Promise((ok, bad) => {
+    opening = new Promise<IDBDatabase>((ok, bad) => {
       const req = indexedDB.open('mattcut-studio', 1)
       req.onupgradeneeded = () => {
         const s = req.result.createObjectStore('projects', { keyPath: 'id' })
         // Only for MattCut 1.2.0.
         s.createIndex('recent', 'updated')
       }
-      req.onsuccess = () => ok(req.result)
+      req.onsuccess = () => {
+        // The browser closes it after an error of its storage.
+        req.result.onclose = () => { opening = undefined }
+        ok(req.result)
+      }
       req.onerror = () => bad(req.error)
+    }).catch((error) => {
+      // The next try opens it anew.
+      opening = undefined
+      throw error
     })
   return opening
 }
