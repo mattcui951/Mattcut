@@ -531,6 +531,7 @@ export class Preview {
     const ready = ({ current, previous, overlays, texts }: Frame): boolean =>
       has(current) || has(previous) || !current || overlays.length > 0 || texts.length > 0
     const waits = (layer: Layer) => !!this.assets.get(assetKey(layer))?.asset.waits
+    const coming = (layer: Layer) => !pictureOf(layer) && !!this.assets.get(assetKey(layer))?.asset.busy
     for (const [key, slot] of this.assets) {
       if (!used.has(key)) {
         this.close(slot)
@@ -546,11 +547,11 @@ export class Preview {
       this.keep()
       return
     }
-    const held = mediaLayers(frame).some(waits)
+    const held = mediaLayers(frame).some((layer) => waits(layer) || (!this.playing && coming(layer)))
     this.leaving &&= held
 
     // The angles keep their last pictures too.
-    const wait = grid?.painted && angles && mediaLayers(angles).some((layer) => waits(layer) || (!pictureOf(layer) && this.assets.get(assetKey(layer))?.asset.busy))
+    const wait = grid?.painted && angles && mediaLayers(angles).some((layer) => waits(layer) || coming(layer))
     if (grid && angles && !wait) {
       try {
         grid.compositor.paint(angles, undefined, undefined, [], pictureOf)
