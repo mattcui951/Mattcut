@@ -124,6 +124,8 @@ class PreviewAsset {
   /** What the pictures of the running playback are checked against. */
   private asked: (Range & { time: number; speed: number }) | undefined
   private seen = false
+  private patience: number | undefined
+  private impatient = false
   /** Whether it ran and was not sought at rest since: a paused video can show the picture before its time. */
   private ran = false
   /** Since when no picture belonged to the shot, and how often one was looked at after the jump that this led to. */
@@ -152,6 +154,10 @@ class PreviewAsset {
         video.addEventListener(event, onChange)
       }
       video.addEventListener('error', this.onError)
+      // A browser may load the first picture only after a seek or play, so the wait for it ends.
+      video.addEventListener('loadedmetadata', () => (this.patience = window.setTimeout(() => ((this.impatient = true), onChange()), 1000)), {
+        once: true,
+      })
       this.media = video
     } else {
       const image = new Image()
@@ -269,7 +275,7 @@ class PreviewAsset {
     if (media.readyState < HTMLMediaElement.HAVE_METADATA) return undefined
     this.seen ||= media.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA
     // A seek before the first picture is there can leave the element without one for good.
-    if (!this.seen) return undefined
+    if (!this.seen && !this.impatient) return undefined
     // A hair later, because a time that was added up from frames can lie just before the frame that it means.
     const target = Math.min(loopTime(time, this.file ? this.clip.duration : media.duration) + hair, media.duration)
     const drawable = () => (running ? this.checked(media, time, target, range) : media.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA ? media : undefined)
@@ -296,6 +302,7 @@ class PreviewAsset {
 
   dispose(): void {
     this.forget()
+    window.clearTimeout(this.patience)
     if (this.poster) {
       this.poster.onload = this.poster.onerror = null
       this.poster.removeAttribute('src')

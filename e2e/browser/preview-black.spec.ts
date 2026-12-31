@@ -1,6 +1,7 @@
 import { copyFileSync } from 'node:fs'
 import type { TestInfo } from '@playwright/test'
 import { openProject, project, shot, cue } from '../project'
+import { gateVideos } from '../cache'
 import { fixture, shortPictures } from '../paths'
 import { test, expect, type Studio } from '../studio'
 
@@ -294,6 +295,19 @@ test(`${tries(20)} arrivals by clicks in a dissolve show the last picture of a s
   }
   console.log(`arrivals in the dissolve: ${failed.length} of ${tries(20)} wrong`)
   expect(failed, 'arrivals without the last picture 59').toEqual([])
+})
+
+// An iPhone may load the first picture of a video only after a seek or play.
+test('a video that gives its first picture only after a seek or play shows it at rest and plays', async ({ studio: s, page }, info) => {
+  await gateVideos(page)
+  await open(s, info, project({ segments: [shot('a', 'clip', 0, 8)] }, 'numbers long.mp4'))
+  await page.evaluate(() => sessionStorage.setItem('gate', 'seek'))
+  await page.reload()
+  await s.idle()
+  await s.seek(1)
+  await expect.poll(() => look(s), { message: 'at rest', timeout: 3000 }).toBe('a' + (await frame(s)))
+  const { last } = await playAndPause(s, 60)
+  expect(Number(name(last).slice(1)), 'the last picture of the playback, ' + name(last)).toBeGreaterThan(45)
 })
 
 // Black stays black: nothing of the picture before may remain.
