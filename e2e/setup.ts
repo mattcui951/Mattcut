@@ -2,12 +2,12 @@ import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fullBrowsers, trackedFiles } from './full-browser.cjs'
-import { earlierApp, fixtures, lastApp, oldApp, releasedApp, root, results, versionOneApp } from './paths'
+import { earlierApp, fixtures, lastApp, oldApp, releasedApp, root, results, shortPictures, versionOneApp } from './paths'
 
 const ffmpeg = (...args: string[]) => execFileSync('ffmpeg', ['-v', 'error', '-y', ...args], { cwd: fixtures })
 
 // Change this name when the fixtures change, so that they are made again.
-const done = 'done-16'
+const done = 'done-17'
 
 // A 3 second clip with sound: red left half, blue right half and a white bar that moves with time.
 const clip = [
@@ -166,6 +166,15 @@ function copySources() {
     ffmpeg('-f', 'lavfi', '-i', picture(4.2, large, rate), ...h264, ...tags, `numbers ${name}.mp4`)
   ffmpeg('-f', 'lavfi', '-i', picture(4.2, large + ",settb=1/9000,setpts='(N+0.35*mod(N,3))/30/TB'"), ...h264, ...tags,
     '-fps_mode', 'passthrough', '-enc_time_base', '1:9000', '-video_track_timescale', '9000', 'numbers uneven.mp4')
+  // Pictures that end before the sound, without B frames, and the next clip at the same rate. Also two ordinary files.
+  const fitted = (size: string) => `,scale=${size}:flags=neighbor:out_color_matrix=bt709:out_range=tv,format=yuv420p`
+  const numberedFile = (name: string, rate: number, pictures: number, samples: number, size = '640:360', order = colors) =>
+    ffmpeg('-f', 'lavfi', '-i', picture(pictures / rate, fitted(size), String(rate), order), '-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=48000',
+      '-af', `atrim=end_sample=${samples}`, ...h264, '-bf', '0', '-g', '12', ...tags, name)
+  for (const [name, [rate, samples]] of Object.entries(shortPictures)) numberedFile(`short ${name}.mp4`, rate, rate * 2, samples)
+  for (const rate of [24, 25, 30]) numberedFile(`short next${rate}.mp4`, rate, rate * 2, 96000, '640:360', colors.toReversed())
+  numberedFile('numbers 1080.mp4', 30, 150, 241152, '1920:1080')
+  numberedFile('numbers full.mp4', 30, 150, 240000)
   ffmpeg('-display_rotation', '-90', '-i', 'numbers.mp4', '-c', 'copy', 'numbers phone.mp4')
   ffmpeg('-itsoffset', '0.5', '-i', 'numbers.mp4', '-i', 'numbers.mp4', '-map', '0:v', '-map', '1:a', '-t', '4.2', '-c', 'copy', 'numbers late.mp4')
   ffmpeg('-f', 'lavfi', '-i', picture(2, large), ...sound(4.2), ...h264, ...tags, 'numbers long sound.mp4')

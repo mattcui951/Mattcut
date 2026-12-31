@@ -268,6 +268,8 @@ class PreviewAsset {
     }
     if (media.readyState < HTMLMediaElement.HAVE_METADATA) return undefined
     this.seen ||= media.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA
+    // A seek before the first picture is there can leave the element without one for good.
+    if (!this.seen) return undefined
     // A hair later, because a time that was added up from frames can lie just before the frame that it means.
     const target = Math.min(loopTime(time, this.file ? this.clip.duration : media.duration) + hair, media.duration)
     const drawable = () => (running ? this.checked(media, time, target, range) : media.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA ? media : undefined)

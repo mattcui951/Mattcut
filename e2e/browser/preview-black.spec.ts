@@ -1,10 +1,14 @@
+import { copyFileSync } from 'node:fs'
 import type { TestInfo } from '@playwright/test'
 import { openProject, project, shot, cue } from '../project'
+import { fixture, shortPictures } from '../paths'
 import { test, expect, type Studio } from '../studio'
 
-// The preview may be black only where the timeline is black or empty. PAUSES and TRIES make the longer runs.
+// The preview may be black only where the timeline is black or empty. PAUSES, TRIES and FILES make the longer runs.
+// In the headless shell the steps onto a held picture came out black with the files at 25 pictures a second, not those at 24 or 30.
 const PAUSES = Number(process.env.PAUSES ?? 30)
 const tries = (usual: number) => Number(process.env.TRIES ?? usual)
+const FILES = process.env.FILES?.split(',') ?? ['half25']
 
 /** The green channel of the numbered pictures of e2e/setup.ts: eight bits of the number, then eight flat colours. */
 const flat = [60, 160, 70, 128, 200, 20, 235, 90]
@@ -180,6 +184,94 @@ test(`${tries(20)} jumps and steps into another clip under a title have no black
   }
   console.log(`jumps and steps ${tries(20)}, with black frames ${black.length}`)
   expect(black).toEqual([])
+})
+
+/** Half the arrivals on a held picture or the last one come from the front, half from behind, past the cut. */
+async function steps(s: Studio, info: TestInfo, file: string, next: string, fps: number, length: number, pictures: number, times: number) {
+  const { page } = s
+  await open(s, info, project({ fps, segments: [shot('a', 'clip', 0, length), shot('b', 'other', length, length + 2)] }, file, next))
+  // The frames from the last picture to the last one before the cut.
+  const top = Math.max(pictures - 1, Math.ceil((length - 2e-6) * fps) - 1), want = 'a' + (pictures - 1)
+  const go = async (key: string) => {
+    const before = await frame(s, fps)
+    await page.keyboard.press(key)
+    await expect.poll(() => frame(s, fps)).not.toBe(before)
+  }
+  const failed: string[] = []
+  for (let i = 0; i < times; i++) {
+    const target = top - (Math.floor(i / 2) % (top - pictures + 2)), front = i % 2 === 0
+    await page.keyboard.press('Home')
+    await expect.poll(() => look(s)).toBe('a0')
+    if (front) {
+      while (target - (await frame(s, fps)) > 5) await go('Alt+ArrowRight')
+      while ((await frame(s, fps)) < target) await go('ArrowRight')
+    } else {
+      await page.keyboard.press('Shift+ArrowRight')
+      await expect.poll(() => look(s)).toBe('b0')
+      // Right after a cut between frames the readout still has the number of the frame before it.
+      if (target === top && i % 4 !== 3) await page.keyboard.press('ArrowLeft')
+      else {
+        await go('Alt+ArrowRight')
+        for (let at = await frame(s, fps); at > target; at = await frame(s, fps)) await go(at - target >= 5 ? 'Alt+ArrowLeft' : 'ArrowLeft')
+      }
+      await expect.poll(() => frame(s, fps)).toBe(target)
+    }
+    let first = ''
+    await expect.poll(async () => (first = await look(s)), { timeout: 3000 }).toBe(want).catch(() => {})
+    await page.waitForTimeout(1000)
+    const later = await look(s)
+    if (first !== want || later !== want) failed.push(`${front ? 'from the front' : 'from behind'} onto frame ${target}: ${first}, 1 s later ${later}`)
+  }
+  console.log(`${file}: ${failed.length} of ${times} steps wrong`, failed.filter((line) => line.includes('black')).length, 'black')
+  expect.soft(failed, `${file}: arrivals without the last picture ${want}`).toEqual([])
+}
+
+for (const file of FILES) {
+  const [fps, sound] = shortPictures[file as keyof typeof shortPictures] ?? []
+  if (fps)
+    test(`steps onto the last picture of short ${file}.mp4, whose pictures end before its sound`, async ({ studio: s }, info) => {
+      test.setTimeout(60_000 + tries(64) * 6000)
+      await steps(s, info, `short ${file}.mp4`, `short next${fps}.mp4`, fps, sound / 48000, fps * 2, tries(64))
+    })
+}
+
+for (const [file, length, pictures] of [['numbers 1080.mp4', 5.024, 150], ['numbers full.mp4', 5, 150]] as const)
+  test(`steps onto the last picture of ${file}`, async ({ studio: s }, info) => {
+    test.setTimeout(60_000 + tries(16) * 6000)
+    await steps(s, info, file, 'short next30.mp4', 30, length, pictures, tries(16))
+  })
+
+test('steps onto the last picture of a video that MattCut exported', async ({ studio: s }, info) => {
+  test.setTimeout(150_000 + tries(16) * 6000)
+  await s.start('numbers.mp4')
+  const { path } = await s.exportVideo()
+  const file = `exported ${info.workerIndex}.mp4`
+  copyFileSync(path, fixture(file))
+  await steps(s, info, file, 'short next30.mp4', 30, 4.2, 126, tries(16))
+})
+
+// The outgoing clip of a dissolve is held on its last picture while the incoming one runs.
+test(`${tries(20)} arrivals by clicks in a dissolve show the last picture of a short outgoing file`, async ({ studio: s, page }, info) => {
+  test.setTimeout(60_000 + tries(20) * 8000)
+  const length = 97600 / 48000
+  await open(s, info, project({ segments: [shot('a', 'clip', 0, length), shot('b', 'other', length, length + 2, { transition: 'dissolve', transitionDuration: 1 })] }, 'short one30.mp4', 'short next30.mp4'))
+  // The number of the outgoing picture: at this place its bits weigh 0.82 of the mix.
+  const outgoing = async () => (await samples(s)).slice(0, 8).reduce((sum, value, i) => sum + (value > 128 ? 2 ** i : 0), 0)
+  const failed: string[] = []
+  for (let i = 0; i < tries(20); i++) {
+    await page.keyboard.press('Home')
+    await expect.poll(() => look(s)).toBe('a0')
+    // A click far behind and then into the dissolve, so that both videos are new there.
+    await s.seek(3.9)
+    await s.seek(2.3)
+    let first = 0
+    await expect.poll(async () => (first = await outgoing()), { timeout: 3000 }).toBe(59).catch(() => {})
+    await page.waitForTimeout(1000)
+    const later = await outgoing()
+    if (first !== 59 || later !== 59) failed.push(`arrival ${i}: picture ${first}, 1 s later ${later}`)
+  }
+  console.log(`arrivals in the dissolve: ${failed.length} of ${tries(20)} wrong`)
+  expect(failed, 'arrivals without the last picture 59').toEqual([])
 })
 
 // Black stays black: nothing of the picture before may remain.
