@@ -7,6 +7,7 @@ import { layers, openProject, project, shot } from '../project'
 import { copyButton, expectVideos, makeCopy, playing, stored, until, watchVideos } from '../cache'
 import { root } from '../paths'
 import { electronPath, test, type DesktopStudio } from './app'
+import { clipboardFormats, onlyText } from './clipboard'
 
 for (const [name, journey] of Object.entries(journeys))
   test(`[journey] desktop: ${name}`, async ({ app, launch }) => {
@@ -54,8 +55,9 @@ const typed = async (s: Studio) => {
   await expect(field).toHaveValue('Your title plus')
   return field
 }
-// Uses the clipboard of the whole PC.
+// Uses the real clipboard of the whole PC: only while the owner is away, and only when what is in it can be put back.
 test('[DSK-04][DSK-05][DSK-06][DSK-07][DSK-08][DSK-09][DSK-10] the Edit menu works in a text field', { lock: '-exclusive-' }, async ({ app: s }) => {
+  test.skip(process.env.E2E_OWNER_AWAY !== '1', 'Uses the real clipboard: runs only on the real screen while the owner is away (E2E_OWNER_AWAY=1)')
   const field = await typed(s)
   await s.menu('Edit', 'Select All')
   await expect.poll(() => field.evaluate((t: HTMLTextAreaElement) => t.selectionEnd - t.selectionStart)).toBe(15)
@@ -64,7 +66,12 @@ test('[DSK-04][DSK-05][DSK-06][DSK-07][DSK-08][DSK-09][DSK-10] the Edit menu wor
   await s.page.keyboard.type('abc')
   await s.menu('Edit', 'Select All')
   // The system clipboard belongs to the user: keep its text and put it back.
-  const kept = await s.app.evaluate(({ clipboard }) => clipboard.readText())
+  const formats = clipboardFormats()
+  test.skip(!onlyText(formats), 'The clipboard holds more than text, which cannot be put back in full')
+  // The text stays in the main process, so that no trace holds it. Nothing means the clipboard was empty.
+  await s.app.evaluate(async ({ clipboard }, empty) => {
+    Object.assign(globalThis, { __kept: empty ? undefined : await clipboard.readText() })
+  }, !formats!.length)
   try {
     await s.menu('Edit', 'Copy')
     await expect.poll(() => s.app.evaluate(async ({ clipboard }) => (await clipboard.readText()) === 'abc')).toBe(true)
@@ -75,7 +82,12 @@ test('[DSK-04][DSK-05][DSK-06][DSK-07][DSK-08][DSK-09][DSK-10] the Edit menu wor
     await s.menu('Edit', 'Paste')
     await expect(field).toHaveValue('abcabc')
   } finally {
-    await s.app.evaluate(({ clipboard }, value) => clipboard.writeText(value), kept)
+    await s.app.evaluate(async ({ clipboard }) => {
+      const held = globalThis as { __kept?: string }
+      if (held.__kept === undefined) clipboard.clear()
+      else await clipboard.writeText(held.__kept)
+      delete held.__kept
+    })
   }
 })
 test('[DSK-04][DSK-05] Edit Undo and Redo change text that was typed', async ({ app: s }) => {
