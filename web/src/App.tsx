@@ -31,7 +31,7 @@ import {
 } from 'lucide-react'
 import { Placement } from './visual'
 import { CommandError, type Values } from './commands/command'
-import { append, isMusic, replacesSample } from './commands/media'
+import { append, isMusic, ownName, replacesSample } from './commands/media'
 import { nameLimit } from './commands/project'
 import { ExportPanel } from './ExportPanel'
 import { LinkedMedia } from './LinkedMedia'
@@ -519,12 +519,12 @@ export default function App() {
     const base = replacesSample(p)
       ? {
           ...p,
-          name: 'My edit',
+          name: ownName,
           clips: [],
           segments: [],
           duration: 0,
-          song: p.song?.file ? p.song : null,
-          beats: p.song?.file ? p.beats : [],
+          song: null,
+          beats: [],
         }
       : p
     const next = { ...base, clips: [...base.clips, ...items] }

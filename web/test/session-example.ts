@@ -1,6 +1,6 @@
 import type { AudioItem } from '../src/audio'
 import type { Segment, Track } from '../src/model'
-import { blank, type Media, type Project } from '../src/project'
+import { blank, recut, type Media, type Project } from '../src/project'
 import type { TextCue } from '../src/titles'
 
 export const frameTime = (frame: number) => frame / 30
@@ -24,4 +24,13 @@ export function example(magnet = true): Project {
     texts: [title('low', 0, 2, 't1'), title('high', 5, 8, 't2')],
     audio: [sound('s1', 1, 4, 'a1'), sound('s2', 4, 9, 'a2')],
   }
+}
+
+/** The sample project as MattCut makes it, with made-up beats in place of its music. */
+export function sample(): Project {
+  const beats = Array.from({ length: 32 }, (_, i) => ({ time: i / 2, strength: 1, manual: false }))
+  const song = { name: 'First Light.wav', buffer: { duration: 16 } as AudioBuffer, analysis: { beats, peaks: [], bpm: 120, accents: [], sections: [] } }
+  const clips = ['Alpenglow', 'Snake River', 'Moulton Barn', 'Oxbow Bend'].map((name, i) =>
+    clip(`sample-${i + 1}`, 'video', 8, { name: name + '.mp4', url: `/mattcut/demo/${i + 1}.mp4`, thumb: `/mattcut/demo/${i + 1}.jpg` }))
+  return recut({ ...blank(), name: 'Teton Sunrise', song, clips, beats })
 }

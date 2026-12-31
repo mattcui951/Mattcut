@@ -191,11 +191,36 @@ export async function loadSong(file?: File): Promise<Song> {
   const buffer = await decode(file)
   return { name: file?.name ?? 'First Light.wav', file, buffer, analysis: await analyzeInWorker(buffer) }
 }
+const sampleClips = ['Alpenglow', 'Snake River', 'Moulton Barn', 'Oxbow Bend'], sampleMedia = '/mattcut/demo/'
+/** The sample project with these sources and this music. */
+function sampleOf(clips: Media[], song: Song | null): Project {
+  const base = { ...blank(), name: 'Teton Sunrise', song, clips }
+  if (song) return recut({ ...base, beats: song.analysis.beats })
+  return {
+    ...base,
+    duration: 16,
+    segments: Array.from({ length: 8 }, (_, i) => ({
+      id: uid(),
+      clipId: clips[i % 4].id,
+      start: i * 2,
+      end: i * 2 + 2,
+      locked: false,
+      offset: 0,
+    })),
+  }
+}
+/** The same sample for a project that has its sources and music, or nothing for any other project. */
+export function sampleFor({ clips, song }: Project) {
+  const own = clips.length === sampleClips.length && clips.every(({ file, linked, name, url }, i) =>
+    !file && !linked && name.startsWith(sampleClips[i] + '.') && url.startsWith(`${sampleMedia}${i + 1}.`))
+  // Only a browser that cannot decode music makes the sample without it.
+  if (own && (song ? !song.file : typeof OfflineAudioContext === 'undefined')) return sampleOf(clips, song)
+}
 export async function demo() {
   const song = typeof OfflineAudioContext === 'undefined' ? null : await loadSong()
   const clips: Media[] = await Promise.all(
-    ['Alpenglow', 'Snake River', 'Moulton Barn', 'Oxbow Bend'].map(async (name, i) => {
-      const base = '/mattcut/demo/' + (i + 1),
+    sampleClips.map(async (name, i) => {
+      const base = sampleMedia + (i + 1),
         video = document.createElement('video')
       const wait = ready(video, 'loadedmetadata')
       video.preload = 'metadata'
@@ -228,21 +253,7 @@ export async function demo() {
       }
     }),
   )
-  const base = { ...blank(), name: 'Teton Sunrise', song, clips }
-  if (!song)
-    return {
-      ...base,
-      duration: 16,
-      segments: Array.from({ length: 8 }, (_, i) => ({
-        id: uid(),
-        clipId: clips[i % 4].id,
-        start: i * 2,
-        end: i * 2 + 2,
-        locked: false,
-        offset: 0,
-      })),
-    }
-  return recut({ ...base, beats: song.analysis.beats })
+  return sampleOf(clips, song)
 }
 
 type SavedSong = Omit<Song, 'buffer'>

@@ -7,7 +7,7 @@ import { stateOf } from '../src/commands/state'
 import { blank, type Project } from '../src/project'
 import { allItems, updateItems } from '../src/selection'
 import { Session, type Cursor, type Origin } from '../src/session'
-import { clip, example, shot, title, track } from './session-example'
+import { clip, example, sample, shot, sound, title, track } from './session-example'
 
 function opened(p = example()) {
   const saved: { project: Project; revision: number }[] = [], at: Cursor = { time: 0, ids: [] }
@@ -297,11 +297,80 @@ test('import with --media-only puts nothing on the timeline, and refuses music a
   assert.deepEqual([p.segments.length, p.clips.length, result.ids], [3, 3, ['new']])
 })
 
-test('own footage takes the place of the untouched sample', async (t) => {
+const ownFile = { files: [new File(['x'], 'new.mp4')] }
+/** Imports a video and says whether it took the place of the sample. If not, nothing may be gone and the name has to stay. */
+async function replaced(session: Session) {
+  const { name, clips, segments, song } = session.project, { notes } = await session.run('import', ownFile), p = session.project
+  if (notes.some((note) => note.includes('Sample footage replaced'))) {
+    assert.deepEqual([p.clips.map(({ id }) => id), p.segments.length, p.name, p.song], [['new'], 1, 'My edit', null])
+    return true
+  }
+  assert.deepEqual([p.name, p.clips.slice(0, -1), p.segments.slice(0, segments.length), p.song], [name, clips, segments, song])
+  assert.deepEqual([p.clips.at(-1)!.id, p.segments.at(-1)!.clipId, p.segments.length], ['new', 'new', segments.length + 1])
+  return false
+}
+const edit = (change: (p: Project) => Partial<Project>) => (session: Session) => void session.edit(session.project, { ...session.project, ...change(session.project) })
+
+test('own footage takes the place of the untouched sample, also after playing and selecting, and after it was stored', async (t) => {
   slowImport(t)()
-  const { p, result } = await after('import', { files: [new File(['x'], 'new.mp4')] }, { ...blank(), name: 'Sample', clips: [clip('video', 'video', 4)], segments: [shot('m1', 0, 4)], duration: 4 })
-  assert.deepEqual([p.clips.map(({ id }) => id), p.segments.length, p.name], [['new'], 1, 'My edit'])
-  assert.match(result.notes.join(' '), /Sample footage replaced/)
+  const { session, at } = opened(sample())
+  Object.assign(at, { time: 5, ids: [session.project.segments[1].id] })
+  assert.equal(await replaced(session), true)
+  const { song, ...stored } = sample(), again = { ...structuredClone(stored), song: { ...structuredClone(song!) } }
+  assert.equal(await replaced(opened({ ...again, activeSequence: { id: 'main', name: 'Timeline 1', playhead: 3, index: 0 } }).session), true)
+})
+
+const changes: [string, (session: Session) => unknown][] = [
+  ['a new name', (session) => session.run('project rename', { name: 'My trip' })],
+  ['a split', (session) => session.run('split', { all: true, at: 1 })],
+  ['a trim', (session) => session.run('trim', { item: session.project.segments[0].id, end: 1 })],
+  ['another order', (session) => session.run('move', { item: session.project.segments[0].id, swap: 'next' })],
+  ['a shot less', (session) => session.run('delete', { item: session.project.segments[0].id })],
+  ['a source less', (session) => session.run('media remove', { media: session.project.clips[0].id })],
+  ['a locked track', edit(({ tracks }) => ({ tracks: tracks.map((one) => ({ ...one, muted: true })) }))],
+  ['a title', edit(({ texts }) => ({ texts: [...(texts ?? []), title('t', 0, 1, '')] }))],
+  ['a sound', edit(() => ({ audio: [sound('s', 0, 1, '')] }))],
+  ['quieter music', edit(() => ({ musicMix: { volume: 0.5, fadeIn: 0, fadeOut: 0 } as Project['musicMix'] }))],
+  ['no music', edit(({ segments }) => ({ song: null, beats: [], duration: segments.at(-1)!.end }))],
+  ['own music', edit(({ song }) => ({ song: { ...song!, file: new File(['x'], 'own.wav') } }))],
+  ['a marker', edit(() => ({ markers: [2] }))],
+  ['another beat', edit(({ beats }) => ({ beats: beats.slice(1) }))],
+  ['a guide', edit(() => ({ guides: [{ id: 'g', axis: 'x', at: 0.5 }] }))],
+  ['another shape', (session) => session.run('project set', { ratio: '9:16' })],
+  ['another frame rate', (session) => session.run('project set', { fps: 60 })],
+  ['another timeline name', edit(() => ({ activeSequence: { id: 'main', name: 'Mine', playhead: 0, index: 0 } }))],
+]
+for (const [what, change] of changes)
+  test(`own footage is added to a sample with ${what}, also after it was opened again`, async (t) => {
+    slowImport(t)()
+    const { session } = opened(sample())
+    await change(session)
+    const changed = session.project
+    assert.equal(await replaced(session), false)
+    assert.equal(await replaced(opened(changed).session), false)
+  })
+
+test('a sample is untouched again once everything is taken back', async (t) => {
+  slowImport(t)()
+  const { session } = opened(sample())
+  await session.run('project rename', { name: 'My trip' })
+  await session.run('split', { all: true, at: 1 })
+  const { segments } = session.project
+  assert.equal(await replaced(session), false)
+  await session.run('undo')
+  assert.deepEqual([session.project.name, session.project.segments, session.project.clips.length], ['My trip', segments, 4])
+  await session.run('undo')
+  // Undo does not take a name back.
+  assert.equal(await replaced(session), false)
+  await session.run('undo')
+  await session.run('project rename', { name: 'Teton Sunrise' })
+  await session.run('project set', { fps: 60 })
+  await session.run('project set', { fps: 30 })
+  assert.equal(await replaced(session), true)
+  await session.run('undo')
+  // The import gave the name that undo leaves, and nobody changed anything.
+  assert.deepEqual([session.project.name, session.project.clips.length], ['My edit', 4])
+  assert.equal(await replaced(session), true)
 })
 
 test('a click from an old render does not take back what a command did', async () => {

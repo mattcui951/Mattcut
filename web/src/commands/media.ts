@@ -4,12 +4,12 @@ import { arrange, assertEditable, shortestShot } from '../editing'
 import { importMedia, whyNot } from '../import-problems'
 import { nearestCut } from '../items'
 import { pipDefaults, type Segment } from '../model'
-import { loadSong, uid, type Media, type Project, type Song } from '../project'
+import { defaultsOf } from '../new-project'
+import { loadSong, sampleFor, uid, type Media, type Project, type Song } from '../project'
 import { removeItems } from '../selection'
-import { usesClipInOtherSequence } from '../sequences'
+import { currentSequence, usesClipInOtherSequence } from '../sequences'
 import { keyOf } from '../shortcuts'
-import { templateSlots } from '../templates'
-import { mainLocked } from '../tracks'
+import { mainLocked, same } from '../tracks'
 import { CommandError, rounded, type Command } from './command'
 
 const lengthOf = (p: Project, { kind, duration }: Media) => (kind === 'image' ? (p.stillSeconds ?? duration) : duration)
@@ -23,10 +23,18 @@ export function append(p: Project, clips: Media[]): Project {
   })
   return { ...p, segments: [...p.segments, ...added], duration: t }
 }
-/** Own footage takes the place of the sample as long as nobody has worked on it. */
-export const replacesSample = (p: Project) =>
-  p.clips.length > 0 && p.clips.every((clip) => !clip.file && !clip.linked) && !mainLocked(p) && !p.overlays?.length && !p.otherSequences?.length &&
-  !templateSlots(p).length && !p.segments.some((shot) => shot.locked || shot.visual || shot.speed || shot.visualKeyframes?.length)
+export const ownName = 'My edit'
+/** What a person can change in a project apart from its name, to compare. What is off, empty or a default counts as not there, and ids do not count. */
+const content = (p: Project) => {
+  const { name: _name, song: _song, upgradedFrom: _from, activeSequence, ...rest } = p, all = { ...rest, ...defaultsOf(p), timeline: currentSequence({ activeSequence }).name }
+  return JSON.parse(JSON.stringify(all, (key, value) => (key === 'id' || value === false || (Array.isArray(value) && !value.length) ? undefined : value)))
+}
+/** Own footage takes the place of the sample as long as it is as MattCut made it. */
+export function replacesSample(p: Project) {
+  const sample = sampleFor(p)
+  // Undo of the import brings the sample back with the name that the import gave it.
+  return !!sample && [sample.name, ownName].includes(p.name) && same(content(sample), content(p), 0)
+}
 
 type Named = Pick<File, 'name' | 'type'>
 export type Imported = { media: Media[]; song?: Song; cues: TextCue[]; problems: string[]; songs: number }
@@ -104,12 +112,12 @@ const importFiles: Command = {
       return { project: p }
     }
     if (mediaOnly) return { project: { ...p, clips: [...p.clips, ...media] }, ids: media.map(({ id }) => id), problems }
-    const sample = media.length > 0 && replacesSample(p), locked = mainLocked(p), kept = p.song?.file ? p.song : null
-    const song = loaded ?? (sample ? kept : p.song)
+    const sample = media.length > 0 && replacesSample(p), locked = mainLocked(p)
+    const song = loaded ?? (sample ? null : p.song)
     let project: Project = {
       ...p, song, clips: sample ? media : [...p.clips, ...media], texts: [...(p.texts ?? []), ...cues],
       beats: song ? (loaded ? loaded.analysis.beats : p.beats) : [],
-      ...(loaded && { musicMix: undefined, emphasis: 'all' }), ...(sample && { name: 'My edit', segments: [], overlays: [], duration: 0 }),
+      ...(loaded && { musicMix: undefined, emphasis: 'all' }), ...(sample && { name: ownName, segments: [], duration: 0 }),
     }
     const before = project.segments.length
     if (!locked) project = append(project, media)
