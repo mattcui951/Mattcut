@@ -134,6 +134,28 @@ test(`after ${PAUSES} pauses the preview is never black and keeps the picture sh
   expect.soft(wrong, 'pauses that end on another picture').toEqual([])
 })
 
+// A paused video can report the time of the playhead and still show the picture before it, and keep it.
+// Play is pressed at once after the seek, which is when that happens. One video shows it most often.
+test('after 40 pauses on a plain video the picture of the playhead comes and there is no black frame', async ({ studio: s }, info) => {
+  test.setTimeout(60_000 + 40 * 5000)
+  await open(s, info, project({ segments: [shot('a', 'clip', 0, 8)] }, 'numbers long.mp4'))
+  const black: string[] = [], wrong: string[] = []
+  for (let i = 0; i < 40; i++) {
+    const place = 12 + ((i * 83) % 215)
+    await s.seek((place - 9) / 30)
+    const { seen } = await playAndPause(s, place)
+    const at = await frame(s)
+    const right = async () => near(await samples(s), picture(at))
+    // 3 s from the pause in all, without any input.
+    const later = await during(s, () => expect.poll(right, { timeout: 2500, intervals: [20] }).toBe(true).catch(() => {}))
+    if ([...seen.map((one) => one.picture), ...later].some((one) => one.every((value) => value < 30))) black.push(`pause ${i} at frame ${at}`)
+    if (!(await right())) wrong.push(`pause ${i} at frame ${at}: ${await look(s)}`)
+  }
+  console.log(`pauses on a plain video 40, with black frames ${black.length}, with a wrong picture after 3 s ${wrong.length}`)
+  expect.soft(black, 'pauses with black frames').toEqual([])
+  expect.soft(wrong, 'pauses that stay on another picture').toEqual([])
+})
+
 /** Reads the preview at every animation frame while something happens. */
 async function during(s: Studio, act: () => Promise<unknown>) {
   await s.canvas.evaluate((canvas: HTMLCanvasElement) => {
