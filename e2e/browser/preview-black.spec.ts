@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process'
 import { copyFileSync } from 'node:fs'
 import type { TestInfo } from '@playwright/test'
 import { openProject, project, shot, cue } from '../project'
@@ -352,4 +353,100 @@ test('a gap, the middle of a fade through black and black footage are black afte
     await s.seek(at)
     await black('a click into ' + what)
   }
+})
+
+// The repairs of the sample project, the held picture and the export, one after the other in one edit.
+test('own footage over the sample, with a dissolve from a video whose pictures end before its sound: play, step, export and undo', async ({ studio: s, page }, info) => {
+  test.setTimeout(300_000)
+  await s.open()
+  const sample = await s.shots.count()
+  const own = () => s.import('short half25.mp4', 'short next25.mp4')
+  await own()
+  await expect(s.shots).toHaveCount(2)
+  await expect(page.locator('.projectname')).toHaveText('My edit')
+  await s.shots.nth(1).click()
+  await page.getByLabel('Transition in').selectOption('dissolve')
+  const duration = page.locator('.right').getByLabel('Duration (s)')
+  await duration.fill('1')
+  await duration.press('Enter')
+  await s.expectDraft((d) => [d.segments[1].transition, d.segments[1].transitionDuration], ['dissolve', 1])
+  const draft = await s.draft(), [first] = draft.segments, cut: number = first.end
+  expect([first.offset, first.start, first.end], 'the first video is used to its very end').toEqual([0, 0, draft.clips.find(({ id }: { id: string }) => id === first.clipId).duration])
+  expect(cut, 'the sound is longer than the 50 pictures').toBeGreaterThan(2)
+
+  /** The picture of the timeline at a frame: the first video, its picture 49 held under the dissolve, then the second one. */
+  const wanted = (at: number) => {
+    const into = at / 30 - cut
+    if (into < 0) return picture(Math.min(49, Math.floor((at / 30 + 0.0005) * 25)))
+    const to = picture(Math.floor((into + 0.0005) * 25), true), progress = Math.min(1, into), mix = progress * progress * (3 - 2 * progress)
+    return picture(49).map((value, i) => value * (1 - mix) + to[i] * mix)
+  }
+  /** As near as the colours of the small files come. */
+  const right = (seen: number[], want: number[]) => seen.every((value, i) => Math.abs(value - want[i]) <= 30)
+  const dark = (all: number[][]) => all.filter((one) => one.every((value) => value < 30)).length
+  const failed: string[] = []
+  const check = async (what: string, at: number) => {
+    await expect.poll(async () => right(await samples(s), wanted(at)), { timeout: 3000 }).toBe(true).catch(() => {})
+    // Until the picture stays.
+    await s.picture()
+    const seen = await samples(s)
+    if (!right(seen, wanted(at))) failed.push(`${what}, frame ${at}: ${seen.map(Math.round)} instead of ${wanted(at).map(Math.round)}`)
+  }
+  const go = async (to: number) => {
+    await s.seek(to / 30)
+    for (let at = await frame(s); at !== to; at = await frame(s)) {
+      await page.keyboard.press(at < to ? 'ArrowRight' : 'ArrowLeft')
+      await expect.poll(() => frame(s)).not.toBe(at)
+    }
+  }
+
+  for (const place of [63, 66, 69, 72, 74, 77, 80, 82, 85, 87]) {
+    await go(50)
+    const seen = await during(s, () => playAndPause(s, place))
+    if (dark(seen)) failed.push(`pause at ${place}: ${dark(seen)} black frames`)
+    const at = await frame(s)
+    expect(at / 30 - cut, `paused in the dissolve, at frame ${at}`).toBeGreaterThan(0)
+    expect(at / 30 - cut, `paused in the dissolve, at frame ${at}`).toBeLessThan(1)
+    await check(`pause ${place}`, at)
+  }
+
+  for (let i = 0; i < 10; i++) {
+    const from = 61 + i
+    await go(from)
+    const seen = await during(s, async () => {
+      for (let at = from - 1; at >= 59; at--) {
+        await page.keyboard.press('ArrowLeft')
+        await expect.poll(() => frame(s)).toBe(at)
+        await check(`step back from ${from}`, at)
+      }
+    })
+    if (dark(seen)) failed.push(`steps back from ${from}: ${dark(seen)} black frames`)
+  }
+
+  const places = Array.from({ length: 41 }, (_, i) => 55 + i), shown: number[][] = []
+  await go(places[0])
+  for (const at of places) {
+    if (at > places[0]) await page.keyboard.press('ArrowRight')
+    await expect.poll(() => frame(s)).toBe(at)
+    await check('preview for the export', at)
+    shown.push(await samples(s))
+  }
+  const { path } = await s.exportVideo()
+  const raw = execFileSync('ffmpeg', ['-v', 'error', '-i', path, '-vf', 'scale=16:9:flags=neighbor', '-pix_fmt', 'rgb24', '-f', 'rawvideo', '-'], { maxBuffer: 1e9 })
+  const size = 16 * 9 * 3
+  places.forEach((at, i) => {
+    const out = [1, 6].flatMap((y) => Array.from({ length: 8 }, (_, x) => raw[at * size + (y * 16 + x * 2) * 3 + 1]))
+    if (!right(out, wanted(at)) || !right(out, shown[i])) failed.push(`export, frame ${at}: ${out}, preview ${shown[i]}, wanted ${wanted(at).map(Math.round)}`)
+  })
+  expect(failed).toEqual([])
+  await page.keyboard.press('Escape')
+
+  for (let i = 0; i < 6 && (await s.shots.count()) !== sample; i++) {
+    await page.getByTitle('Undo (Ctrl+Z)').click()
+    await s.saved()
+  }
+  await expect(s.shots).toHaveCount(sample)
+  await own()
+  await expect(s.shots).toHaveCount(2)
+  await expect(page.locator('.projectname')).toHaveText('My edit')
 })
