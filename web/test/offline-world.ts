@@ -70,6 +70,8 @@ export class World {
   /** Answers with this status instead, by path. */
   answers: Record<string, number> = {}
   dates = true
+  /** The browser holds only a part of these files, and answers with it until it is told to load anew. */
+  partly = new Set<string>()
   requests: string[] = []
   /** Turns whose label this returns true for have to wait. */
   hold: (label: string) => boolean = () => false
@@ -239,7 +241,11 @@ export class World {
       }
       const ask = () => {
         if (places) { has = true; places.free-- }
-        void turn('ask ' + path, () => world.serve(path, cookie)).then(
+        void turn('ask ' + path, () => {
+          const reply = world.serve(path, cookie)
+          if (init.cache === 'reload') world.partly.delete(path)
+          return world.partly.has(path) ? new Reply('a part', { status: 206 }) : reply
+        }).then(
           (reply) => turn('answer ' + path, () => {
             reply.letGo = letGo
             if (path === '' && reply.status === 401) {

@@ -503,6 +503,32 @@ for (const [path, status] of [['', 403], ['', 500], ['', 0], ['mark.svg', 401], 
     assert.equal(await world.offline(), 'editor')
   })
 
+for (const privateSite of [true, false])
+  test(`a file of which the browser holds a part is loaded whole for a new release, ${privateSite ? 'with' : 'without'} a password`, async () => {
+    const world = await installed(privateSite)
+    world.partly.add('demo/a.mp4')
+    world.release = 2
+    world.requests = []
+    const result = world.update()
+    await world.rest()
+    assert.equal(await ended(result), 'active')
+    assert.equal(world.caches.get(cacheOf(2))!.get(root + 'demo/a.mp4')!.content, 'demo/a.mp4 of 2')
+    assert.equal(world.requests.filter((path) => path === 'demo/a.mp4').length, 2)
+    assert.equal(world.requests.filter((path) => path === 'mark.svg').length, 1)
+  })
+
+test('a file that stays a part is asked for twice, and the installation fails', async () => {
+  const world = await installed()
+  world.answers['demo/a.mp4'] = 206
+  world.release = 2
+  world.requests = []
+  const result = world.update()
+  await world.rest()
+  assert.equal(await ended(result), 'failed')
+  assert.equal(world.requests.filter((path) => path === 'demo/a.mp4').length, 2)
+  assert.equal(world.caches.has(cacheOf(2)), false)
+})
+
 const orders = Number(process.env.OFFLINE_ORDERS ?? 2000)
 const firstSeed = Number(process.env.OFFLINE_SEED ?? 20261225)
 for (const privateSite of [true, false])

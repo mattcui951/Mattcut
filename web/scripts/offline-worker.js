@@ -17,9 +17,9 @@ const files = new Set(manifest.files)
 // headers when installing these entry points, while reusing cached model data.
 const workerScripts = new Set(['speech/recognize.js', 'speakers/identify.js', 'translation/translate.js'])
 const pathOf = (path) => new URL(path, root).href
-const ask = (path, signal) =>
+const ask = (path, signal, cache = workerScripts.has(path) ? 'reload' : 'no-cache') =>
   fetch(pathOf(path), {
-    cache: workerScripts.has(path) ? 'reload' : 'no-cache',
+    cache,
     credentials: 'same-origin',
     referrerPolicy: 'no-referrer',
     signal,
@@ -28,7 +28,12 @@ const ask = (path, signal) =>
 // nobody reads keeps its place among them, and the next ones never begin.
 const letGo = (res) => void res.body?.cancel().catch(() => {})
 const requestAsset = async (path) => {
-  const res = await ask(path)
+  let res = await ask(path)
+  // The browser can answer with the part of a file that it kept from a range request.
+  if (res.status === 206) {
+    letGo(res)
+    res = await ask(path, undefined, 'reload')
+  }
   if (res.status !== 200) {
     letGo(res)
     throw Error('Static asset unavailable: ' + path)
