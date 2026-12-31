@@ -78,7 +78,8 @@ for (const shell of shells) {
   })
 }
 
-test('[CLI-04] a hidden start shows no window, asks for no update and leaves the focus alone', async ({ terminal: t }) => {
+// Compares the front window of the whole PC, so no other test may open one meanwhile.
+test('[CLI-04] a hidden start shows no window, asks for no update and leaves the focus alone', { lock: '-exclusive-' }, async ({ terminal: t }) => {
   test.skip(process.platform !== 'win32', 'Asks Windows for the focused window')
   const before = foreground()
   expect((await t.run(['help'])).code).toBe(0)
