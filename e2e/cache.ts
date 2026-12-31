@@ -3,6 +3,63 @@ import { execFileSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { expect, fixture, type RGB, type Studio } from './studio'
 
+/**
+ * A browser that loads the first picture of a video late or never. Call it before the page opens. It acts while
+ * sessionStorage has 'gate': 'seek' gives the picture only after currentTime was set or play was called, as an iPhone may,
+ * a number gives it that many ms after the metadata, and 'never' does not. Until then readyState stays at
+ * HAVE_METADATA, and loadeddata and canplay are held back.
+ */
+export const gateVideos = (page: Page) =>
+  page.addInitScript(() => {
+    const ready = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'readyState')!.get!
+    const time = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'currentTime')!
+    const given = new WeakSet<HTMLMediaElement>()
+    const held = (video: HTMLMediaElement) => !!sessionStorage.getItem('gate') && video instanceof HTMLVideoElement && !given.has(video)
+    const give = (video: HTMLMediaElement) => {
+      if (given.has(video)) return
+      given.add(video)
+      // What was held back.
+      window.setTimeout(() => ['loadeddata', 'canplay'].forEach((type) => video.dispatchEvent(new Event(type))), 50)
+    }
+    const asked = (video: HTMLMediaElement) => {
+      if (sessionStorage.getItem('gate') === 'seek') give(video)
+    }
+    Object.defineProperty(HTMLMediaElement.prototype, 'readyState', {
+      configurable: true,
+      get(this: HTMLMediaElement) {
+        const state = ready.call(this) as number
+        return held(this) ? Math.min(state, 1) : state
+      },
+    })
+    Object.defineProperty(HTMLMediaElement.prototype, 'currentTime', {
+      configurable: true,
+      get: time.get,
+      set(this: HTMLMediaElement, value: number) {
+        asked(this)
+        time.set!.call(this, value)
+      },
+    })
+    const play = HTMLMediaElement.prototype.play
+    HTMLMediaElement.prototype.play = function () {
+      asked(this)
+      return play.call(this)
+    }
+    const make = document.createElement.bind(document)
+    document.createElement = ((name: string, options?: ElementCreationOptions) => {
+      const element = make(name, options)
+      if (element instanceof HTMLVideoElement) {
+        // The first listener at the element, so that it can stop the others.
+        for (const type of ['loadeddata', 'canplay'])
+          element.addEventListener(type, (event) => held(element) && event.stopImmediatePropagation(), true)
+        element.addEventListener('loadedmetadata', () => {
+          const after = Number(sessionStorage.getItem('gate'))
+          if (after) window.setTimeout(() => give(element), after)
+        })
+      }
+      return element
+    }) as typeof document.createElement
+  })
+
 /** Keeps every video element that the page makes, to see which files the preview reads. Call it before the page opens. */
 export const watchVideos = (page: Page) =>
   page.addInitScript(() => {

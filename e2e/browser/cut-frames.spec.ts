@@ -3,7 +3,7 @@ import { join } from 'node:path'
 import type { Route, TestInfo } from '@playwright/test'
 import { test, expect, type RGB, type Studio } from '../studio'
 import { openProject, project, shot } from '../project'
-import { renderAll, renderedLines, stored } from '../cache'
+import { renderAll, renderedLines, stored, watchVideos } from '../cache'
 import { versionOneApp } from '../paths'
 
 const red: RGB = [255, 0, 0], blue: RGB = [0, 0, 255], yellow: RGB = [255, 255, 0], green: RGB = [0, 128, 0]
@@ -120,4 +120,55 @@ test('a part rendered before, with version 1, is not used again and is rendered 
   await expect(renderedLines(s)).toHaveCount(0)
   await renderAll(s, 1)
   expect(Object.keys((await stored(page)).files).filter((name) => !old.includes(name)), 'rendered anew').toHaveLength(1)
+})
+
+test('a video whose footage ends in a transition stands on its last picture, in the export, by stepping and while it plays', async ({ studio: s, page }, info) => {
+  // Red for one second, then blue to the end of the file. Beginning again would show red.
+  await watchVideos(page)
+  const segments = [shot('old', 'clip', 0, 4), shot('new', 'other', 4, 8, { transition: 'wipe-left', transitionDuration: 3 })]
+  await open(s, info, project({ segments }, 'turns at 1s.mp4', 'begins silent.mp4'))
+  // The wipe comes from the right, so the left of the picture still shows the first video.
+  const { path } = await s.exportVideo()
+  const frames = pixels(path)
+  for (let frame = 118; frame <= 128; frame++) expect(near(frames[frame], blue), `frame ${frame} is ${frames[frame]}`).toBe(true)
+  await page.keyboard.press('Escape')
+
+  await page.keyboard.press('Shift+ArrowRight')
+  for (let frame = 120; frame <= 128; frame++) {
+    await s.expectTime(frame / 30, 0.001)
+    await shows(s, blue)
+    await page.keyboard.press('ArrowRight')
+  }
+
+  await page.keyboard.press('Home')
+  await page.keyboard.press('Shift+ArrowRight')
+  await page.keyboard.press('Alt+ArrowLeft')
+  await page.keyboard.press('Alt+ArrowLeft')
+  await s.expectTime(110 / 30, 0.001)
+  await shows(s, blue)
+  await page.evaluate(() => {
+    const all = window as unknown as { __videos: HTMLVideoElement[]; __seeks: number }
+    all.__seeks = 0
+    for (const video of all.__videos) video.addEventListener('seeking', () => all.__seeks++)
+  })
+  const seen = page.evaluate(() => new Promise<number[][]>((done) => {
+    const canvas = document.querySelector<HTMLCanvasElement>('.preview canvas')!, out: number[][] = []
+    const copy = new OffscreenCanvas(1, 1).getContext('2d', { willReadFrequently: true })!
+    const began = performance.now()
+    const step = () => {
+      const [, seconds, pictures] = document.querySelector<HTMLElement>('.times')!.innerText.split('/')[0].split(':').map(Number)
+      copy.drawImage(canvas, -Math.round(canvas.width * 0.05), -Math.round(canvas.height * 0.25))
+      out.push([seconds * 30 + pictures, ...copy.getImageData(0, 0, 1, 1).data.slice(0, 3)])
+      if (seconds * 30 + pictures >= 190 || performance.now() - began > 10_000) done(out)
+      else requestAnimationFrame(step)
+    }
+    step()
+  }))
+  await page.keyboard.press('Space')
+  const played = await seen
+  await page.keyboard.press('Space')
+  expect(played.at(-1)![0]).toBeGreaterThanOrEqual(190)
+  expect(played.filter(([, ...color]) => !near(color, blue)), 'pictures that are not the blue end of the first video').toEqual([])
+  // A video that stands is paused. Left running, it would be sent back with nearly every picture.
+  expect(await page.evaluate(() => (window as unknown as { __seeks: number }).__seeks), 'jumps of the videos').toBeLessThan(20)
 })

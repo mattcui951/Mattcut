@@ -2,7 +2,7 @@ import { Compositor } from './compositor'
 import { exportInWorker, exportScene } from './export-client'
 import { holdExport, openExportFile } from './export-file'
 import { partLength } from './signatures'
-import { exportDimensions, type Clip, type EncoderChoice, type Resolution, type Scene, type Segment } from './model'
+import { exportDimensions, type Clip, type EncoderChoice, type Resolution, type Scene, type Segment, hair } from './model'
 import {
   BACKGROUND,
   Composition,
@@ -102,8 +102,6 @@ export type Sources = {
   unreadable?: () => void
 }
 
-/** Times that were added up from frames, and the stamps of pictures, are rounded by less than this. */
-const hair = 0.0005
 /** Whether a picture with this stamp and length belongs to what may be seen of its source. */
 export const belongs = (stamp: number, length: number, { from, until }: Range) =>
   stamp + length > from + hair && stamp < Math.max(until - hair, from + 2 * hair)
@@ -124,6 +122,10 @@ class PreviewAsset {
   /** What the pictures of the running playback are checked against. */
   private asked: (Range & { time: number; speed: number }) | undefined
   private seen = false
+  private patience: number | undefined
+  private impatient = false
+  /** Whether it ran and was not sought at rest since: a paused video can show the picture before its time. */
+  private ran = false
   /** Since when no picture belonged to the shot, and how often one was looked at after the jump that this led to. */
   private wrongSince: number | undefined
   private looks: number | undefined
@@ -150,6 +152,10 @@ class PreviewAsset {
         video.addEventListener(event, onChange)
       }
       video.addEventListener('error', this.onError)
+      // A browser may load the first picture only after a seek or play, so the wait for it ends.
+      video.addEventListener('loadedmetadata', () => (this.patience = window.setTimeout(() => ((this.impatient = true), onChange()), 1000)), {
+        once: true,
+      })
       this.media = video
     } else {
       const image = new Image()
@@ -239,6 +245,8 @@ class PreviewAsset {
   /** While it plays, only pictures in `range` are given. */
   getPicture(time: number, playing: boolean, speed: number, range: Range = outside): Picture | undefined {
     const media = this.media, { asked } = this
+    // The last picture of a pass stands for a transition. Running on, the video would begin again.
+    const still = playing && range.held
     this.waits = false
     if (!playing) this.forget()
     else {
@@ -248,6 +256,7 @@ class PreviewAsset {
       this.asked = { from: range.from, until: range.until, time, speed }
     }
     const running = playing
+    if (playing && !still) this.ran = true
     if (!(media instanceof HTMLVideoElement)) return media.naturalWidth ? media : this.fallback()
     if (media.error) return this.fallback()
     if (playing && media.playbackRate !== speed) {
@@ -257,22 +266,25 @@ class PreviewAsset {
         playing = false
       }
     }
-    if (!playing) {
+    if (!playing || still) {
       media.pause()
       this.playBlocked = false
     }
     if (media.readyState < HTMLMediaElement.HAVE_METADATA) return undefined
     this.seen ||= media.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA
+    // A seek before the first picture is there can leave the element without one for good.
+    if (!this.seen && !this.impatient) return undefined
     // A hair later, because a time that was added up from frames can lie just before the frame that it means.
     const target = Math.min(loopTime(time, this.file ? this.clip.duration : media.duration) + hair, media.duration)
     const drawable = () => (running ? this.checked(media, time, target, range) : media.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA ? media : undefined)
     if (media.seeking) return drawable()
-    const tolerance = playing ? (media.paused ? 0.05 : 0.11) : 0.004
-    if (Math.abs(media.currentTime - target) > tolerance) {
+    const tolerance = playing && !still ? (media.paused ? 0.05 : 0.11) : 0.004
+    if (Math.abs(media.currentTime - target) > tolerance || (!running && this.ran)) {
+      if (!running) this.ran = false
       media.currentTime = target
       return drawable()
     }
-    if (playing && media.paused && !(this.file && media.duration - target < 0.02) && !this.playBlocked && !this.playPending) {
+    if (playing && !still && media.paused && !(this.file && media.duration - target < 0.02) && !this.playBlocked && !this.playPending) {
       this.playPending = true
       void media
         .play()
@@ -288,6 +300,7 @@ class PreviewAsset {
 
   dispose(): void {
     this.forget()
+    window.clearTimeout(this.patience)
     if (this.poster) {
       this.poster.onload = this.poster.onerror = null
       this.poster.removeAttribute('src')
@@ -529,6 +542,7 @@ export class Preview {
     const ready = ({ current, previous, overlays, texts }: Frame): boolean =>
       has(current) || has(previous) || !current || overlays.length > 0 || texts.length > 0
     const waits = (layer: Layer) => !!this.assets.get(assetKey(layer))?.asset.waits
+    const coming = (layer: Layer) => !pictureOf(layer) && !!this.assets.get(assetKey(layer))?.asset.busy
     for (const [key, slot] of this.assets) {
       if (!used.has(key)) {
         this.close(slot)
@@ -544,11 +558,11 @@ export class Preview {
       this.keep()
       return
     }
-    const held = mediaLayers(frame).some(waits)
+    const held = mediaLayers(frame).some((layer) => waits(layer) || (!this.playing && coming(layer)))
     this.leaving &&= held
 
     // The angles keep their last pictures too.
-    const wait = grid?.painted && angles && mediaLayers(angles).some((layer) => waits(layer) || (!pictureOf(layer) && this.assets.get(assetKey(layer))?.asset.busy))
+    const wait = grid?.painted && angles && mediaLayers(angles).some((layer) => waits(layer) || coming(layer))
     if (grid && angles && !wait) {
       try {
         grid.compositor.paint(angles, undefined, undefined, [], pictureOf)

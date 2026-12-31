@@ -60,6 +60,9 @@ export function exportDimensions(ratio: Scene['ratio'], height: number) {
 }
 
 const exportRates = [24, 25, 30, 60]
+/** Times that were added up from frames, and the stamps of pictures, are rounded by less than this. */
+export const hair = 0.0005
+
 /** The frame rate of an export. */
 export const frameRate = ({ fps }: Pick<Scene, 'fps'>) => (fps && exportRates.includes(fps) ? fps : 30)
 

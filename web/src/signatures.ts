@@ -16,7 +16,7 @@ export function partsOf(scene: Pick<Scene, 'duration' | 'fps'>): Part[] {
 }
 
 // Goes up when the same project is drawn differently, so that older parts no longer count.
-const version = 2
+const version = 3
 const hex = (bytes: ArrayBuffer) => Array.from(new Uint8Array(bytes), (byte) => byte.toString(16).padStart(2, '0')).join('')
 const digest = async (text: string) => hex(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text)))
 
