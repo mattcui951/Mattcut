@@ -239,6 +239,8 @@ class PreviewAsset {
   /** While it plays, only pictures in `range` are given. */
   getPicture(time: number, playing: boolean, speed: number, range: Range = outside): Picture | undefined {
     const media = this.media, { asked } = this
+    // The last picture of a pass stands for a transition. Running on, the video would begin again.
+    const still = playing && range.held
     this.waits = false
     if (!playing) this.forget()
     else {
@@ -257,7 +259,7 @@ class PreviewAsset {
         playing = false
       }
     }
-    if (!playing) {
+    if (!playing || still) {
       media.pause()
       this.playBlocked = false
     }
@@ -267,12 +269,12 @@ class PreviewAsset {
     const target = Math.min(loopTime(time, this.file ? this.clip.duration : media.duration) + hair, media.duration)
     const drawable = () => (running ? this.checked(media, time, target, range) : media.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA ? media : undefined)
     if (media.seeking) return drawable()
-    const tolerance = playing ? (media.paused ? 0.05 : 0.11) : 0.004
+    const tolerance = playing && !still ? (media.paused ? 0.05 : 0.11) : 0.004
     if (Math.abs(media.currentTime - target) > tolerance) {
       media.currentTime = target
       return drawable()
     }
-    if (playing && media.paused && !(this.file && media.duration - target < 0.02) && !this.playBlocked && !this.playPending) {
+    if (playing && !still && media.paused && !(this.file && media.duration - target < 0.02) && !this.playBlocked && !this.playPending) {
       this.playPending = true
       void media
         .play()

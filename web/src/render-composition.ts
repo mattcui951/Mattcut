@@ -155,8 +155,11 @@ function runOf(shots: Shot[], index: number, anyAngle = false): [first: number, 
   return [first, last]
 }
 
-/** The part of a timeline that may be seen of a shot. `runsOn` tells that the shot goes on past its end, for a transition. */
-export type Range = { from: number; until: number; runsOn?: boolean }
+/**
+ * The part of a timeline that may be seen of a shot. `runsOn` tells that the shot goes on past its end, for a transition.
+ * `cut` is where that transition begins. `held` tells that the last picture of the video stands.
+ */
+export type Range = { from: number; until: number; runsOn?: boolean; cut?: number; held?: boolean }
 /** A shot whose start or end is stored this little late still counts as on the frame, and the end of the timeline as this much earlier. */
 const hair = 1e-6
 
@@ -167,20 +170,35 @@ export const outside: Place = { path: '', speed: 1, outgoing: false, from: 0, un
 function layer(shot: Shot, time: number, { path, speed: around, outgoing, ...seen }: Place, range: Range): Layer {
   const { clip, segment } = shot
   const inSource = (time: number) => segment.offset + (time - segment.start) * speedOf(segment)
-  const from = Math.max(0, inSource(Math.max(range.from, seen.from))), until = inSource(Math.min(range.until, seen.until))
+  const from = Math.max(0, inSource(Math.max(range.from, seen.from)))
+  let until = inSource(Math.min(range.until, seen.until))
   // Never below 0: a shot found a hair before its stored start would ask for the picture before its first one.
   const localTime = Math.max(0, time - segment.start)
   const key = path + readerOf(segment), speed = around * speedOf(segment)
-  const sourceTime = Math.max(0, segment.offset + localTime * speedOf(segment))
+  let sourceTime = Math.max(0, segment.offset + localTime * speedOf(segment))
+  // Where in its source this shot, or a compound around it, goes out into a transition.
+  const cut = inSource(Math.min(range.cut ?? Infinity, seen.cut ?? Infinity))
+  let held = false
+  if (clip.kind === 'video' && cut < Infinity) {
+    // The end of the pass of the source that the cut is in. No new pass starts within a transition.
+    // A millisecond, because a stored time can lie just after the end that it means.
+    const end = Math.ceil((Math.max(cut, segment.offset + 0.002) - 0.001) / clip.duration) * clip.duration
+    until = Math.min(until, end)
+    if (sourceTime > end - 0.001) {
+      sourceTime = end - 0.001
+      held = true
+    }
+  }
   return {
     clip,
     segment,
     key,
     speed,
-    inner: shot.inside?.().inside(sourceTime, { path: key + '/', speed, outgoing, from, until, runsOn: range.runsOn }),
+    inner: shot.inside?.().inside(sourceTime, { path: key + '/', speed, outgoing, from, until, runsOn: range.runsOn, cut }),
     time: sourceTime,
     from,
     until,
+    ...(held && { held }),
     visual: resolveVisual(
       segment.visual,
       segment.visualKeyframes,
@@ -324,7 +342,7 @@ export class Composition {
     const { shots } = this, [first, last] = runOf(shots, index)
     const from = shots[first].segment.start, { end } = shots[last].segment, mix = this.mixInto(last + 1)
     if (last === shots.length - 1 && place.runsOn && Math.abs(end - this.scene.duration) < tolerance) return { from, until: place.until, runsOn: true }
-    return { from, until: end + mix, runsOn: mix > 0 }
+    return { from, until: end + mix, runsOn: mix > 0, ...(mix > 0 && { cut: end }) }
   }
 
   /** The nearest times around this one where a shot begins or ends, also inside compounds. */
