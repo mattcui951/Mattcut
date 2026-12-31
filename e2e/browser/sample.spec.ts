@@ -1,4 +1,4 @@
-import { test, expect, fixture } from '../studio'
+import { test, expect, fixture, type Draft, type Studio } from '../studio'
 
 test('[SAMPLE-01] own footage takes the place of the sample only while nobody changed it', async ({ studio: s, page }) => {
   test.slow()
@@ -48,3 +48,28 @@ test('[SAMPLE-01] own footage takes the place of the sample only while nobody ch
     await expect(name).toHaveText('My trip')
   })
 })
+
+for (const [what, add, item] of [
+  ['an own soundtrack', (s: Studio) => s.import('beats.wav'), (s: Studio) => s.expectDraft((d) => d.song?.name, 'beats.wav')],
+  ['own sound from the Audio panel', async (s: Studio) => {
+    await s.tool('Audio')
+    await s.page.getByLabel('Add audio tracks').setInputFiles(fixture('tone.wav'))
+  }, (s: Studio) => s.expectDraft((d) => d.audio?.map(({ name, start, end }: Draft) => [name, start, Math.round(end)]), [['tone.wav', 0, 2]])],
+] as const)
+  test(`[SAMPLE-02] own footage replaces the sample shots and keeps ${what}, and undo brings back only the shots`, async ({ studio: s, page }) => {
+    await s.open()
+    const shots = await s.shots.count()
+    await add(s)
+    await item(s)
+    await s.saved()
+    await page.reload()
+    await s.idle()
+    await expect(s.shots).toHaveCount(shots)
+    await s.import('quad.png')
+    await expect(s.shots).toHaveCount(1)
+    await expect(page.locator('.projectname')).toHaveText('My edit')
+    await item(s)
+    await page.getByTitle('Undo (Ctrl+Z)').click()
+    await expect(s.shots).toHaveCount(shots)
+    await item(s)
+  })

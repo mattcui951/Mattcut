@@ -31,7 +31,7 @@ import {
 } from 'lucide-react'
 import { Placement } from './visual'
 import { CommandError, type Values } from './commands/command'
-import { append, isMusic, ownName, replacesSample } from './commands/media'
+import { append, isMusic, replacesSample, withoutSample } from './commands/media'
 import { nameLimit } from './commands/project'
 import { ExportPanel } from './ExportPanel'
 import { LinkedMedia } from './LinkedMedia'
@@ -72,6 +72,7 @@ import {
   startVersions,
   removeForGood,
   restore,
+  sampleSong,
   saveProject,
   uid,
   type Project,
@@ -530,21 +531,13 @@ export default function App() {
   }, [])
   function addLinked(items: Media[]) {
     if (!items.length) return
-    const base = replacesSample(p)
-      ? {
-          ...p,
-          name: ownName,
-          clips: [],
-          segments: [],
-          duration: 0,
-          song: null,
-          beats: [],
-        }
-      : p
-    const next = { ...base, clips: [...base.clips, ...items] }
-    if (!edit(mainLocked(p) ? next : append(next, items))) return
-    setTool('Clip')
-    setIds([])
+    void run('Reading footage…', async () => {
+      const base = replacesSample(p, await sampleSong(p)) ? withoutSample(p) : p
+      const next = { ...base, clips: [...base.clips, ...items] }
+      if (!edit(mainLocked(p) ? next : append(next, items))) return
+      setTool('Clip')
+      setIds([])
+    })
   }
   async function add(files: File[]) {
     if (busy || modal || unread) return

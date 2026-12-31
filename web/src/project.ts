@@ -209,15 +209,26 @@ function sampleOf(clips: Media[], song: Song | null): Project {
     })),
   }
 }
-/** The same sample for a project that has its sources and music, or nothing for any other project. */
-export function sampleFor({ clips, song }: Project) {
-  const own = clips.length === sampleClips.length && clips.every(({ file, linked, name, url }, i) =>
-    !file && !linked && name.startsWith(sampleClips[i] + '.') && url.startsWith(`${sampleMedia}${i + 1}.`))
+const hasSampleClips = ({ clips }: Project) => clips.length === sampleClips.length && clips.every(({ file, linked, name, url }, i) =>
+  !file && !linked && name.startsWith(sampleClips[i] + '.') && url.startsWith(`${sampleMedia}${i + 1}.`))
+let bundled: Promise<Song> | undefined
+/** The music of the sample, which is read and analyzed once at most. */
+const bundledSong = () => (bundled ??= loadSong().catch((error) => {
+  bundled = undefined
+  throw error
+}))
+/** The music that the sample of this project was made with. Without an answer nobody can tell. */
+export async function sampleSong(p: Project): Promise<Song | null | undefined> {
+  if (hasSampleClips(p)) return p.song?.file ? bundledSong().catch(() => undefined) : p.song
+}
+/** The same sample for a project that has its sources, or nothing for any other project. `music` is what `sampleSong` gave, for a project with an own soundtrack. */
+export function sampleFor(p: Project, music?: Song | null) {
+  const song = p.song?.file ? music : p.song
   // Only a browser that cannot decode music makes the sample without it.
-  if (own && (song ? !song.file : typeof OfflineAudioContext === 'undefined')) return sampleOf(clips, song)
+  if (hasSampleClips(p) && (song || (song === null && typeof OfflineAudioContext === 'undefined'))) return sampleOf(p.clips, song)
 }
 export async function demo() {
-  const song = typeof OfflineAudioContext === 'undefined' ? null : await loadSong()
+  const song = typeof OfflineAudioContext === 'undefined' ? null : await bundledSong()
   const clips: Media[] = await Promise.all(
     sampleClips.map(async (name, i) => {
       const base = sampleMedia + (i + 1),

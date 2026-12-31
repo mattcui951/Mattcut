@@ -362,7 +362,7 @@ export class Session {
    * `read` gets files by their paths, and `signal` stops the command as long as nothing is changed.
    */
   async run(name: string, values: Values = {}, origin: Origin = 'person', done?: (result: Result) => void, { rest, expected, ...reading }: { rest?: () => Promise<void>; expected?: number } & Reading = {}): Promise<Result> {
-    const command = find(name), checked = check(command, values), { id: asked } = this.project, loading = load(command, checked, reading)
+    const command = find(name), checked = check(command, values), { id: asked } = this.project, loading = load(command, checked, { ...reading, project: this.project })
     const loaded = loading && (await loading)
     const result: Result = { command: name, changed: false, ids: [], notes: [], problems: [], removed: 0, moved: [], project: this.project, revision: this.revision }
     await this.guarded({ origin, rest, expected, asked, signal: reading.signal }, () => {
