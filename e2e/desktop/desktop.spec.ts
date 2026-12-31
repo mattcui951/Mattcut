@@ -54,7 +54,8 @@ const typed = async (s: Studio) => {
   await expect(field).toHaveValue('Your title plus')
   return field
 }
-test('[DSK-04][DSK-05][DSK-06][DSK-07][DSK-08][DSK-09][DSK-10] the Edit menu works in a text field', async ({ app: s }) => {
+// Uses the clipboard of the whole PC.
+test('[DSK-04][DSK-05][DSK-06][DSK-07][DSK-08][DSK-09][DSK-10] the Edit menu works in a text field', { lock: '-exclusive-' }, async ({ app: s }) => {
   const field = await typed(s)
   await s.menu('Edit', 'Select All')
   await expect.poll(() => field.evaluate((t: HTMLTextAreaElement) => t.selectionEnd - t.selectionStart)).toBe(15)
@@ -174,7 +175,8 @@ test('[DSK-32] an old draft is upgraded in a copy, Select All takes every item, 
     return [record.updated, 'tracks' in record, 'formatVersion' in record]
   })).toEqual([old.updated, false, false])
 })
-test('[DSK-04][DSK-05][DSK-26] one press of an Edit shortcut is one action, with the menu listening', async ({ app: s }) => {
+// The tests here that send keys with s.key need the focus of the whole PC.
+test('[DSK-04][DSK-05][DSK-26] one press of an Edit shortcut is one action, with the menu listening', { lock: '-exclusive-' }, async ({ app: s }) => {
   await s.start('quad.png')
   await s.shots.first().click()
   await s.key('c', 'control')
@@ -201,7 +203,7 @@ test('[DSK-04][DSK-05][DSK-26] one press of an Edit shortcut is one action, with
   await s.key('m', 'control')
   await expect.poll(() => s.window('isMinimized')).toBe(true)
 })
-test('[DSK-04][DSK-05] Undo and Redo keys in a text field leave the timeline alone', async ({ app: s }) => {
+test('[DSK-04][DSK-05] Undo and Redo keys in a text field leave the timeline alone', { lock: '-exclusive-' }, async ({ app: s }) => {
   const field = await typed(s)
   await field.press('Home')
   await s.page.keyboard.type('A')
@@ -251,7 +253,7 @@ test('[DSK-11][DSK-14][DSK-15] the window can be minimized, resized, maximized a
   await expect.poll(() => s.window('isMaximized')).toBe(true)
   await expect(s.button('Export')).toBeInViewport()
 })
-test('[DSK-12] the Window menu holds only Minimize and Close on Windows', async ({ app: s }) => {
+test('[DSK-12] the Window menu holds only Minimize and Close on Windows', { lock: '-exclusive-' }, async ({ app: s }) => {
   expect(await s.app.evaluate(({ Menu }) => Menu.getApplicationMenu()!.items.find((i) => i.label === 'Window')!.submenu!.items.map((i) => i.label)))
     .toEqual(['Minimize', 'Close'])
   // The window of another test can take the focus before the menu gets the key.
@@ -436,7 +438,7 @@ test('[DSK-33] sound goes to the chosen output device, and no further permission
     await Notification.requestPermission(),
   ])).toEqual(['denied', 'denied', 'denied'])
 })
-test('[DSK-34] a changed shortcut works beside the Edit menu, which keeps its own keys', async ({ app: s }) => {
+test('[DSK-34] a changed shortcut works beside the Edit menu, which keeps its own keys', { lock: '-exclusive-' }, async ({ app: s }) => {
   await s.start('clip.mp4')
   await s.shots.first().click()
   await s.seek(1)
