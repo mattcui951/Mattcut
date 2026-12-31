@@ -156,7 +156,15 @@ export default function App() {
   const [busy, wait] = useState('Opening your studio…'),
     [msg, say] = useState('')
   const [modal, open] = useState<'export' | 'files' | 'help' | 'settings' | ''>('')
-  const [recent, list] = useState<Awaited<ReturnType<typeof projects>>>([])
+  const [recent, list] = useState<Awaited<ReturnType<typeof projects>>>([]), [unlisted, setUnlisted] = useState(false)
+  const readList = async () => {
+    try {
+      list(await projects())
+      setUnlisted(false)
+    } catch {
+      setUnlisted(true)
+    }
+  }
   const draftFolder = useDraftFolder(p, ready, modal === 'files', recent, say)
   const [drag, dragging] = useState(false),
     [mobile, tab] = useState('preview')
@@ -430,7 +438,14 @@ export default function App() {
         )
       }
     })
-    if (!session.ready) return
+    if (session.ready) tellEarly()
+  }
+  /** Goes on with an empty project after the search failed. What a start removes for good stays then. */
+  async function startEmpty() {
+    await run('Opening your studio…', () => project(newProject()))
+    tellEarly()
+  }
+  function tellEarly() {
     const message = early.current
     early.current = undefined
     if (message) say((shown) => (shown ? shown + ' ' + message : message))
@@ -888,7 +903,7 @@ export default function App() {
   function openProjects() {
     stop()
     open('files')
-    void projects().then(list).catch(error)
+    void readList()
   }
   function next(dir: number) {
     if (dir === 1) jump(p.segments.find((s) => s.start > time + 0.01)?.start ?? p.duration)
@@ -1628,6 +1643,7 @@ export default function App() {
                 <Templates p={p} project={project} readable={readable} report={say} />
                 <ProjectList
                   drafts={recent}
+                  unread={unlisted}
                   current={p.id}
                   inFolder={draftFolder.connected}
                   open={(id) => void run('Opening draft…', () => openDraft(id))}
@@ -1636,7 +1652,7 @@ export default function App() {
                   restoreVersion={restoreVersion}
                   leave={leaveDeleted}
                   save={saveNow}
-                  refresh={async () => list(await projects())}
+                  refresh={readList}
                 />
               </>
             )}
@@ -1761,7 +1777,7 @@ export default function App() {
           </section>
         </div>
       )}
-      {unread && <UnreadProjects busy={!!busy} retry={() => void start()} />}
+      {unread && <UnreadProjects busy={!!busy} retry={() => void start()} startEmpty={() => void startEmpty()} />}
       {questions.map(({ way, done }) => <LeaveDialog key={way} way={way} name={p.name || 'Untitled edit'} session={session} saveFile={saveFile} done={done} />)}
       {(busy || drag) && (
         <div className="shade wait">
