@@ -102,6 +102,7 @@ import { SelectionBar } from './SelectionBar'
 import { ImportProblems } from './ImportProblems'
 import { importMedia } from './import-problems'
 import { ProjectList } from './ProjectList'
+import { UnreadProjects } from './UnreadProjects'
 import { Desk } from './desk'
 import { Kept } from './owner'
 import { host } from './commands/host'
@@ -130,6 +131,8 @@ export default function App() {
   const [desk] = useState(() => (isDesktop ? new Desk(session, (text) => wait(text ?? working.current), new BroadcastChannel('mattcut-projects'), navigator.locks) : undefined))
   const p = useSyncExternalStore(session.subscribe, () => session.project)
   const ready = useSyncExternalStore(session.subscribe, () => session.ready)
+  /** The search for the last project failed, so nothing is open. */
+  const [unread, setUnread] = useState(false)
   const saved = useSyncExternalStore(session.subscribe, () => session.status)
   const trouble = useSyncExternalStore(session.subscribe, () => session.trouble)
   /** The open questions about changes that are not saved. The one before the window closes can come on top of another. */
@@ -352,6 +355,7 @@ export default function App() {
   }
   function show(n: Project, revision?: number, panel: typeof modal = '') {
     session.open(n, revision)
+    setUnread(false)
     place(currentSequence(session.project).playhead)
     setIds([])
     setTool('Clip')
@@ -402,15 +406,18 @@ export default function App() {
       }
     })
   }
-  useEffect(() => {
-    // The desktop app was started for this project.
-    const asked = desk && new URLSearchParams(location.search).get('project')
-    if (asked) window.history.replaceState(null, '', location.pathname)
-    if (desk) host.attach({ session, busy: () => desk.busy || pressed.current || !!working.current, open: (id) => openAsked.current(id), settle: () => settle.current(), mayClose })
-    beforeReload(() => (settle.current(), session.saved()).catch(() => session.until((state) => state === 'saved')))
-    void run('Opening your studio…', async () => {
+  /** Opens the last project, or the sample when there is none. Without an answer to that nothing is opened, saved or removed. */
+  async function start(asked?: string) {
+    await run('Opening your studio…', async () => {
+      let last = asked
       try {
-        const last = asked ?? (await latestDraft().catch(() => undefined))?.id
+        last ??= (await latestDraft())?.id
+      } catch {
+        setUnread(true)
+        return
+      }
+      void removeExpired(removeAll).catch(() => {}).then(startVersions).catch(() => {})
+      try {
         if (last) await openDraft(last)
         else await project(await demo())
       } catch (e) {
@@ -421,12 +428,19 @@ export default function App() {
             : 'Could not load the last edit. Import media or reopen a saved project.',
         )
       }
-    }).then(() => {
-      const message = early.current
-      early.current = undefined
-      if (message) say((shown) => (shown ? shown + ' ' + message : message))
     })
-    void removeExpired(removeAll).catch(() => {}).then(startVersions).catch(() => {})
+    if (!session.ready) return
+    const message = early.current
+    early.current = undefined
+    if (message) say((shown) => (shown ? shown + ' ' + message : message))
+  }
+  useEffect(() => {
+    // The desktop app was started for this project.
+    const asked = desk && new URLSearchParams(location.search).get('project')
+    if (asked) window.history.replaceState(null, '', location.pathname)
+    if (desk) host.attach({ session, busy: () => desk.busy || pressed.current || !!working.current, open: (id) => openAsked.current(id), settle: () => settle.current(), mayClose })
+    beforeReload(() => (settle.current(), session.saved()).catch(() => session.until((state) => state === 'saved')))
+    void start(asked || undefined)
   }, [])
   useEffect(() => {
     // In the desktop app this would keep the window open without a word.
@@ -533,7 +547,7 @@ export default function App() {
     setIds([])
   }
   async function add(files: File[]) {
-    if (busy || modal) return
+    if (busy || modal || unread) return
     if (!files.length) {
       say('No supported videos or photos in this folder.')
       return
@@ -1017,7 +1031,7 @@ export default function App() {
         close()
         return
       }
-      if (modal || busy || typing(e.target) || e.key === 'Tab') return
+      if (modal || busy || unread || typing(e.target) || e.key === 'Tab') return
       let id = commandAt(e, currentShortcuts())
       // Without the angles a digit key keeps what it types, which is not a digit on every keyboard.
       if (id && /^(cutA|a)ngle\d$/.test(id) && !shownAngles) id = commandAt(e, currentShortcuts(), undefined, false)
@@ -1754,6 +1768,7 @@ export default function App() {
           </section>
         </div>
       )}
+      {unread && <UnreadProjects busy={!!busy} retry={() => void start()} />}
       {questions.map(({ way, done }) => <LeaveDialog key={way} way={way} name={p.name || 'Untitled edit'} session={session} saveFile={saveFile} done={done} />)}
       {(busy || drag) && (
         <div className="shade wait">

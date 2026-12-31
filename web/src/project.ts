@@ -279,15 +279,23 @@ function saveSong(song: Song | null): SavedSong | null {
 let opening: Promise<IDBDatabase> | undefined
 function db() {
   if (!opening)
-    opening = new Promise((ok, bad) => {
+    opening = new Promise<IDBDatabase>((ok, bad) => {
       const req = indexedDB.open('mattcut-studio', 1)
       req.onupgradeneeded = () => {
         const s = req.result.createObjectStore('projects', { keyPath: 'id' })
         // Only for MattCut 1.2.0.
         s.createIndex('recent', 'updated')
       }
-      req.onsuccess = () => ok(req.result)
+      req.onsuccess = () => {
+        // The browser closes it after an error of its storage.
+        req.result.onclose = () => { opening = undefined }
+        ok(req.result)
+      }
       req.onerror = () => bad(req.error)
+    }).catch((error) => {
+      // The next try opens it anew.
+      opening = undefined
+      throw error
     })
   return opening
 }
