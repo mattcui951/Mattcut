@@ -17,7 +17,7 @@ function readImage(clip: Clip, signal: AbortSignal): Promise<ReadImage> {
   )
 }
 
-function waitForVideo(video: HTMLVideoElement, ready: () => boolean, signal: AbortSignal): Promise<void> {
+function waitForVideo(video: HTMLVideoElement, ready: () => boolean, signal: AbortSignal, ms = 12_000): Promise<void> {
   if (video.error) return Promise.reject(new Error(video.error.message))
   if (ready()) return Promise.resolve()
   return new Promise<void>((resolve, reject) => {
@@ -37,7 +37,7 @@ function waitForVideo(video: HTMLVideoElement, ready: () => boolean, signal: Abo
     const onAbort = () => finish(signal.reason)
     const timeout = window.setTimeout(
       () => finish(new Error('Timed out while seeking the source video.')),
-      12_000,
+      ms,
     )
     for (const event of events) video.addEventListener(event, onReady)
     video.addEventListener('error', onError, { once: true })
@@ -49,10 +49,17 @@ function waitForVideo(video: HTMLVideoElement, ready: () => boolean, signal: Abo
 function nativeVideo(clip: Clip, signal: AbortSignal): ReadVideo {
   const video = videoElement()
   video.src = clip.url
+  let sought = false
   return {
     async frame(time) {
       await waitForVideo(video, () => video.readyState >= HTMLMediaElement.HAVE_METADATA, signal)
       // A hair later: currentTime is cut to microseconds, which can give the picture before.
+      // A seek before the first picture is there can give an empty one. A browser may load it only after a seek, so the wait ends.
+      if (!sought)
+        await waitForVideo(video, () => video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA, signal, 10_000).catch((error) => {
+          if (signal.aborted || video.error) throw error
+        })
+      sought = true
       const target = Math.min(loopTime(time, video.duration) + hair, video.duration)
       if (Math.abs(video.currentTime - target) > 0.0001) video.currentTime = target
       await waitForVideo(
