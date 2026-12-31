@@ -95,10 +95,10 @@ const shortly = (seen: number[], at: number) =>
 /** The same picture as before, not only one like it. */
 const same = (seen: number[], before: number[]) => seen.every((value, i) => Math.abs(value - before[i]) <= 3)
 
-test(`after ${PAUSES} pauses the preview is never black and keeps the picture shown last until the right one is there`, async ({ studio: s, page }, info) => {
+test(`after ${PAUSES} pauses the preview is never black and keeps the picture shown last until the right one is there, ending on it`, async ({ studio: s, page }, info) => {
   test.setTimeout(60_000 + PAUSES * 4000)
   await open(s, info, clips())
-  const black: string[] = [], stray: string[] = []
+  const black: string[] = [], stray: string[] = [], wrong: string[] = []
   // What stood there before the right picture: the one from before the play, or the last one of the play.
   const late = { old: { pauses: 0, ms: 0 }, last: { pauses: 0, ms: 0 } }
   for (let i = 0; i < PAUSES; i++) {
@@ -119,13 +119,15 @@ test(`after ${PAUSES} pauses the preview is never black and keeps the picture sh
       kind.pauses++
       kind.ms = Math.max(kind.ms, Math.round(seen.at(right)!.ms))
     }
+    if (!near(await samples(s), expected(at))) wrong.push(`pause ${i} at frame ${at}: ${await look(s)}`)
     if (!waited) continue
     const other = seen.filter((one, k) => !shortly(one.picture, at) || !(right >= 0 && k >= right ? near(one.picture, expected(at)) : same(one.picture, last)))
     if (other.length) stray.push(`pause ${i} at frame ${at}: ${other.length} frames, ${[...new Set(other.map((one) => name(one.picture)))]}, last shown ${name(last)}`)
   }
-  console.log(`pauses ${PAUSES}, with black frames ${black.length}, with another picture in between ${stray.length}, not right at once ${JSON.stringify(late)}`)
+  console.log(`pauses ${PAUSES}, with black frames ${black.length}, with another picture in between ${stray.length}, with a wrong picture at the end ${wrong.length}, not right at once ${JSON.stringify(late)}`)
   expect.soft(black, 'pauses with black frames').toEqual([])
   expect.soft(stray, 'pauses with another picture in between').toEqual([])
+  expect.soft(wrong, 'pauses that end on another picture').toEqual([])
 })
 
 /** Reads the preview at every animation frame while something happens. */

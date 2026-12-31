@@ -124,6 +124,8 @@ class PreviewAsset {
   /** What the pictures of the running playback are checked against. */
   private asked: (Range & { time: number; speed: number }) | undefined
   private seen = false
+  /** Whether it ran and was not sought at rest since: a paused video can show the picture before its time. */
+  private ran = false
   /** Since when no picture belonged to the shot, and how often one was looked at after the jump that this led to. */
   private wrongSince: number | undefined
   private looks: number | undefined
@@ -250,6 +252,7 @@ class PreviewAsset {
       this.asked = { from: range.from, until: range.until, time, speed }
     }
     const running = playing
+    if (playing && !still) this.ran = true
     if (!(media instanceof HTMLVideoElement)) return media.naturalWidth ? media : this.fallback()
     if (media.error) return this.fallback()
     if (playing && media.playbackRate !== speed) {
@@ -270,7 +273,8 @@ class PreviewAsset {
     const drawable = () => (running ? this.checked(media, time, target, range) : media.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA ? media : undefined)
     if (media.seeking) return drawable()
     const tolerance = playing && !still ? (media.paused ? 0.05 : 0.11) : 0.004
-    if (Math.abs(media.currentTime - target) > tolerance) {
+    if (Math.abs(media.currentTime - target) > tolerance || (!running && this.ran)) {
+      if (!running) this.ran = false
       media.currentTime = target
       return drawable()
     }
