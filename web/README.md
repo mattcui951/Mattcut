@@ -1,21 +1,15 @@
-# MattCut Web
+# MattCut editor
 
-The desktop app and local builds need no password. A build made for a private site asks for the password of that site, and **Help > Log out** ends the access. Local drafts stay in the browser profile. Use separate browser profiles on shared computers.
+MattCut is a video editor for Windows and Mac. Your videos stay on your computer.
 
-Open the [desktop app](https://github.com/mattcui951/Mattcut/releases/latest), or your own build in current desktop Safari on macOS or Chrome on macOS or Windows. The built-in Teton Sunrise example is immediately playable with Space. Open **Projects** next to Undo for a new project, another browser draft, the sample, or a portable project file. On a narrow screen use the project name for the same menu.
-
-## Check a browser
-
-Add `?check=1` to the address of your build on the computer you plan to use and select **Run check**. Keep the tab visible. MattCut imports a sample video, photo and soundtrack, cuts on a beat, adds a caption, saves and reopens a temporary project, mixes audio and exports a two-second 720p video. It checks playback and decodes the sound. Press play and unmute to hear the result.
-
-The test uses a separate temporary database and leaves your drafts closed. **Copy results** lets you share the text yourself. It does not test camera permissions, speech models, long projects or every codec. Try current desktop Chrome if your browser cannot complete a step.
+Open the [desktop app](https://github.com/mattcui951/Mattcut/releases/latest). The built-in Teton Sunrise example is immediately playable with Space. Open **Projects** next to Undo for a new project, another draft, the sample, or a portable project file. On a narrow screen use the project name for the same menu.
 
 ## Import and record
 
 - The folder icon beside **Import** adds videos and images from a folder and its subfolders in natural filename order. Hidden files and folders are skipped. Use **Import** for individual files, soundtracks and subtitles.
-- Choose **Media > Record media** to capture a screen, window, tab, camera or screen with a camera inset. Pick an optional microphone. For shared sound, enable it both in MattCut and in the browser picker if offered. Available sources depend on the browser and OS.
-- When a file cannot be added, a dialog names it and the reason, for example a codec that this browser cannot play. The other files are added as usual. A video whose sound cannot be decoded is added without sound.
-- After granting access, wait for the three-second countdown. Stop to review the recording. Download a copy, save to a file where supported, retake or add it to Media. Save before leaving the review if you want to keep the take. All recording and processing happen in the browser.
+- Choose **Media > Record media** to capture a screen, window, tab, camera or screen with a camera inset. Pick an optional microphone. For shared sound, enable it both in MattCut and in the browser picker if offered. Available sources depend on the operating system.
+- When a file cannot be added, a dialog names it and the reason, for example a codec that MattCut cannot play. The other files are added as usual. A video whose sound cannot be decoded is added without sound.
+- After granting access, wait for the three-second countdown. Stop to review the recording. Download a copy, save to a file where supported, retake or add it to Media. Save before leaving the review if you want to keep the take. All recording and processing happen on your computer.
 
 ## Automatic captions
 
@@ -23,7 +17,7 @@ Open **Text > Caption templates** to search six styles and preview them. Choose 
 
 Import footage with speech or a voice recording. Open **Text > Auto captions**, choose the source and language, then choose **Generate captions**. Selecting a single source isolates it from the rest of the mix, even when muted. Full timeline mix uses the audible levels and fades. You can keep or replace existing captions without removing titles.
 
-The default [Whisper Base](https://huggingface.co/Xenova/whisper-base) loads about 80 MB plus runtime files on first use. Choose [Whisper Tiny](https://huggingface.co/Xenova/whisper-tiny) for faster recognition with a smaller download (about 66 MB including the runtime). Both run with WebAssembly on the device. See the [small English accuracy benchmark](test/speech-accuracy.md). Source audio and text stay local. After the editor and speech files finish caching, reopen the same address offline in that browser. Storage eviction, private browsing or disabled service workers can require another download. See [speech credits](public/speech/notices.txt).
+The default [Whisper Base](https://huggingface.co/Xenova/whisper-base) uses about 80 MB plus runtime files. Choose [Whisper Tiny](https://huggingface.co/Xenova/whisper-tiny) for faster recognition (about 66 MB including the runtime). Both run with WebAssembly on the device. See the [small English accuracy benchmark](test/speech-accuracy.md). Source audio and text stay local. See [speech credits](public/speech/notices.txt).
 
 For simultaneous voices, choose **Speaker recording > Separate tracks** and select one audible recording per speaker, or use **Split stereo** with one microphone on each channel. Labels follow the recordings. Keep both cues when their times overlap. A single mixed recording can lose words or assign the wrong speaker. Splitting ordinary stereo music does not separate the voices.
 
@@ -99,7 +93,7 @@ Select a shot, open **Clip > Color** and browse Natural, Film or Black & white. 
 - **Smooth playback** above the preview renders the timeline ahead in parts of 5 seconds, or only the selected part. Lines on the ruler show what is ready. An edit that changes a picture makes its part invalid, and undo brings it back. Parts are used while the video plays forward. A stopped preview, scrubbing and the angles are always drawn live.
 - The work waits during playback, recording and export. **Cancel** stops all of it.
 - Export, freeze frame, scene changes and sync always read your originals. With the preview quality **Full** the preview does too.
-- Copies and rendered parts lie in the browser's private storage, not in the project. The files used longest ago go first when the limit is reached.
+- Copies and rendered parts lie in the editor's private storage, not in the project. The files used longest ago go first when the limit is reached.
 
 Projects from earlier versions are upgraded in a copy when you open them. The original stays under **Projects > Originals from before the update**. Earlier versions of MattCut cannot open files saved in the new format.
 
@@ -110,7 +104,7 @@ Projects from earlier versions are upgraded in a copy when you open them. The or
 - **Playback**: hear a short piece of the mix while you move the playhead, and choose the output device. Browsers hide the names of devices until you allow the microphone. MattCut stops the microphone at once. Browsers that cannot choose a device use the system's.
 - **Performance**: make preview copies when you ask or automatically for large videos, set the storage limit from 2 to 50 GB, and remove all copies or rendered parts. It also names the graphics card that draws the video.
 - **New projects**: ratio, resolution, frame rate, still duration, frame jump, magnet and linked items for projects you create from now on.
-- **Shortcuts**: search a command, choose **Change** and press the new keys. A command has one key. Undo, redo, cut, copy, paste, select all, delete and a few others are fixed. In the browser some keys, such as Ctrl+T, belong to the browser.
+- **Shortcuts**: search a command, choose **Change** and press the new keys. A command has one key. Undo, redo, cut, copy, paste, select all, delete and a few others are fixed.
 
 ## Organize projects
 
@@ -118,8 +112,8 @@ Projects from earlier versions are upgraded in a copy when you open them. The or
 - The desktop app keeps the earlier state of a project before the first change by a command, and again before a command when you edited the project in the window in between or the newest version is 24 hours old. A restore keeps the state before it too. The newest 3 stay for up to 30 days. **Versions** in the Projects dialog lists them, and **Restore** puts one back, which Undo takes back.
 
 - Open **Projects** to start from a template. Replace the shots and adjust framing in each slot. Click the timeline name to create, duplicate, rename, switch or delete timelines that share the media bin.
-- **Media > Linked media** can reference local originals without copying them into browser storage. Restore permission or relink moved files from a folder. MattCut checks the file contents before accepting a match.
-- **Projects > Choose drafts folder** also writes portable copies of the current and future drafts to a local folder. These include original media and can be large. Check the folder save status before leaving. Stop folder saves to disconnect. Existing files remain. Folder and direct-save controls require a browser supporting the file system pickers.
+- **Media > Linked media** can reference local originals without copying them into the editor's storage. Restore permission or relink moved files from a folder. MattCut checks the file contents before accepting a match.
+- **Projects > Choose drafts folder** also writes portable copies of the current and future drafts to a local folder. These include original media and can be large. Check the folder save status before leaving. Stop folder saves to disconnect. Existing files remain.
 
 ## Hand off a project
 
@@ -170,11 +164,11 @@ These are the defaults. Change them in **Settings > Shortcuts**.
 | Ctrl + Y, or Ctrl or Command + Shift + Z | Redo |
 | Ctrl or Command + S | Save portable project file |
 
-## Browser and storage limits
+## Storage limits
 
-MattCut loads static assets, sample footage and media code from the site. Imported media, decoding, audio mixing, compositing and encoding stay inside the browser. There are no editor accounts, remote rendering jobs or cloud draft sync.
+MattCut works without the internet. Videos, voices and captions stay on your computer. There are no editor accounts, remote rendering jobs or cloud draft sync.
 
-Drafts use IndexedDB. Clearing site data, storage eviction or running out of quota can remove or prevent saves. Watch the save indicator and keep project backups. Browser and device codecs determine media compatibility. H.264 MP4, JPEG, PNG, WAV and MP3 are good starting formats. The preview and export draw with WebGL 2, so graphics acceleration must be available. Export runs in a background worker and writes the video to the browser's private storage, so it needs free disk space for the whole file. The browser can limit that space. The file is removed when you close the export panel, or at the next start if the page was closed first. Where private storage is unavailable, the encoded video stays in memory. The app always holds decoded audio in memory, so very long edits can exceed browser limits. WebKit on Windows is suitable for testing layout and timeline logic but lacks Web Audio and video encoders. Native macOS Safari export has not been verified.
+Drafts use IndexedDB. Running out of storage can prevent saves. Watch the save indicator and keep project backups. Which formats you can export depends on your computer. H.264 MP4, JPEG, PNG, WAV and MP3 are good starting formats. The preview and export draw with WebGL 2. Export runs in a background worker and writes the video to the editor's private storage, so it needs free disk space for the whole file. The file is removed when you close the export panel, or at the next start if the app was closed first. Where private storage is unavailable, the encoded video stays in memory. The app holds decoded audio in memory, so very long edits can reach memory limits.
 
 When a command writes a file, these limits apply. The file gets its name only when it is complete. Until then its name is 22 characters longer, so a path close to 260 characters can fail on Windows. On a disk without hard links, such as exFAT, do not let another program write the same file at the same time. It could be replaced. The file passes through the Downloads folder for a moment while it is written.
 
@@ -182,50 +176,42 @@ Speaker labels apply to the current timeline. Translation applies to caption tex
 
 ## Develop and verify
 
-From the project root in PowerShell, with Node and npm installed, run the following.
+To work on the editor, start it in Chrome on your computer. This is for development only; people use the desktop app. From the project root in PowerShell, with Node and npm installed, run the following.
 
 ```powershell
 npm --prefix web ci
 npm --prefix web run dev
 ```
 
-Open [the local editor](http://127.0.0.1:5173/mattcut/). In another terminal run the test suites. The browser suites use Playwright with its Chromium headless shell and WebKit installed. Test output goes to .audit.
+Open [the local editor](http://127.0.0.1:5173/mattcut/). In another terminal run the editor tests with the Playwright Chromium headless shell. The standalone checks write to `.audit`.
 
 ```powershell
 npm --prefix web test
 npm --prefix web run build
 $env:NODE_PATH = npm root -g
-node web/test/offline-rollout.cjs
-node web/test/offline-range.cjs
-node web/test/offline-signout.cjs
-node web/test/browser-check.cjs http://127.0.0.1:5173/mattcut/
 node web/test/markers.cjs http://127.0.0.1:5173/mattcut/
 node web/test/capture.cjs http://127.0.0.1:5173/mattcut/
 node web/test/canvas-fill.cjs http://127.0.0.1:5173/mattcut/
 node web/test/studio.cjs http://127.0.0.1:4173/mattcut/
-node web/test/editor.cjs
 node web/test/settings.cjs http://127.0.0.1:5173/mattcut/
 node web/test/linked.cjs http://127.0.0.1:5173/mattcut/
 node web/test/draft-folder.cjs http://127.0.0.1:5173/mattcut/
 powershell -NoProfile -File web/test/speech-fixtures.ps1
 node web/test/speech.cjs http://127.0.0.1:5173/mattcut/
 node web/test/dialogue.cjs http://127.0.0.1:5173/mattcut/
-node web/test/webkit-workers.cjs http://127.0.0.1:4173/mattcut/
 node web/test/overlap.cjs http://127.0.0.1:4173/mattcut/
 node web/test/color-filters.cjs http://127.0.0.1:4173/mattcut/
 ```
 
-The capture suite simulates devices and permissions. The canvas suite requires the Vite development server and FFmpeg to inspect exported pixels. The speech fixtures use the local Windows Zira and David voices and FFmpeg. Set ASR_OFFLINE=1 for a production build served over HTTPS or localhost to test offline reload, recognition and export. The development server does not install an offline worker.
+The capture suite simulates devices and permissions. The canvas suite requires the Vite development server and FFmpeg to inspect exported pixels. The speech fixtures use the local Windows Zira and David voices and FFmpeg.
 
-The overlap test loads two simultaneous microphone tracks, exports timed SRT and checks the overlap review filter. It then disconnects the browser and repeats with a split-stereo WAV. Run this test against a production build with an active service worker.
-
-The WebKit worker test uses the same four-line fixture and checks recognition, alternating speaker labels and both bundled translation directions. It feeds decoded samples straight to the workers so the test also runs on WebKit builds without Web Audio. Run it against the intended host to test that host's HTTP headers. To check native Safari, also use a fresh Safari automation window to import a local clip with speech, generate bilingual captions with speaker detection, save, reopen and export.
+The overlap test loads two simultaneous microphone tracks, exports timed SRT and checks the overlap review filter. It repeats with a split-stereo WAV.
 
 Only one full run of the browser or desktop tests in e2e goes at a time on a PC. A second one stops at once and names the first. Beside a full run, start a smaller one with its own E2E_PORT and E2E_RUN.
 
 To time a long 4K export on Windows, build the editor and run `node web/scripts/measure-export.mjs both 10`. It makes a 10 minute 3840 x 2160 clip with FFmpeg, exports it in the Chromium headless shell and in the desktop app, and prints the time, memory, file size and probe results. It needs the packages of `e2e` and `desktop` and about 10 GB of free disk space.
 
-Pass an editor URL as the last argument to check a deployed build in isolated browser contexts. The tests exercise the sample, real file imports, editing, portable transfer, IndexedDB recovery, SRT and WAV downloads, mixed layers, and video rendering. The portrait test disconnects the network after loading the export module.
+Pass the local editor URL as the last argument to the standalone checks. The tests exercise the sample, real file imports, editing, portable transfer, IndexedDB recovery, SRT and WAV downloads, mixed layers, and video rendering. The portrait test disconnects the network after loading the export module.
 
 ### The session and its commands
 
@@ -242,17 +228,3 @@ Edits that also have a name on the command line are entries in `src/commands`. B
 A command that works on the library goes into `libraryCommands` in `src/commands/library.ts`, and `src/commands/page.ts` carries it out. Test it in `test/library.test.ts`.
 A command that writes a file goes into `outputCommands` in `src/commands/output.ts`, has `write` in place of `apply` and takes the shared `details`. Test it in `test/output.test.ts`.
 `test/command-line.test.ts` compares both kinds with `test/saved/commands.json`.
-
-### Hosting the caption workers
-
-Serve the following JavaScript entry points with a policy that permits their same-origin module imports. WebKit checks these imports against `worker-src`. Setting it to `'none'` on these responses prevents all three tools from starting.
-
-- `/mattcut/speech/recognize.js`
-- `/mattcut/speakers/identify.js`
-- `/mattcut/translation/translate.js`
-
-```http
-Content-Security-Policy: default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'; worker-src 'self'
-```
-
-Keep this policy scoped to the worker scripts. Serve WebAssembly as `application/wasm`. The offline installer refreshes the three entry points when the build changes, including their response headers, while keeping the versioned model caches. After changing headers alone, release a new offline manifest version so browsers with the previous policy refresh it.

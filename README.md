@@ -1,10 +1,10 @@
 # MattCut
 
-[Download the desktop app](https://github.com/mattcui951/Mattcut/releases/latest) · [Editing guide and tests](web/README.md)
+MattCut is a video editor for Windows and Mac. Your videos stay on your computer.
 
-MattCut is a local-first video editor built with React, TypeScript, Web Audio, WebGL 2 and WebCodecs. Press Space to play the sample or open **Projects** to start an edit.
+[Download the desktop app](https://github.com/mattcui951/Mattcut/releases/latest) | [Editing guide and tests](web/README.md)
 
-Local development builds and the downloadable Windows and Mac apps work without a password. Video processing, caption generation and rendering run on the device.
+Press Space to play the sample or open **Projects** to start an edit.
 
 - Import folders or record your screen, camera or both. Review takes before adding them to the timeline.
 - Cut, trim, arrange and retime shots across timelines with named markers, layered visuals, blend modes, custom backgrounds, keyframes and transitions.
@@ -17,21 +17,21 @@ Local development builds and the downloadable Windows and Mac apps work without 
 - Mix original sound, local music and microphone recordings. Snap cuts to beats.
 - Search color filters with clip previews, blend them with manual adjustments, and customize caption templates, outlines, shadows and spacing.
 - Transcribe speech, group voices and translate timed captions on the device. Edit speaker names, original text, translations and timings. Burn captions into a movie or export SRT, WebVTT and timed text.
-- Save portable projects, export MP4, MOV or WebM from 480p to 4K, and render WAV audio. Encoder support varies by browser and computer.
+- Save portable projects, export MP4, MOV or WebM from 480p to 4K, and render WAV audio. Which formats you can export depends on your computer.
 
 ## Desktop downloads
 
 [Download the Windows x64 installer or universal Mac disk image](https://github.com/mattcui951/Mattcut/releases/latest). The desktop app includes the editor, demo and speech, speaker and English/Chinese translation models. It opens them locally without a server. See the release notes for signing status and any platform warnings.
 
-While open, the desktop app checks GitHub for stable releases at startup and every 30 minutes. Use **Help > Check for Updates** to check manually. Choose whether to open the download page. The web editor checks its own site for updates and lets you reload after saving. Neither version restarts an edit automatically.
+While open, the desktop app checks GitHub for stable releases at startup and every 30 minutes. Use **Help > Check for Updates** to check manually. Choose whether to open the download page. MattCut never restarts by itself while you edit.
 
 The **Performance** menu of the desktop app turns the graphics card off for drawing or for decoding video, in case its driver causes trouble. Each change needs a restart.
 
-To build the desktop app, build the web version first, then run `npm --prefix desktop ci`, `npm --prefix desktop test` and `npm --prefix desktop run build:win` on Windows or `npm --prefix desktop run build:mac` on macOS with a Developer ID Application certificate. The Mac build creates a universal app. Notarization is a separate release step.
+To build the desktop app, build the editor first, then run `npm --prefix desktop ci`, `npm --prefix desktop test` and `npm --prefix desktop run build:win` on Windows or `npm --prefix desktop run build:mac` on macOS with a Developer ID Application certificate. The Mac build creates a universal app. Notarization is a separate release step.
 
 ## Run locally
 
-Use Node.js 22.12 or later, npm and current desktop Chrome or Safari. From the repository root run
+To work on the editor, start it in Chrome on your computer. This is for development only; people use the desktop app. Use Node.js 22.12 or later and npm. From the repository root run
 
 ```sh
 npm --prefix web ci
@@ -45,8 +45,6 @@ npm --prefix web test
 npm --prefix web run build
 npm --prefix web run preview
 ```
-
-Serve the contents of `web/dist` at `/mattcut/` over HTTPS or localhost. Use the MIME types for JavaScript modules and WebAssembly, including for .mjs and .wasm files. If you set a Content Security Policy, follow the [Safari worker hosting instructions](web/README.md#hosting-the-caption-workers). The production build enables offline caching. No application server, login or API key is required.
 
 ## Edit from the command line
 
@@ -86,7 +84,7 @@ mattcut export --out trip.mp4 --project "Summer trip"
 
 ## Privacy and limitations
 
-The browser requests static files and model weights on demand. Project media, voice analysis and caption text stay on the device. Extra language pairs may use the browser's on-device translator and its language packs. The editor has no cloud sync. Keep a portable backup before clearing site data.
+MattCut works without the internet. Videos, voices and captions stay on your computer. The editor has no cloud sync. Keep portable backups of important projects.
 
 Speaker labels group similar voices within the selected audio. They can be wrong, especially when people speak over each other. For isolated microphones, use Separate tracks or Split stereo to keep simultaneous lines. Review translations before publishing.
 
